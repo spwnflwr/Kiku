@@ -1,0 +1,326 @@
+package com.kiku.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.util.zip.DeflaterOutputStream
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+
+class KikuTest {
+    // ---------- Lyrics ----------
+
+    @Test
+    fun parsesLrcTimestampsMultiTagsAndSorts() {
+        val lrc = "[ar: Someone]\n[00:12.34]Hello\r\n[01:02.5] World \n[00:05.00][00:07.000]Twice\n[00:09.00]\nnot a lyric"
+        assertEquals(
+            listOf(
+                LyricLine(5_000, "Twice"),
+                LyricLine(7_000, "Twice"),
+                LyricLine(9_000, ""),
+                LyricLine(12_340, "Hello"),
+                LyricLine(62_500, "World"),
+            ),
+            parseLrc(lrc),
+        )
+    }
+
+    @Test
+    fun savedLyricsReloadAsTheRightKind() {
+        assertEquals(Lyrics.Synced(listOf(LyricLine(1_000, "Line"))), lyricsFromText("[00:01.00]Line"))
+        assertEquals(Lyrics.Plain("Just words"), lyricsFromText(" Just words\n"))
+    }
+
+    @Test
+    fun lyricsFileNameCantEscapeItsFolder() {
+        assertEquals("AC_DC - T.N.T_ Live_.txt", lyricsFileName("AC/DC", "T.N.T: Live?"))
+        assertEquals(".._.. - _evil.txt", lyricsFileName("../..", "/evil"))
+    }
+
+    // ---------- Sorting ----------
+
+    private fun song(title: String, artist: String = "A", album: String = "", added: Long = 0, genre: String = "") =
+        Song(0, title, artist, album, 0, "audio/mpeg", "/$title", added, genre)
+
+    private fun titles(songs: List<Song>, order: SortOrder) = sortSongs(songs, order).map { it.title }
+
+    @Test
+    fun sortsTitlesIgnoringCaseAndAccents() {
+        val songs = listOf(song("banana"), song("Apple"), song("Éclair"), song("cherry"))
+        assertEquals(listOf("Apple", "banana", "cherry", "Éclair"), titles(songs, SortOrder.TitleAz))
+        assertEquals(listOf("Éclair", "cherry", "banana", "Apple"), titles(songs, SortOrder.TitleZa))
+    }
+
+    @Test
+    fun sortsByArtistThenAlbumWithUnknownsLast() {
+        val songs = listOf(
+            song("No name", UNKNOWN_ARTIST),
+            song("Two", "Zed", "B"),
+            song("One", "Zed", "A"),
+            song("Three", "abba", "C"),
+        )
+        assertEquals(listOf("Three", "One", "Two", "No name"), titles(songs, SortOrder.Artist))
+    }
+
+    @Test
+    fun sortsByAlbumWithMissingAlbumsLast() {
+        val songs = listOf(song("Loose"), song("B side", album = "Zebra"), song("A side", album = "Apples"))
+        assertEquals(listOf("A side", "B side", "Loose"), titles(songs, SortOrder.Album))
+    }
+
+    @Test
+    fun sortsByDownloadDateBothWaysWithTiesByTitle() {
+        val songs = listOf(song("Middle", added = 200), song("New b", added = 300), song("New a", added = 300), song("Old", added = 100))
+        assertEquals(listOf("New a", "New b", "Middle", "Old"), titles(songs, SortOrder.Newest))
+        assertEquals(listOf("Old", "Middle", "New a", "New b"), titles(songs, SortOrder.Oldest))
+    }
+
+    @Test
+    fun sortsByGenreThenArtistWithUnknownGenresLast() {
+        val songs = listOf(
+            song("Untagged", "A"),
+            song("Zed song", "Zed", genre = "Pop"),
+            song("Abba song", "Abba", genre = "pop"),
+            song("Loud", "M", genre = "Metal"),
+        )
+        assertEquals(listOf("Loud", "Abba song", "Zed song", "Untagged"), titles(songs, SortOrder.Genre))
+    }
+
+    @Test
+    fun groupsGenresIgnoringCaseWithOtherLast() {
+        val groups = genreGroups(listOf(song("a"), song("b", genre = "Pop"), song("c", genre = "pop"), song("d", genre = "Metal")))
+        assertEquals(listOf("Metal", "Pop", NO_GENRE), groups.map { it.first })
+        assertEquals(listOf(1, 2, 1), groups.map { it.second.size })
+    }
+
+    @Test
+    fun placeholdersArentGenres() {
+        listOf(null, "", "  ", "Unknown", "<unknown>", "other", "17", "(17)", "Music").forEach { assertNull(it, cleanGenre(it)) }
+        assertEquals("Pop", cleanGenre(" pop "))
+        assertEquals("R&B", cleanGenre("R&B"))
+        assertEquals("Rock", cleanGenre("Rock; Metal"))
+    }
+
+    @Test
+    fun onlineGenresOnlyCountForTheRightSong() {
+        assertTrue(sameName("The Weeknd feat. Daft Punk", "the weeknd"))
+        assertTrue(sameName("Blinding Lights", "The Weeknd - Blinding Lights"))
+        assertFalse(sameName("Abba", "A"))
+        assertFalse(sameName("Someone Else", "The Weeknd"))
+        assertFalse(sameName("", "The Weeknd"))
+    }
+
+    // ---------- Music of the Day ----------
+
+    @Test
+    fun weatherCodesMeanTheRightSky() {
+        val expected = mapOf(
+            0 to Weather.Clear, 1 to Weather.Clear, 2 to Weather.Cloudy, 3 to Weather.Cloudy, 45 to Weather.Cloudy,
+            51 to Weather.Rain, 67 to Weather.Rain, 80 to Weather.Rain, 71 to Weather.Snow, 86 to Weather.Snow,
+            95 to Weather.Storm, 99 to Weather.Storm,
+        )
+        expected.forEach { (code, weather) -> assertEquals("code $code", weather, weatherFromCode(code)) }
+    }
+
+    @Test
+    fun todaysSongSuitsTheWeatherAndStaysPutAllDay() {
+        fun chartSong(name: String, genre: String) = ChartSong(name, "x", "", genre)
+        val chart = listOf(chartSong("Sunny", "Pop"), chartSong("Sad", "R&B/Soul"), chartSong("Loud", "Metal"), chartSong("Soft", "Jazz"))
+        val rainy = (0L..6L).mapNotNull { pickForToday(chart, Weather.Rain, it)?.title }
+        assertTrue(rainy.all { it == "Sad" || it == "Soft" })
+        assertEquals(setOf("Sad", "Soft"), rainy.toSet()) // and it does change from day to day
+        assertEquals(pickForToday(chart, Weather.Rain, 100), pickForToday(chart, Weather.Rain, 100))
+        assertEquals("Sunny", pickForToday(chart.take(1), Weather.Snow, 0)?.title) // nothing fits: still a song
+        assertEquals("Soft", pickForToday(chart, null, 3)?.title) // no weather known: just the chart
+        assertNull(pickForToday(emptyList(), Weather.Clear, 0))
+    }
+
+    // ---------- Visualizer ----------
+
+    @Test
+    fun analyzerPutsASineInTheRightBand() {
+        val rate = 44_100
+        val sine = FloatArray(FFT_SIZE) { 0.5f * sin(2 * PI * 1000 * it / rate).toFloat() }
+        val levels = FloatArray(SPECTRUM_BANDS)
+        SpectrumAnalyzer().analyze(sine, rate, levels)
+        val loudest = levels.indices.maxBy { levels[it] }
+        val expected = levels.indices.first { bandEdgeHz(it + 1) > 1000f }
+        assertTrue("loudest band $loudest, expected near $expected", abs(loudest - expected) <= 1)
+        assertTrue("sine should be loud, got ${levels[loudest]}", levels[loudest] > 0.7f)
+        assertTrue("far band should be quiet, got ${levels[3]}", levels[3] < 0.1f)
+    }
+
+    @Test
+    fun silenceIsSilent() {
+        val levels = FloatArray(SPECTRUM_BANDS) { 1f }
+        SpectrumAnalyzer().analyze(FloatArray(FFT_SIZE), 44_100, levels)
+        assertTrue(levels.all { it == 0f })
+    }
+
+    // ---------- Network: everything here arrives from strangers ----------
+
+    private fun compress(bytes: ByteArray) = ByteArrayOutputStream().also { out ->
+        DeflaterOutputStream(out).use { it.write(bytes) }
+    }.toByteArray()
+
+    private fun Out.file(path: String, size: Long, vararg attributes: Pair<Int, Int>) = apply {
+        u8(1)
+        str(path)
+        u64(size)
+        str("")
+        u32(attributes.size)
+        attributes.forEach { (code, value) ->
+            u32(code)
+            u32(value)
+        }
+    }
+
+    @Test
+    fun parsesSearchResponseKeepingOnlyAudioAndTheDialledUser() {
+        val body = Out().str("spoofed-name").u32(77).u32(3)
+            .file("C:\\Music\\Album\\01 - Song.flac", 30_000_000, 1 to 240, 4 to 44_100, 5 to 16)
+            .file("C:\\Music\\Album\\cover.jpg", 100)
+            .file("/music/song.mp3", 8_000_000, 0 to 320)
+            .u8(1).u32(2_000_000).u32(3)
+            .toByteArray()
+        val parsed = parseSearchResponse(compress(body), "real-user")
+        assertEquals(77, parsed.token)
+        assertEquals(listOf("Song", "song"), parsed.results.map { it.title })
+        val flac = parsed.results[0]
+        assertEquals("real-user", flac.user)
+        assertEquals("Album", flac.folder)
+        assertEquals("FLAC 16/44", flac.format)
+        assertEquals(5, flac.qualityLevel)
+        assertEquals(240, flac.seconds)
+        assertTrue(flac.slotFree)
+        assertEquals(4, flac.speedLevel)
+        assertEquals(3, flac.queue)
+        assertEquals("MP3 320", parsed.results[1].format)
+    }
+
+    @Test(expected = Exception::class)
+    fun truncatedSearchResponseThrowsInsteadOfMisreading() {
+        val body = Out().str("x").u32(1).u32(5).file("a.mp3", 10).toByteArray()
+        parseSearchResponse(compress(body), "x")
+    }
+
+    @Test(expected = IOException::class)
+    fun absurdListLengthsAreRefusedBeforeAllocating() {
+        parseSearchResponse(compress(Out().str("x").u32(1).u32(Int.MAX_VALUE).toByteArray()), "x")
+    }
+
+    @Test(expected = IOException::class)
+    fun compressionBombsAreRefused() {
+        inflate(compress(ByteArray(1 shl 20)), limit = 64 * 1024)
+    }
+
+    @Test
+    fun remotePathsCantEscapeOrSmuggleOtherFileTypes() {
+        assertEquals("evil.mp3", safeAudioFileName("C:\\Music\\..\\..\\evil.mp3"))
+        assertEquals("evil.flac", safeAudioFileName("../../../evil.FLAC"))
+        assertEquals("a_b.mp3", safeAudioFileName("x\\a:b.mp3"))
+        assertEquals("hidden.mp3", safeAudioFileName("..hidden.mp3"))
+        assertNull(safeAudioFileName("song.mp3.exe"))
+        assertNull(safeAudioFileName(".."))
+        assertNull(safeAudioFileName("folder\\.mp3"))
+        assertNull(safeAudioFileName("no-extension"))
+    }
+
+    @Test
+    fun onlyPublicAddressesCanBeDialled() {
+        fun ip(a: Int, b: Int, c: Int, d: Int) = InetAddress.getByAddress(byteArrayOf(a.toByte(), b.toByte(), c.toByte(), d.toByte()))
+        assertTrue(isPublicAddress(ip(8, 8, 8, 8)))
+        assertTrue(isPublicAddress(ip(208, 76, 170, 59)))
+        listOf(ip(10, 0, 2, 2), ip(192, 168, 1, 1), ip(172, 16, 0, 1), ip(127, 0, 0, 1), ip(169, 254, 1, 1), ip(224, 0, 0, 1), ip(0, 0, 0, 0))
+            .forEach { assertFalse(it.toString(), isPublicAddress(it)) }
+    }
+
+    @Test
+    fun aDownloadHasToReallyBeAudio() {
+        fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+        fun text(value: String) = value.toByteArray(Charsets.ISO_8859_1)
+        listOf(
+            text("ID3\u0003"), bytes(0xFF, 0xFB, 0x90, 0x00), bytes(0xFF, 0xF1, 0x50, 0x80), text("fLaC\u0000"), text("OggS\u0000"),
+            text("RIFF\u0000\u0000\u0000\u0000WAVE"), text("\u0000\u0000\u0000\u0020ftypM4A "),
+        ).forEach { assertTrue(String(it, Charsets.ISO_8859_1), looksLikeAudio(it)) }
+        listOf(
+            text("MZ\u0090\u0000"), text("PK\u0003\u0004"), text("<html>"), bytes(0xFF, 0xD8, 0xFF, 0xE0),
+            text("RIFF\u0000\u0000\u0000\u0000AVI "), ByteArray(0),
+        ).forEach { assertFalse(String(it, Charsets.ISO_8859_1), looksLikeAudio(it)) }
+    }
+
+    @Test
+    fun stringsRoundTripByteForByte() {
+        val raw = String(byteArrayOf(0xE9.toByte(), 0x41, 0xFF.toByte()), Charsets.ISO_8859_1) // not valid UTF-8
+        val wire = Out().raw(raw).toByteArray()
+        assertEquals(raw, In(wire).str())
+        assertEquals(raw, readable(raw))
+        assertEquals("音楽", readable(In(Out().str("音楽").toByteArray()).str()))
+    }
+
+    private fun file(user: String, path: String) = SearchResult(user, path, 1_000_000, 320, 0, 0, 0, true, 100_000, 0)
+
+    @Test
+    fun readsSongNamesFromTheCommonWaysPeopleNameFiles() {
+        fun check(path: String, artist: String, title: String, album: String) {
+            val result = file("u", path)
+            assertEquals(path, listOf(artist, title, album), listOf(result.artist, result.title, result.album))
+        }
+        check("Music\\The Weeknd\\After Hours\\03 - Blinding Lights.flac", "The Weeknd", "Blinding Lights", "After Hours")
+        check("@@abcde\\Music\\The Weeknd - After Hours (2020) [FLAC]\\03. Blinding Lights.mp3", "The Weeknd", "Blinding Lights", "After Hours")
+        check("D:\\Downloads\\The Weeknd - Blinding Lights.mp3", "The Weeknd", "Blinding Lights", "")
+        check("C:\\Music\\Song.mp3", "", "Song", "")
+        check("C:\\..\\..\\Song.mp3", "", "Song", "")
+        check("song.mp3", "", "song", "")
+    }
+
+    @Test
+    fun groupsTheSameSongFromManyPeople() {
+        val songs = groupSongs(
+            listOf(
+                file("a", "x\\The Weeknd - Blinding Lights.flac"),
+                file("b", "y\\the weeknd - blinding lights!.mp3"),
+                file("c", "z\\Levitating.mp3"),
+            )
+        )
+        assertEquals(listOf(2, 1), songs.map { it.sources.size })
+        assertEquals("Blinding Lights", songs[0].title)
+        assertEquals("a", songs[0].best.user) // keeps the incoming best-first order
+    }
+
+    @Test
+    fun aFolderOfSongsIsAnAlbumAndTheFullestCopyWins() {
+        val albums = groupAlbums(
+            listOf(
+                file("a", "The Weeknd\\After Hours\\01 - Alone Again.mp3"),
+                file("a", "The Weeknd\\After Hours\\02 - Too Late.mp3"),
+                file("b", "The Weeknd\\After Hours\\03 - Hardest To Love.mp3"),
+                file("b", "The Weeknd\\After Hours\\02 - Too Late.mp3"),
+                file("b", "The Weeknd\\After Hours\\01 - Alone Again.mp3"),
+                file("c", "Various\\One Track Folder\\01 - Lonely.mp3"),
+            )
+        )
+        assertEquals(1, albums.size) // a single match isn't an album
+        assertEquals("After Hours", albums[0].title)
+        assertEquals("b", albums[0].tracks[0].user)
+        assertEquals(listOf("Alone Again", "Too Late", "Hardest To Love"), albums[0].tracks.map { it.title })
+        assertEquals(2, albums[0].copies)
+    }
+
+    @Test
+    fun readyUploadersAndBetterQualityComeFirst() {
+        fun result(free: Boolean, ext: String, speed: Int, queue: Int) =
+            SearchResult("u", "s.$ext", 1_000_000, 192, 0, 0, 0, free, speed, queue)
+        val busyLossless = result(false, "flac", 9_000_000, 9)
+        val readyLossy = result(true, "mp3", 100_000, 0)
+        val readyLossless = result(true, "flac", 100_000, 0)
+        assertEquals(listOf(readyLossless, readyLossy, busyLossless), listOf(busyLossless, readyLossy, readyLossless).sortedWith(BEST_FIRST))
+        assertFalse(readyLossy.extension == "flac")
+    }
+}

@@ -1,0 +1,68 @@
+name: Bug report
+description: Something in Kiku doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Security problems shouldn't go here: please see the [security policy](https://github.com/hannya-man/Kiku/security/policy) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect to happen, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the library
+        2. Tap a song
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of Kiku is affected?
+      options:
+        - Library and playlists
+        - Player
+        - Lyrics
+        - Visualizer
+        - Equalizer and loudness boost
+        - Online search and downloads
+        - Music of the Day
+        - Installing or building
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: kiku-version
+    attributes:
+      label: Kiku version
+      description: Find it in Android Settings > Apps > Kiku, or give the commit if you built from source.
+    validations:
+      required: true
+  - type: input
+    id: android-version
+    attributes:
+      label: Android version
+      placeholder: Android 14
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device or emulator
+      placeholder: Pixel 8
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Optional, but very helpful. Please remove anything personal first, such as usernames, IP addresses and file paths.
+      render: text

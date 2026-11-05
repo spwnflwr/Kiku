@@ -1,0 +1,614 @@
+package com.kiku.player
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.Collator
+import java.text.DateFormat
+import java.util.Date
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+internal val SheetBg = Color(0xFF1A1A20)
+
+// ---------- Sorting ----------
+
+enum class SortOrder(val label: String) {
+    TitleAz("A–Z"),
+    TitleZa("Z–A"),
+    Artist("Artist"),
+    Album("Album"),
+    Genre("Genre"),
+    Newest("Newest"),
+    Oldest("Oldest"),
+}
+
+// Ignores case and accents, and sorts letters the way the phone's language does.
+private val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+
+/** Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random. */
+internal fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
+    val byTitle = compareBy<Song, String>(collator) { it.title }
+    return songs.sortedWith(
+        when (order) {
+            SortOrder.TitleAz -> byTitle
+            SortOrder.TitleZa -> compareByDescending<Song, String>(collator) { it.title }
+            SortOrder.Artist -> compareBy<Song> { it.artist == UNKNOWN_ARTIST }
+                .thenBy(collator) { it.artist }
+                .thenBy(collator) { it.album }
+                .then(byTitle)
+            SortOrder.Album -> compareBy<Song> { it.album.isEmpty() }
+                .thenBy(collator) { it.album }
+                .then(byTitle)
+            SortOrder.Genre -> compareBy<Song> { it.genre.isEmpty() }
+                .thenBy(collator) { it.genre }
+                .thenBy(collator) { it.artist }
+                .then(byTitle)
+            SortOrder.Newest -> compareByDescending<Song> { it.dateAdded }.then(byTitle)
+            SortOrder.Oldest -> compareBy<Song> { it.dateAdded }.then(byTitle)
+        }
+    )
+}
+
+internal fun formatDate(epochSeconds: Long): String =
+    DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(epochSeconds * 1000))
+
+/** Each genre and its songs, whatever the capitalisation, with the songs nobody knows about last. */
+internal fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
+    songs.groupBy { it.genre.ifEmpty { NO_GENRE }.lowercase() }.values
+        .map { it.first().genre.ifEmpty { NO_GENRE } to it }
+        .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == NO_GENRE }.thenBy(collator) { it.first })
+
+// ---------- What the person has organised ----------
+
+data class Playlist(val id: String, val name: String, val songPaths: List<String>)
+
+private data class SongEdit(val title: String, val artist: String, val album: String, val genre: String)
+
+/**
+ * Playlists, edited song details and the sort order, saved in the app's private storage. Songs are tracked by file
+ * path rather than MediaStore id: ids can be reassigned when the system rebuilds its media index, which would silently
+ * put the wrong songs in a playlist. Edits live here too, so the music files themselves are never changed.
+ */
+object UserLibrary {
+    val playlists = mutableStateListOf<Playlist>()
+    var sortOrder by mutableStateOf(SortOrder.TitleAz); private set
+    /** Goes up whenever an edit changes how songs read, so the library reloads. */
+    var editsVersion by mutableIntStateOf(0); private set
+    private val edits = ConcurrentHashMap<String, SongEdit>()
+    private var prefs: SharedPreferences? = null
+
+    fun attach(context: Context) {
+        if (prefs != null) return
+        val saved = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
+        prefs = saved
+        sortOrder = SortOrder.entries.firstOrNull { it.name == saved.getString("sort", null) } ?: SortOrder.TitleAz
+        val list = JSONArray(saved.getString("playlists", "[]"))
+        for (i in 0 until list.length()) {
+            val playlist = list.getJSONObject(i)
+            val paths = playlist.getJSONArray("songs")
+            playlists += Playlist(playlist.getString("id"), playlist.getString("name"), List(paths.length()) { paths.getString(it) })
+        }
+        val allEdits = JSONObject(saved.getString("edits", "{}").orEmpty())
+        for (path in allEdits.keys()) {
+            val edit = allEdits.getJSONObject(path)
+            edits[path] = SongEdit(edit.getString("title"), edit.getString("artist"), edit.getString("album"), edit.optString("genre"))
+        }
+    }
+
+    fun sortBy(order: SortOrder) {
+        sortOrder = order
+        prefs?.edit()?.putString("sort", order.name)?.apply()
+    }
+
+    fun withEdits(song: Song) = edits[song.path]?.let { song.copy(title = it.title, artist = it.artist, album = it.album, genre = it.genre.ifEmpty { song.genre }) } ?: song
+
+    fun isEdited(song: Song) = edits.containsKey(song.path)
+
+    fun edit(song: Song, title: String, artist: String, album: String, genre: String) {
+        edits[song.path] = SongEdit(title, artist.ifEmpty { UNKNOWN_ARTIST }, album, genre)
+        saveEdits()
+        forgetLyrics(song)
+    }
+
+    fun undoEdit(song: Song) {
+        edits.remove(song.path)
+        saveEdits()
+        forgetLyrics(song)
+    }
+
+    fun createPlaylist(name: String, songPaths: List<String> = emptyList()) {
+        playlists += Playlist(UUID.randomUUID().toString(), name, songPaths)
+        savePlaylists()
+    }
+
+    fun renamePlaylist(id: String, name: String) = update(id) { it.copy(name = name) }
+
+    fun toggleSong(id: String, path: String) = update(id) {
+        it.copy(songPaths = if (path in it.songPaths) it.songPaths - path else it.songPaths + path)
+    }
+
+    fun deletePlaylist(id: String) {
+        playlists.removeAll { it.id == id }
+        savePlaylists()
+    }
+
+    /** A deleted file takes its playlist entries and edits with it, so a new file at that path starts clean. */
+    fun forgetSong(song: Song) {
+        for (i in playlists.indices) playlists[i] = playlists[i].copy(songPaths = playlists[i].songPaths - song.path)
+        savePlaylists()
+        if (edits.remove(song.path) != null) saveEdits()
+        GenreSorter.forget(song.path)
+    }
+
+    private fun update(id: String, change: (Playlist) -> Playlist) {
+        val index = playlists.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            playlists[index] = change(playlists[index])
+            savePlaylists()
+        }
+    }
+
+    private fun savePlaylists() {
+        val all = JSONArray()
+        for (playlist in playlists) {
+            all.put(JSONObject().put("id", playlist.id).put("name", playlist.name).put("songs", JSONArray(playlist.songPaths)))
+        }
+        prefs?.edit()?.putString("playlists", all.toString())?.apply()
+    }
+
+    private fun saveEdits() {
+        val all = JSONObject()
+        for ((path, edit) in edits) {
+            all.put(path, JSONObject().put("title", edit.title).put("artist", edit.artist).put("album", edit.album).put("genre", edit.genre))
+        }
+        prefs?.edit()?.putString("edits", all.toString())?.apply()
+        editsVersion++
+    }
+}
+
+internal fun songsIn(playlist: Playlist, all: List<Song>): List<Song> {
+    val byPath = all.associateBy { it.path }
+    return playlist.songPaths.mapNotNull { byPath[it] } // a file removed outside Kiku simply stops showing
+}
+
+// ---------- The Playlists page ----------
+
+@Composable
+internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding: Dp, actions: SongActions) {
+    // What's open: "p:" and a playlist's id, "g:" and a genre, or null for the overview.
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    val overview = rememberLazyListState()
+    val all = songs.orEmpty()
+    BackHandler(open != null) { open = null }
+    AnimatedContent(open, transitionSpec = { pageTransition(forward = targetState != null) }, label = "playlistPage") { page ->
+        val playlist = UserLibrary.playlists.firstOrNull { "p:" + it.id == page }
+        val genre = page?.takeIf { it.startsWith("g:") }?.drop(2)
+        when {
+            page == null -> PlaylistsOverview(all, overview, bottomPadding) { open = it }
+            playlist != null -> {
+                val inPlaylist = remember(all, playlist) { songsIn(playlist, all) }
+                SongListPage(inPlaylist, songs == null, "This playlist is empty.\nTap Add songs to fill it.", playlist, currentId, bottomPadding, actions) {
+                    item(contentType = "header") { PlaylistHeader(playlist, inPlaylist.size, all, onBack = { open = null }) }
+                }
+            }
+            genre != null -> {
+                val inGenre = remember(all, genre) { all.filter { it.genre.ifEmpty { NO_GENRE }.equals(genre, ignoreCase = true) } }
+                SongListPage(inGenre, songs == null, "No songs left in this genre.", null, currentId, bottomPadding, actions) {
+                    item(contentType = "header") { BackTitle(genre, inGenre.size, onBack = { open = null }) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPadding: Dp, onOpen: (String) -> Unit) {
+    val genres = remember(all) { genreGroups(all) }
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        item(contentType = "title") {
+            Text(
+                "Playlists", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp,
+                modifier = Modifier.statusBarsPadding().padding(start = 20.dp, top = 24.dp, bottom = 10.dp),
+            )
+        }
+        item(contentType = "action") { NewPlaylistRow() }
+        items(UserLibrary.playlists, key = { it.id }, contentType = { "row" }) { playlist ->
+            PlaylistRow(playlist.name, songsIn(playlist, all), Modifier.animateItem(fadeOutSpec = null)) { onOpen("p:" + playlist.id) }
+        }
+        item(contentType = "section") {
+            Text("By genre", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
+        }
+        if (GenreSorter.arranged) {
+            if (GenreSorter.remaining > 0) {
+                item(contentType = "note") {
+                    Text("Finding genres online, ${GenreSorter.remaining} left…", color = Subtle, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
+                }
+            }
+            items(genres, key = { "g:" + it.first }, contentType = { "row" }) { (genre, songs) ->
+                PlaylistRow(genre, songs, Modifier.animateItem(fadeOutSpec = null)) { onOpen("g:$genre") }
+            }
+        } else {
+            item(contentType = "action") {
+                ActionRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online") { GenreSorter.answer(true) }
+            }
+        }
+    }
+}
+
+/** A row in the overview that does something, rather than opening songs. */
+@Composable
+private fun ActionRow(icon: ImageVector, label: String, detail: String? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().bounceClick(onClick)
+            .liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)).background(Accent), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(30.dp), tint = Color.Black)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (detail != null) Text(detail, fontSize = 13.sp, lineHeight = 17.sp, color = Subtle)
+        }
+    }
+}
+
+@Composable
+private fun NewPlaylistRow() {
+    var creating by remember { mutableStateOf(false) }
+    ActionRow(Icons.Rounded.Add, "New playlist") { creating = true }
+    if (creating) {
+        NameDialog("New playlist", "", "Create", onCancel = { creating = false }) {
+            UserLibrary.createPlaylist(it)
+            creating = false
+        }
+    }
+}
+
+@Composable
+private fun PlaylistRow(name: String, songs: List<Song>, modifier: Modifier, onOpen: () -> Unit) {
+    val art = rememberArt(songs.firstOrNull()?.id, 160)
+    Row(
+        modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().bounceClick(onOpen)
+            .liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtImage(art, Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(songCount(songs.size), fontSize = 13.sp, color = Subtle)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = Subtle)
+    }
+}
+
+internal fun songCount(count: Int) = "$count ${if (count == 1) "song" else "songs"}"
+
+/** The top of an opened page: a way back, its name, and how many songs it holds. */
+@Composable
+private fun BackTitle(title: String, count: Int, onBack: () -> Unit) {
+    Row(Modifier.statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+        Spacer(Modifier.width(4.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(songCount(count), fontSize = 13.sp, color = Subtle)
+        }
+    }
+}
+
+/** The top of an open playlist: its name, and adding songs, renaming and deleting. */
+@Composable
+private fun PlaylistHeader(playlist: Playlist, count: Int, all: List<Song>, onBack: () -> Unit) {
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    Column {
+        BackTitle(playlist.name, count, onBack)
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassPill("Add songs", Icons.Rounded.Add, Modifier.weight(1f)) { picking = true }
+            GlassIcon(Icons.Rounded.Edit, "Rename playlist") { renaming = true }
+            GlassIcon(Icons.Rounded.Delete, "Delete playlist") { deleting = true }
+        }
+    }
+    if (renaming) {
+        NameDialog("Rename playlist", playlist.name, "Save", onCancel = { renaming = false }) {
+            UserLibrary.renamePlaylist(playlist.id, it)
+            renaming = false
+        }
+    }
+    if (deleting) {
+        ConfirmDialog(
+            "Delete this playlist?",
+            "“${playlist.name}” will be deleted. The songs stay on your device.",
+            "Delete", "Keep it",
+            onCancel = { deleting = false },
+        ) {
+            deleting = false
+            UserLibrary.deletePlaylist(playlist.id)
+            onBack()
+        }
+    }
+    if (picking) SongPickerSheet(playlist.id, all, onClose = { picking = false })
+}
+
+@Composable
+private fun GlassIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.bounceClick(onClick).size(48.dp).liquidGlass(RoundedCornerShape(16.dp)),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, description) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongPickerSheet(playlistId: String, all: List<Song>, onClose: () -> Unit) {
+    val playlist = UserLibrary.playlists.firstOrNull { it.id == playlistId } ?: return
+    val sorted = remember(all, UserLibrary.sortOrder) { sortSongs(all, UserLibrary.sortOrder) }
+    ModalBottomSheet(
+        onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SheetBg,
+        contentColor = Color.White,
+    ) {
+        Text("Add songs", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+        LazyColumn(Modifier.fillMaxHeight(0.85f).navigationBarsPadding()) {
+            items(sorted, key = { it.path }) { song ->
+                val added = song.path in playlist.songPaths
+                Row(
+                    Modifier.fillMaxWidth().clickable { UserLibrary.toggleSong(playlistId, song.path) }.padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArtImage(rememberArt(song.id, 160), Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(song.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(song.artist, fontSize = 13.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(
+                        if (added) Icons.Rounded.CheckCircle else Icons.Rounded.AddCircleOutline,
+                        if (added) "In this playlist" else "Add to this playlist",
+                        tint = if (added) Accent else Subtle,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------- A song's menu ----------
+
+private enum class MenuPage { Actions, AddToPlaylist, Edit }
+
+/** What the three dots on a song open: add it to a playlist, edit its details, remove or delete it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SongMenu(song: Song, openPlaylist: Playlist?, onEdited: (Song) -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
+    var page by remember { mutableStateOf(MenuPage.Actions) }
+    when (page) {
+        MenuPage.Actions -> ModalBottomSheet(onClose, containerColor = SheetBg, contentColor = Color.White) {
+            Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+                Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
+                    Text(song.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, fontSize = 14.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                MenuRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { page = MenuPage.AddToPlaylist }
+                MenuRow(Icons.Rounded.Edit, "Edit song details") { page = MenuPage.Edit }
+                if (openPlaylist != null) {
+                    MenuRow(Icons.Rounded.RemoveCircleOutline, "Remove from this playlist") {
+                        UserLibrary.toggleSong(openPlaylist.id, song.path)
+                        onClose()
+                    }
+                }
+                MenuRow(Icons.Rounded.DeleteForever, "Delete from device", Danger) {
+                    onClose()
+                    onDelete()
+                }
+            }
+        }
+        MenuPage.AddToPlaylist -> AddToPlaylistSheet(song, onClose)
+        MenuPage.Edit -> EditSongDialog(song, onEdited, onClose)
+    }
+}
+
+@Composable
+internal fun MenuRow(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint)
+        Spacer(Modifier.width(16.dp))
+        Text(label, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddToPlaylistSheet(song: Song, onClose: () -> Unit) {
+    var creating by remember { mutableStateOf(false) }
+    ModalBottomSheet(onClose, containerColor = SheetBg, contentColor = Color.White) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp).verticalScroll(rememberScrollState())) {
+            Text("Add to playlist", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+            MenuRow(Icons.Rounded.Add, "New playlist", Accent) { creating = true }
+            UserLibrary.playlists.forEach { playlist ->
+                val added = song.path in playlist.songPaths
+                MenuRow(if (added) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.QueueMusic, playlist.name, if (added) Accent else Color.White) {
+                    UserLibrary.toggleSong(playlist.id, song.path)
+                }
+            }
+        }
+    }
+    if (creating) {
+        NameDialog("New playlist", "", "Create", onCancel = { creating = false }) {
+            UserLibrary.createPlaylist(it, listOf(song.path))
+            creating = false
+        }
+    }
+}
+
+/** Fixes a song's details everywhere in Kiku. Lyrics are looked up again with the new names, which also fixes wrong lyrics. */
+@Composable
+private fun EditSongDialog(song: Song, onEdited: (Song) -> Unit, onClose: () -> Unit) {
+    var title by rememberSaveable { mutableStateOf(song.title) }
+    var artist by rememberSaveable { mutableStateOf(song.artist.takeUnless { it == UNKNOWN_ARTIST }.orEmpty()) }
+    var album by rememberSaveable { mutableStateOf(song.album) }
+    var genre by rememberSaveable { mutableStateOf(song.genre) }
+    val ready = title.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = SheetBg,
+        title = { Text("Edit song details", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DetailField("Title", title) { title = it }
+                DetailField("Artist", artist) { artist = it }
+                DetailField("Album", album) { album = it }
+                DetailField("Genre", genre) { genre = it }
+                Text("Changes show in Kiku. The music file itself isn't changed.", fontSize = 12.sp, lineHeight = 16.sp, color = Subtle)
+                if (UserLibrary.isEdited(song)) {
+                    TextButton({
+                        UserLibrary.undoEdit(song)
+                        onClose()
+                    }) { Text("Undo my edits") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                {
+                    val newTitle = title.trim()
+                    val newArtist = artist.trim()
+                    val newAlbum = album.trim()
+                    val newGenre = cleanGenre(genre).orEmpty()
+                    UserLibrary.edit(song, newTitle, newArtist, newAlbum, newGenre)
+                    onEdited(song.copy(title = newTitle, artist = newArtist.ifEmpty { UNKNOWN_ARTIST }, album = newAlbum, genre = newGenre))
+                    onClose()
+                },
+                enabled = ready,
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun DetailField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value, { onChange(it.take(200)) },
+        label = { Text(label) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+// ---------- Dialogs ----------
+
+@Composable
+private fun NameDialog(title: String, initial: String, confirm: String, onCancel: () -> Unit, onDone: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = SheetBg,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                name, { name = it.take(60) },
+                placeholder = { Text("Playlist name") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton({ onDone(name.trim()) }, enabled = name.isNotBlank()) { Text(confirm) } },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+internal fun ConfirmDialog(title: String, message: String, confirm: String, cancel: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = Color(0xFF1B1B20),
+        icon = { Icon(Icons.Rounded.DeleteForever, null, tint = Danger) },
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = { Text(message, textAlign = TextAlign.Center) },
+        confirmButton = { TextButton(onConfirm) { Text(confirm, color = Danger, fontWeight = FontWeight.Bold) } },
+        dismissButton = { TextButton(onCancel) { Text(cancel) } },
+    )
+}

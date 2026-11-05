@@ -1,0 +1,8 @@
+<resources>
+    <!-- Android 12+ always shows a system splash; keep it blank so the animated logo is the first thing drawn. -->
+    <style name="Theme.Kiku" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_empty</item>
+    </style>
+</resources>

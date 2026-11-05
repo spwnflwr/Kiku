@@ -1,0 +1,583 @@
+import SwiftUI
+import UIKit
+
+private enum ResultTab {
+    case songs, albums, lossless
+}
+
+/// Search other people's shared music and pull songs straight into the library. Just music: no chats, rooms or lists of people.
+struct OnlineView: View {
+    @AppStorage("name") private var userName = ""
+    @State private var query = ""
+    @State private var tab = ResultTab.songs
+    @State private var openAlbum: AlbumGroup?
+
+    private var net: Soulseek { .shared }
+
+    var body: some View {
+        let results = net.results
+        let songs = groupSongs(results)
+        let losslessSongs = groupSongs(results.filter(\.lossless))
+        let albums = groupAlbums(results)
+        NavigationStack {
+            List {
+                HStack(spacing: 12) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 28))
+                        .foregroundStyle(Color.kikuGreen)
+                    Text("Online")
+                        .font(.system(size: 30, weight: .bold))
+                        .tracking(-0.6)
+                }
+                .plainRow(top: 20, bottom: 4, horizontal: 20)
+                if net.account == nil {
+                    SignInCard(userName: userName).plainRow(top: 8, bottom: 8)
+                } else {
+                    SearchField(query: $query, placeholder: "Any song, artist or album") {
+                        tab = .songs
+                        net.search(query)
+                    }
+                    .plainRow(top: 12, bottom: 12)
+                    SearchHeader(songCount: songs.count, albumCount: albums.count, losslessCount: losslessSongs.count, tab: $tab)
+                        .plainRow(bottom: 6, horizontal: 20)
+                    resultRows(songs: songs, losslessSongs: losslessSongs, albums: albums)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
+            .background { AppBackground() }
+            .statusBarFade()
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $openAlbum) { AlbumPage(album: $0) }
+        }
+        .onChange(of: AppUI.shared.onlineSearch) { _, request in
+            guard let request else { return }
+            query = request
+            tab = .songs
+            openAlbum = nil
+            if net.account != nil { net.search(request) }
+            AppUI.shared.onlineSearch = nil
+        }
+    }
+
+    @ViewBuilder
+    private func resultRows(songs: [SongGroup], losslessSongs: [SongGroup], albums: [AlbumGroup]) -> some View {
+        let shownKeys = Set(net.results.map(\.key))
+        let others = net.downloads.filter { !shownKeys.contains($0.result.key) && $0.stage != .done }
+        if !others.isEmpty {
+            Text("Downloads")
+                .font(.system(size: 18, weight: .bold))
+                .plainRow(top: 12, bottom: 4, horizontal: 20)
+            ForEach(others) { TrackRow(result: $0.result).plainRow(top: 3, bottom: 3) }
+        }
+        if net.lastQuery.isEmpty && net.results.isEmpty && others.isEmpty {
+            EmptyState(message: "Search for any song, and download it straight into your library.", icon: "globe")
+                .plainRow()
+        }
+        if tab == .albums && !albums.isEmpty {
+            let pairs = stride(from: 0, to: albums.count, by: 2).map { Array(albums[$0..<min($0 + 2, albums.count)]) }
+            ForEach(pairs, id: \.first?.id) { pair in
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(pair) { album in
+                        AlbumCard(album: album) { openAlbum = album }
+                    }
+                    if pair.count == 1 { Color.clear.frame(maxWidth: .infinity) }
+                }
+                .plainRow(top: 5, bottom: 5)
+            }
+        } else {
+            ForEach(tab == .lossless ? losslessSongs : songs) { song in
+                SongCard(song: song).plainRow(top: 5, bottom: 5)
+            }
+        }
+    }
+}
+
+/// A starting point for the name: letters from the person's own name and a few digits. They still choose it.
+private func suggestedName(_ userName: String) -> String {
+    let letters = String(userName.lowercased().filter { ("a"..."z").contains($0) }.prefix(12))
+    return (letters.isEmpty ? "listener" : letters) + String(Int.random(in: 100..<10_000))
+}
+
+/// Most people have no account here, so this is one step: choose a name. Kiku makes a strong password itself and keeps
+/// it encrypted, which also means nobody can reuse a real password on a network that sends passwords unencrypted.
+private struct SignInCard: View {
+    let userName: String
+    @State private var haveAccount = false
+    @State private var name = ""
+    @State private var password = ""
+
+    private var net: Soulseek { .shared }
+
+    var body: some View {
+        let ready = !name.trimmed.isEmpty && (!haveAccount || !password.isEmpty) && net.link != .connecting
+        VStack(alignment: .leading, spacing: 12) {
+            Text(haveAccount ? "Sign in" : "Choose your name")
+                .font(.system(size: 22, weight: .bold))
+            Text(haveAccount
+                ? "Signing in here signs you out anywhere else you use this account."
+                : "That's all you need: no email, and no password to think of. Kiku creates a strong one and keeps it encrypted on this phone.")
+                .font(.system(size: 14))
+                .foregroundStyle(Color.kikuSubtle)
+            field(TextField(haveAccount ? "Username" : "Your name online", text: Binding(get: { name }, set: { name = String($0.prefix(30)) })))
+                .accessibilityIdentifier("account-name")
+            if haveAccount {
+                field(SecureField("Password", text: $password))
+            }
+            if let problem = net.loginError {
+                Text(problem).font(.system(size: 13)).foregroundStyle(Color.kikuAmber)
+            }
+            if net.link == .unreachable {
+                Text("Couldn't reach the network. Check your connection.").font(.system(size: 13)).foregroundStyle(Color.kikuAmber)
+            }
+            PillButton(
+                label: net.link == .connecting ? "Connecting…" : "Continue",
+                icon: "arrow.right",
+                background: ready ? .kikuGreen : Color.white.opacity(0.1),
+                foreground: ready ? .black : .white
+            ) {
+                if ready { net.signIn(user: name.trimmed, password: haveAccount ? password : nil) }
+            }
+            Text("Music here comes from other people's shared folders over a peer-to-peer network. They can see your IP address, and searches aren't encrypted. Only download music you have the right to.")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.kikuSubtle)
+            Button(haveAccount ? "Create a new one instead" : "I already have an account") {
+                withAnimation { haveAccount.toggle() }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Color.kikuGreen)
+            .padding(.vertical, 6)
+        }
+        .padding(20)
+        .liquidGlass(cornerRadius: 24)
+        .onAppear { if name.isEmpty { name = suggestedName(userName) } }
+    }
+
+    private func field(_ content: some View) -> some View {
+        content
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .padding(.horizontal, 14)
+            .frame(height: 52)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct SearchHeader: View {
+    let songCount: Int
+    let albumCount: Int
+    let losslessCount: Int
+    @Binding var tab: ResultTab
+
+    private var net: Soulseek { .shared }
+
+    private var status: String? {
+        let people = Set(net.results.map(\.user)).count
+        switch net.link {
+        case .unreachable: return "Couldn't reach the network. Check your connection and search again."
+        case .rejected: return net.loginError
+        case .signedInElsewhere: return "Your account signed in somewhere else. Search again to use it here."
+        default: break
+        }
+        if !net.results.isEmpty { return "Shared by \(people) \(people == 1 ? "person" : "people")" + (net.searching ? ", still looking…" : "") }
+        if net.searching { return "Asking people…" }
+        return net.lastQuery.isEmpty ? nil : "Nothing found. Try fewer or different words."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !net.lastQuery.isEmpty {
+                Text("Results for “\(net.lastQuery)”")
+                    .font(.system(size: 20, weight: .bold))
+                    .lineLimit(2)
+            }
+            if let status {
+                Text(status).font(.system(size: 13)).foregroundStyle(Color.kikuSubtle)
+            }
+            if net.searching {
+                ProgressView().progressViewStyle(.linear).tint(Color.kikuGreen).padding(.top, 4)
+            }
+            if songCount > 0 {
+                HStack(spacing: 8) {
+                    GlassChip(label: "Songs", selected: tab == .songs, count: songCount) { tab = .songs }
+                    if albumCount > 0 { GlassChip(label: "Albums", selected: tab == .albums, count: albumCount) { tab = .albums } }
+                    if losslessCount > 0 { GlassChip(label: "Lossless", selected: tab == .lossless, count: losslessCount) { tab = .lossless } }
+                }
+                .padding(.top, 8)
+            }
+        }
+    }
+}
+
+private func uploaderColor(_ user: String) -> Color {
+    let hash = user.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFFFF }
+    return Color(hue: Double(hash % 360) / 360, saturation: 0.55, brightness: 0.9)
+}
+
+private func fileFacts(_ result: SearchResult) -> String {
+    var facts = "\(result.format)  \(String(format: "%.1f", Double(result.size) / 1_048_576)) MB"
+    if result.seconds > 0 { facts += "  \(formatTime(ms: result.seconds * 1000))" }
+    return facts
+}
+
+// MARK: - Songs
+
+/// One song. The button grabs the best copy right away; opening the card shows everyone who has it.
+private struct SongCard: View {
+    let song: SongGroup
+    @State private var open = false
+
+    var body: some View {
+        // The button follows whichever copy is already downloading.
+        let downloads = Soulseek.shared.downloads
+        let source = song.sources.first { result in downloads.contains { $0.result.key == result.key } } ?? song.best
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) { open.toggle() }
+                } label: {
+                    HStack(spacing: 12) {
+                        CoverImage(term: "\(song.artist) \(song.title)", entity: "song", seed: song.title)
+                            .frame(width: 58, height: 58)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(song.title).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                            Text(song.artist.isEmpty ? (song.best.album.isEmpty ? unknownArtist : song.best.album) : song.artist)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.kikuSubtle)
+                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text(source.format).fontWeight(.semibold).foregroundStyle(Color.kikuGreen)
+                                Text("\(song.sources.count) \(song.sources.count == 1 ? "source" : "sources")").foregroundStyle(Color.kikuSubtle)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color.kikuSubtle)
+                                    .rotationEffect(.degrees(open ? 180 : 0))
+                            }
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(song.title), \(song.artist), \(open ? "hide" : "show") sources")
+                DownloadControl(result: source)
+            }
+            .padding(10)
+            if !open { DownloadNote(result: source) }
+            if open {
+                VStack(spacing: 6) {
+                    ForEach(song.sources.prefix(25)) { SourceRow(result: $0) }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+                .transition(.opacity)
+            }
+        }
+        .liquidGlass(cornerRadius: 22)
+    }
+}
+
+/// Who is sharing a copy, and how good and how quick that copy is.
+private struct SourceRow: View {
+    let result: SearchResult
+
+    var body: some View {
+        let color = uploaderColor(result.user)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text(String(result.uploader.prefix(1)).uppercased())
+                    .font(.system(size: 15, weight: .bold))
+                    .frame(width: 36, height: 36)
+                    .background(LinearGradient(colors: [color, color.darkened(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(result.uploader).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).lineLimit(1)
+                    Text(fileFacts(result)).font(.system(size: 12)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
+                    HStack(spacing: 10) {
+                        Meter(label: "Quality", level: result.qualityLevel, color: .kikuGreen)
+                        Meter(label: "Speed", level: result.speedLevel, color: .kikuSky)
+                        Text(result.slotFree ? "Ready" : "\(result.queue) waiting")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(result.slotFree ? Color.kikuGreen : Color.kikuAmber)
+                    }
+                }
+                Spacer(minLength: 0)
+                DownloadControl(result: result)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            DownloadNote(result: result)
+        }
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// A row of five bars, growing like a signal-strength icon.
+private struct Meter: View {
+    let label: String
+    let level: Int
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(label).font(.system(size: 11)).foregroundStyle(Color.kikuSubtle)
+            HStack(alignment: .bottom, spacing: 1) {
+                ForEach(0..<5, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(i < level ? color : Color.white.opacity(0.16))
+                        .frame(width: 3, height: 11 * CGFloat(i + 1) / 5)
+                }
+            }
+            .frame(height: 11, alignment: .bottom)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("\(label) \(level) out of 5")
+    }
+}
+
+// MARK: - Albums
+
+private struct AlbumCard: View {
+    let album: AlbumGroup
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                CoverImage(term: "\(album.artist) \(album.title)", entity: "album", seed: album.title)
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.bottom, 6)
+                Text(album.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text(album.artist.isEmpty ? unknownArtist : album.artist).font(.system(size: 12)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
+                Text("\(album.tracks.count) tracks").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.kikuGreen).padding(.top, 2)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlass(cornerRadius: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BounceStyle())
+        .accessibilityLabel("\(album.title), \(album.artist), \(album.tracks.count) tracks")
+    }
+}
+
+private struct AlbumPage: View {
+    let album: AlbumGroup
+
+    var body: some View {
+        let first = album.tracks[0]
+        List {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
+                    CoverImage(term: "\(album.artist) \(album.title)", entity: "album", seed: album.title)
+                        .frame(width: 128, height: 128)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(album.title).font(.system(size: 24, weight: .bold)).tracking(-0.4).lineLimit(3)
+                        Text("by \(album.artist.isEmpty ? unknownArtist : album.artist)").font(.system(size: 14)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
+                        Text("Shared by \(first.uploader)").font(.system(size: 12, weight: .semibold)).foregroundStyle(uploaderColor(first.user)).lineLimit(1)
+                    }
+                }
+                HStack(spacing: 8) {
+                    FactChip(value: "\(album.tracks.count)", label: "TRACKS")
+                    FactChip(value: first.format, label: "FORMAT")
+                    if album.copies > 1 { FactChip(value: "\(album.copies)", label: "COPIES") }
+                }
+                PillButton(label: "Download all", icon: "arrow.down.to.line") { Soulseek.shared.download(album.tracks) }
+            }
+            .padding(16)
+            .liquidGlass(cornerRadius: 26)
+            .plainRow(top: 8, bottom: 8)
+            ForEach(album.tracks) { TrackRow(result: $0).plainRow(top: 3, bottom: 3) }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background { AppBackground() }
+        .navigationTitle("Album")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct FactChip: View {
+    let value: String
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(value).font(.system(size: 13, weight: .bold)).lineLimit(1)
+            Text(label).font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(Color.kikuSubtle).lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct TrackRow: View {
+    let result: SearchResult
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(result.title).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                    Text(fileFacts(result)).font(.system(size: 12)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                DownloadControl(result: result)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .padding(.vertical, 8)
+            DownloadNote(result: result)
+        }
+        .liquidGlass(cornerRadius: 18)
+    }
+}
+
+// MARK: - Downloading
+
+private struct DownloadControl: View {
+    let result: SearchResult
+
+    var body: some View {
+        let net = Soulseek.shared
+        let download = net.downloads.first { $0.result.key == result.key }
+        Button {
+            switch download?.stage {
+            case nil, .failed: net.download([result])
+            case .done: break
+            default:
+                if let download { net.cancel(download) }
+            }
+        } label: {
+            ZStack {
+                switch download?.stage {
+                case nil:
+                    Circle().fill(Color.white.opacity(0.1)).frame(width: 38, height: 38)
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 17, weight: .semibold))
+                case .connecting, .queued:
+                    ProgressView().tint(Color.kikuAmber)
+                case .downloading:
+                    let fraction = download.map { $0.total > 0 ? Double($0.received) / Double($0.total) : 0 } ?? 0
+                    Circle().stroke(Color.white.opacity(0.12), lineWidth: 3).frame(width: 36, height: 36)
+                    Circle()
+                        .trim(from: 0, to: fraction)
+                        .stroke(Color.kikuGreen, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 36, height: 36)
+                    Text("\(Int(fraction * 100))").font(.system(size: 11, weight: .bold))
+                case .done:
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 26)).foregroundStyle(Color.kikuGreen)
+                case .failed:
+                    Image(systemName: "arrow.clockwise").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.kikuAmber)
+                }
+            }
+            .frame(width: 46, height: 46)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label(download?.stage))
+    }
+
+    private func label(_ stage: Stage?) -> String {
+        switch stage {
+        case nil: return "Download"
+        case .connecting, .queued: return "Waiting. Tap to cancel."
+        case .downloading: return "Downloading. Tap to cancel."
+        case .done: return "In your library"
+        case .failed: return "Try again"
+        }
+    }
+}
+
+private struct DownloadNote: View {
+    let result: SearchResult
+
+    var body: some View {
+        if let download = Soulseek.shared.downloads.first(where: { $0.result.key == result.key }), let note = download.note {
+            Text(note)
+                .font(.system(size: 12))
+                .foregroundStyle(download.stage == .failed ? Color.kikuAmber : Color.kikuSubtle)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+        }
+    }
+}
+
+// MARK: - Cover art
+
+/// Search results are only files, so covers are looked up by name on iTunes' free search API.
+private actor CoverStore {
+    static let shared = CoverStore()
+
+    private var images = [String: UIImage]()
+    private var misses = Set<String>()
+    private var running = 0
+    private var waiting = [CheckedContinuation<Void, Never>]()
+
+    func load(term: String, entity: String) async -> UIImage? {
+        let key = "\(entity):\(term)"
+        if term.trimmed.isEmpty || misses.contains(key) { return nil }
+        if let known = images[key] { return known }
+        // It allows about 20 lookups a minute: only what's on screen, a few at a time.
+        if running >= 3 { await withCheckedContinuation { waiting.append($0) } }
+        running += 1
+        let image = await fetch(term: term, entity: entity)
+        running -= 1
+        if !waiting.isEmpty { waiting.removeFirst().resume() }
+        if let image {
+            images[key] = image
+        } else {
+            misses.insert(key) // a miss isn't retried: it would only burn the rate limit
+        }
+        return image
+    }
+
+    private func fetch(term: String, entity: String) async -> UIImage? {
+        guard let body = try? await httpGet("https://itunes.apple.com/search?media=music&limit=1&entity=\(entity)&term=\(encoded(term))"),
+              let data = body.data(using: .utf8),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let first = (json["results"] as? [[String: Any]])?.first,
+              let art = (first["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100", with: "300x300"),
+              art.hasPrefix("https://"), let url = URL(string: art),
+              let (bytes, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        return UIImage(data: bytes)
+    }
+}
+
+/// The album's cover, or a tile in a colour of its own while there isn't one.
+private struct CoverImage: View {
+    let term: String
+    let entity: String
+    let seed: String
+    @State private var image: UIImage? = nil
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Color.clear
+                    .overlay(Image(uiImage: image).resizable().scaledToFill())
+                    .clipped()
+                    .transition(.opacity)
+            } else {
+                let hue = Double(seed.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFFFF } % 360) / 360
+                LinearGradient(
+                    colors: [Color(hue: hue, saturation: 0.5, brightness: 0.55), Color(hue: (hue + 0.14).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.2)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                )
+                Image(systemName: entity == "album" ? "opticaldisc.fill" : "music.note").foregroundStyle(Color.white.opacity(0.55))
+            }
+        }
+        .task(id: term) {
+            let loaded = await CoverStore.shared.load(term: term, entity: entity)
+            withAnimation(.easeInOut(duration: 0.35)) { image = loaded }
+        }
+        .accessibilityHidden(true)
+    }
+}

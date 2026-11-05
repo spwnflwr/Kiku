@@ -1,0 +1,20 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+*.apk
+
+# Signing material must never be committed.
+*.jks
+*.keystore
+keystore.properties
+
+# iOS: the Xcode project and its plist are generated from project.yml
+ios/*.xcodeproj/
+ios/build/
+ios/Kiku/Info.plist
+ios/ci/beat.*
+ios/*.log
+*.ipa

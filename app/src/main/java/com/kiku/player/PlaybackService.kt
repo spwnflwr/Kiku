@@ -1,0 +1,200 @@
+package com.kiku.player
+
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.widget.Toast
+import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlin.math.log10
+
+/** Owns the player so music keeps going with the screen off, with lock-screen and notification controls. */
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) })
+        // Every audio buffer also passes through Spectrum, which powers the visualizers.
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(Spectrum)))
+                    .build()
+        }
+        val player = ExoPlayer.Builder(this, renderers)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        Loudness.attach(player.audioSessionId)
+        Eq.attach(this, player.audioSessionId)
+        // A corrupt or unsupported file shouldn't freeze the player: move on, but give up if nothing in the queue plays.
+        player.addListener(object : Player.Listener {
+            private var failures = 0
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) failures = 0
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Toast.makeText(this@PlaybackService, "Couldn't play this song", Toast.LENGTH_SHORT).show()
+                if (++failures < player.mediaItemCount && player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                }
+            }
+        })
+        session = MediaSession.Builder(this, player)
+            .setCallback(object : MediaSession.Callback {
+                // Controllers don't send the playable URI across, so it travels in requestMetadata.
+                override fun onAddMediaItems(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    mediaItems: MutableList<MediaItem>,
+                ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(
+                    mediaItems.map { item ->
+                        item.requestMetadata.mediaUri?.let { item.buildUpon().setUri(it).build() } ?: item
+                    }.toMutableList()
+                )
+            })
+            .build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = session?.player ?: return
+        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        Loudness.release()
+        Eq.release()
+        session?.run {
+            player.release()
+            release()
+        }
+        session = null
+        super.onDestroy()
+    }
+}
+
+/**
+ * Volume past the system maximum, using the platform's LoudnessEnhancer (it limits peaks instead of hard-clipping).
+ * Deliberately not saved: starting each session at 100% means a forgotten boost can't blast a new pair of headphones.
+ */
+object Loudness {
+    const val MAX_PERCENT = 300
+    private var enhancer: LoudnessEnhancer? = null
+    var percent by mutableIntStateOf(100); private set
+    var available by mutableStateOf(false); private set
+
+    fun attach(audioSessionId: Int) {
+        enhancer = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull() // not every device or emulator has it
+        available = enhancer != null
+    }
+
+    fun set(value: Int) {
+        percent = value.coerceIn(100, MAX_PERCENT)
+        enhancer?.run {
+            setTargetGain((2000 * log10(percent / 100.0)).toInt()) // millibels of amplitude gain
+            enabled = percent > 100
+        }
+    }
+
+    fun release() {
+        enhancer?.release()
+        enhancer = null
+        available = false
+        percent = 100
+    }
+}
+
+/** The platform's equalizer on the player's audio. Unlike the boost, it stays how you left it. */
+object Eq {
+    private var equalizer: Equalizer? = null
+    private var prefs: SharedPreferences? = null
+    /** Centre frequency of each band in Hz. Empty when the device has no equalizer. */
+    var bandsHz by mutableStateOf(emptyList<Int>()); private set
+    var presets by mutableStateOf(emptyList<String>()); private set
+    var activePreset by mutableIntStateOf(-1); private set
+    /** Each band's level in millibels. */
+    val levels = mutableStateListOf<Int>()
+    var minLevel = -1500; private set
+    var maxLevel = 1500; private set
+
+    fun attach(context: Context, audioSessionId: Int) {
+        val eq = runCatching { Equalizer(0, audioSessionId) }.getOrNull() ?: return
+        equalizer = eq
+        prefs = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
+        val bands = eq.numberOfBands.toInt()
+        minLevel = eq.bandLevelRange[0].toInt()
+        maxLevel = eq.bandLevelRange[1].toInt()
+        bandsHz = List(bands) { eq.getCenterFreq(it.toShort()) / 1000 }
+        presets = List(eq.numberOfPresets.toInt()) { eq.getPresetName(it.toShort()) }
+        val saved = prefs?.getString("eq", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == bands }
+        levels.clear()
+        levels.addAll(saved ?: List(bands) { 0 })
+        levels.forEachIndexed { band, level -> eq.setBandLevel(band.toShort(), level.coerceIn(minLevel, maxLevel).toShort()) }
+        eq.enabled = levels.any { it != 0 }
+    }
+
+    fun setBand(band: Int, level: Int) {
+        val eq = equalizer ?: return
+        levels[band] = level.coerceIn(minLevel, maxLevel)
+        activePreset = -1
+        eq.setBandLevel(band.toShort(), levels[band].toShort())
+        eq.enabled = levels.any { it != 0 }
+    }
+
+    fun usePreset(index: Int) {
+        val eq = equalizer ?: return
+        eq.usePreset(index.toShort())
+        for (band in levels.indices) levels[band] = eq.getBandLevel(band.toShort()).toInt()
+        activePreset = index
+        eq.enabled = levels.any { it != 0 }
+        save()
+    }
+
+    fun save() {
+        prefs?.edit()?.putString("eq", levels.joinToString(","))?.apply()
+    }
+
+    fun release() {
+        equalizer?.release()
+        equalizer = null
+        bandsHz = emptyList()
+        presets = emptyList()
+        activePreset = -1
+        levels.clear()
+    }
+}

@@ -1,0 +1,79 @@
+# Describes the Xcode project; `xcodegen generate` turns this into Kiku.xcodeproj (which isn't committed).
+name: Kiku
+options:
+  bundleIdPrefix: com.kiku
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.2"
+    CURRENT_PROJECT_VERSION: "3"
+targets:
+  Kiku:
+    type: application
+    platform: iOS
+    sources: [Kiku]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kiku.player
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Kiku/Info.plist
+      properties:
+        CFBundleDisplayName: Kiku
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        # Keeps music going with the screen off.
+        UIBackgroundModes: [audio]
+        # Shows Kiku's folder in the Files app, the one way iPhones let songs be dropped in by hand.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio]
+        NSLocationWhenInUseUsageDescription: Music of the Day uses your approximate location for today's weather. It's rounded to about 10 km and never saved.
+  KikuTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [KikuTests]
+    dependencies:
+      - target: Kiku
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  KikuUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [KikuUITests]
+    dependencies:
+      - target: Kiku
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Kiku:
+    build:
+      targets:
+        Kiku: all
+        KikuTests: [test]
+        KikuUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - KikuTests
+        - KikuUITests
+    archive:
+      config: Release

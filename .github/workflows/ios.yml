@@ -1,0 +1,113 @@
+name: iOS
+
+# Apple only allows iOS apps to be compiled on a Mac, so this does it on GitHub's. It compiles the app, runs the tests,
+# tours the app on a simulated iPhone saving a screenshot of each screen, and builds an installable (unsigned) copy.
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Show the tools
+        run: |
+          xcodebuild -version
+          sw_vers
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Pick a simulated iPhone
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          phones = [d for runtime, group in devices.items() if 'iOS' in runtime for d in group if d['name'].startswith('iPhone')]
+          print(sorted(phones, key=lambda d: d['name'])[-1]['udid'])
+          ")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl location "$UDID" set 14.6,121.0
+          xcrun simctl privacy "$UDID" grant location com.kiku.player || true
+
+      - name: Compile
+        run: |
+          mkdir -p build
+          bash ci/quiet.sh build/compile.log "error:|\*\* " xcodebuild build-for-testing -project Kiku.xcodeproj -scheme Kiku -destination "id=$UDID" -derivedDataPath build/data
+
+      - name: Prepare test songs and the local stand-in network
+        run: |
+          mkdir -p "$RUNNER_TEMP/songs"
+          python3 ci/make_test_mp3s.py "$RUNNER_TEMP/songs"
+          python3 ci/make_beat_wav.py "$RUNNER_TEMP/songs/Beat Check.wav"
+          nohup python3 ci/fake_network.py 127.0.0.1 > "$RUNNER_TEMP/standin.log" 2>&1 &
+          sleep 8
+          cat "$RUNNER_TEMP/standin.log"
+
+      - name: Unit tests
+        run: bash ci/quiet.sh build/unit.log "error:|Test Case.*failed|Executed [0-9]+ tests|\*\* " xcodebuild test-without-building -project Kiku.xcodeproj -scheme Kiku -destination "id=$UDID" -derivedDataPath build/data -only-testing:KikuTests -resultBundlePath build/unit.xcresult
+
+      - name: Tour the app
+        continue-on-error: true
+        env:
+          TEST_RUNNER_KIKU_SERVER: "127.0.0.1:12242"
+        run: |
+          export TEST_RUNNER_KIKU_SEED_DIR="$RUNNER_TEMP/songs"
+          bash ci/quiet.sh build/tour.log "error:|Not on screen|Test Case.*(failed|passed)|Executed [0-9]+ tests|\*\* " xcodebuild test-without-building -project Kiku.xcodeproj -scheme Kiku -destination "id=$UDID" -derivedDataPath build/data -only-testing:KikuUITests -resultBundlePath build/tour.xcresult
+
+      - name: Collect the screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p build/screens
+          xcrun xcresulttool export attachments --path build/tour.xcresult --output-path build/screens || true
+          ls build/screens | head -40
+          cat "$RUNNER_TEMP/standin.log" | tail -20 || true
+
+      - name: Upload the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: ios/build/screens
+          if-no-files-found: warn
+
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: ios/build/*.log
+          if-no-files-found: ignore
+
+      - name: Build the installable copy
+        run: |
+          bash ci/quiet.sh build/archive.log "error:|\*\* " xcodebuild archive -project Kiku.xcodeproj -scheme Kiku -configuration Release -destination "generic/platform=iOS" -archivePath build/Kiku.xcarchive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          mkdir -p build/ipa/Payload
+          cp -R build/Kiku.xcarchive/Products/Applications/Kiku.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../Kiku-unsigned.ipa Payload)
+          ls -la build/Kiku-unsigned.ipa
+
+      - name: Upload the installable copy
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kiku-unsigned-ipa
+          path: ios/build/Kiku-unsigned.ipa
