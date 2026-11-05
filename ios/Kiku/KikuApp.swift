@@ -217,7 +217,7 @@ struct MainScreen: View {
         .background {
             // Liquid glass is so clear that words in the list would read straight through it. They fade out behind it instead.
             LinearGradient(
-                stops: [.init(color: .clear, location: 0), .init(color: Color.kikuBg.opacity(0.92), location: 0.35)],
+                stops: [.init(color: .clear, location: 0), .init(color: Color.kikuBg.opacity(0.98), location: 0.35)],
                 startPoint: .top, endPoint: .bottom
             )
             .padding(.top, -36)
@@ -408,7 +408,7 @@ private struct SettingsSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.ultraThinMaterial)
+        .glassSheet()
     }
 
     private func row(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
@@ -450,6 +450,6 @@ private struct AboutSheet: View {
         .padding(28)
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.ultraThinMaterial)
+        .glassSheet()
     }
 }

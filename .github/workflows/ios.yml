@@ -10,6 +10,14 @@ on:
   pull_request:
     paths: ["ios/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      ios_version:
+        description: "Test on this older iOS as well as compiling (for example 17.5). Takes much longer: it's a big download."
+        required: false
+        default: ""
+
+env:
+  IOS_VERSION: ${{ inputs.ios_version }}
 
 permissions:
   contents: read
@@ -35,20 +43,27 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      - name: Download the older iOS
+        if: ${{ inputs.ios_version != '' }}
+        run: xcodebuild -downloadPlatform iOS -buildVersion "$IOS_VERSION"
+
       - name: Pick a simulated iPhone
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          if [ -n "$IOS_VERSION" ]; then
+            UDID=$(xcrun simctl create "Older iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-15 "com.apple.CoreSimulator.SimRuntime.iOS-${IOS_VERSION//./-}")
+          else
+            UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
           devices = json.load(sys.stdin)['devices']
           phones = [d for runtime, group in devices.items() if 'iOS' in runtime for d in group if d['name'].startswith('iPhone')]
           print(sorted(phones, key=lambda d: d['name'])[-1]['udid'])
           ")
+          fi
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID"
           xcrun simctl location "$UDID" set 14.6,121.0
-          xcrun simctl privacy "$UDID" grant location com.kiku.player || true
 
       - name: Compile
         run: |

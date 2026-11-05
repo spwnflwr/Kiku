@@ -59,18 +59,9 @@ final class TourTests: XCTestCase {
 
         // Music of the Day
         tap(app.buttons["Turn on"], "Turn on")
-        addUIInterruptionMonitor(withDescription: "Location") { alert in
-            let allow = alert.buttons["Allow While Using App"]
-            if allow.exists {
-                allow.tap()
-                return true
-            }
-            return false
-        }
-        pause(8)
-        app.swipeUp(velocity: .slow)
-        app.swipeDown(velocity: .slow)
-        pause(2)
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow While Using App"]
+        if allow.waitForExistence(timeout: 6) { allow.tap() }
+        pause(7)
         snap("04-music-of-the-day")
 
         // Playlists

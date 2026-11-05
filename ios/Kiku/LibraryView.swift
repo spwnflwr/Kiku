@@ -15,8 +15,8 @@ extension View {
             GeometryReader { geometry in
                 LinearGradient(
                     stops: [
-                        .init(color: Color.kikuBg.opacity(0.95), location: 0),
-                        .init(color: Color.kikuBg.opacity(0.85), location: 0.7),
+                        .init(color: Color.kikuBg, location: 0),
+                        .init(color: Color.kikuBg.opacity(0.97), location: 0.7),
                         .init(color: .clear, location: 1),
                     ],
                     startPoint: .top, endPoint: .bottom
@@ -382,6 +382,6 @@ private struct EditSongSheet: View {
                 }
             }
         }
-        .presentationBackground(.ultraThinMaterial)
+        .glassSheet()
     }
 }

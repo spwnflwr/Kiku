@@ -101,6 +101,15 @@ extension View {
         modifier(LiquidGlass(shape: Circle(), tint: tint))
     }
 
+    /// Sheets are real glass by themselves on iOS 26. Before that they'd be solid without this.
+    @ViewBuilder func glassSheet() -> some View {
+        if #available(iOS 26, *) {
+            self
+        } else {
+            presentationBackground(.ultraThinMaterial)
+        }
+    }
+
     /// A list row with nothing around it: the page's background shows through, and the row is drawn edge to edge.
     func plainRow(top: CGFloat = 0, bottom: CGFloat = 0, horizontal: CGFloat = 16) -> some View {
         listRowInsets(EdgeInsets(top: top, leading: horizontal, bottom: bottom, trailing: horizontal))

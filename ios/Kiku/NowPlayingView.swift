@@ -97,13 +97,11 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: 24) {
                 GeometryReader { geometry in
                     let side = min(geometry.size.width, geometry.size.height)
-                    ZStack {
-                        BeatGlow(color: color).frame(width: side * 1.6, height: side * 1.6)
-                        BreathingCover(song: song, side: side)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(closeGesture)
+                    BreathingCover(song: song, side: side)
+                        .background { BeatGlow(color: color).frame(width: side * 1.6, height: side * 1.6) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .gesture(closeGesture)
                 }
                 .padding(.top, 12)
                 TitleBlock(song: song, small: false)
@@ -155,8 +153,8 @@ private struct AmbientBackground: View {
             }
             LinearGradient(colors: [Color.black.opacity(0.1), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
         }
-        .ignoresSafeArea()
         .clipped()
+        .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.9), value: art == nil)
         .onAppear {
             withAnimation(.linear(duration: 50).repeatForever(autoreverses: false)) { turned = true }
@@ -400,9 +398,9 @@ private struct SoundSheet: View {
             Spacer(minLength: 0)
         }
         .padding(24)
-        .presentationDetents([.height(540), .large])
+        .presentationDetents([.height(440), .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.ultraThinMaterial)
+        .glassSheet()
     }
 
     private func hzLabel(_ hz: Float) -> String {
@@ -580,7 +578,8 @@ private struct LyricLines: View {
     }
 
     private func lineView(_ index: Int) -> some View {
-        let distance = abs(index - active)
+        // Before the first line starts it's the one in focus, so the screen isn't all blur.
+        let distance = abs(index - max(active, 0))
         let isActive = index == active
         return Text(lines[index].text.isEmpty ? "♪" : lines[index].text)
             .font(.system(size: 30, weight: .heavy))
@@ -591,7 +590,7 @@ private struct LyricLines: View {
             .opacity(isActive ? 1 : 0.36)
             .scaleEffect(isActive ? 1 : 0.94, anchor: .leading)
             // Apple-style depth: lines further from the current one get softer.
-            .blur(radius: isActive ? 0 : CGFloat(min(distance, 4)) * 0.7)
+            .blur(radius: CGFloat(min(distance, 4)) * 0.7)
             .animation(.easeInOut(duration: 0.45), value: isActive)
             .contentShape(Rectangle())
             .onTapGesture { Player.shared.seek(to: Double(lines[index].timeMs) / 1000) }

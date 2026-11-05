@@ -256,6 +256,6 @@ private struct SongPicker: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.ultraThinMaterial)
+        .glassSheet()
     }
 }
