@@ -132,6 +132,9 @@ extension EnvironmentValues {
     }
 }
 
+/// Apple's stack-with-a-note symbol doesn't exist on the oldest iOS versions Kiku runs on, and a missing symbol draws nothing.
+private let libraryIcon = UIImage(systemName: "music.note.square.stack.fill") != nil ? "music.note.square.stack.fill" : "rectangle.stack.fill"
+
 enum AppTab: Int, CaseIterable, Identifiable {
     case library, playlists, online
 
@@ -147,7 +150,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .library: return "music.note.square.stack.fill"
+        case .library: return libraryIcon
         case .playlists: return "music.note.list"
         case .online: return "globe"
         }
@@ -311,7 +314,7 @@ struct SearchField: View {
 
 struct EmptyState: View {
     let message: String
-    var icon = "music.note.square.stack.fill"
+    var icon = libraryIcon
 
     var body: some View {
         VStack(spacing: 16) {
