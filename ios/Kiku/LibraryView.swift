@@ -195,7 +195,7 @@ struct SongListPage<Header: View, Footer: View>: View {
         .statusBarFade()
     }
 
-    private func detail(_ song: Song, _ order: SortOrder) -> String {
+    private func detail(_ song: Song, _ order: SongOrder) -> String {
         order == .newest || order == .oldest ? formatDate(song.dateAdded) : formatTime(ms: song.durationMs)
     }
 }
@@ -207,13 +207,13 @@ extension SongListPage where Footer == EmptyView {
 }
 
 private struct SortChips: View {
-    let order: SortOrder
+    let order: SongOrder
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(SortOrder.allCases) { option in
+                    ForEach(SongOrder.allCases) { option in
                         GlassChip(label: option.label, selected: option == order) {
                             withAnimation { UserLibrary.shared.sort(by: option) }
                         }

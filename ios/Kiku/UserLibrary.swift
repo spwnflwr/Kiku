@@ -3,7 +3,7 @@ import Observation
 
 // MARK: - Sorting
 
-enum SortOrder: String, CaseIterable, Identifiable {
+enum SongOrder: String, CaseIterable, Identifiable {
     case titleAz, titleZa, artist, album, genre, newest, oldest
 
     var id: String { rawValue }
@@ -27,7 +27,7 @@ private func collate(_ a: String, _ b: String) -> ComparisonResult {
 }
 
 /// Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random.
-func sortSongs(_ songs: [Song], _ order: SortOrder) -> [Song] {
+func sortSongs(_ songs: [Song], _ order: SongOrder) -> [Song] {
     func byTitle(_ a: Song, _ b: Song) -> Bool { collate(a.title, b.title) == .orderedAscending }
     func by(_ a: String, _ b: String, then next: () -> Bool) -> Bool {
         let result = collate(a, b)
@@ -98,12 +98,12 @@ private struct SongEdit: Codable {
     static let shared = UserLibrary()
 
     private(set) var playlists = [Playlist]()
-    private(set) var sortOrder = SortOrder.titleAz
+    private(set) var sortOrder = SongOrder.titleAz
     @ObservationIgnored private var edits = [String: SongEdit]()
     private let defaults = UserDefaults.standard
 
     private init() {
-        sortOrder = defaults.string(forKey: "sort").flatMap(SortOrder.init(rawValue:)) ?? .titleAz
+        sortOrder = defaults.string(forKey: "sort").flatMap(SongOrder.init(rawValue:)) ?? .titleAz
         if let data = defaults.data(forKey: "playlists"), let saved = try? JSONDecoder().decode([Playlist].self, from: data) {
             playlists = saved
         }
@@ -112,7 +112,7 @@ private struct SongEdit: Codable {
         }
     }
 
-    func sort(by order: SortOrder) {
+    func sort(by order: SongOrder) {
         sortOrder = order
         defaults.set(order.rawValue, forKey: "sort")
     }

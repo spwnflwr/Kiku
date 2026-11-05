@@ -32,7 +32,7 @@ final class KikuTests: XCTestCase {
         Song(id: "/\(title)", title: title, artist: artist, album: album, durationMs: 0, genre: genre, dateAdded: Date(timeIntervalSince1970: added))
     }
 
-    private func titles(_ songs: [Song], _ order: SortOrder) -> [String] { sortSongs(songs, order).map(\.title) }
+    private func titles(_ songs: [Song], _ order: SongOrder) -> [String] { sortSongs(songs, order).map(\.title) }
 
     func testSortsTitlesIgnoringCaseAndAccents() {
         let songs = [song("banana"), song("Apple"), song("Éclair"), song("cherry")]
