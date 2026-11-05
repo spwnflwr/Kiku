@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct KikuApp: App {
     init() {
+        UITabBar.appearance().isHidden = true // Kiku draws its own bar
         #if DEBUG
         DebugHooks.apply()
         #endif
@@ -185,12 +186,11 @@ struct MainScreen: View {
         )
     }
 
-    /// Every page stays alive so it keeps its place. The old one is gone before the new one appears, so two pages' words
-    /// never show on top of each other, and a small slide shows which way you went.
+    /// A real tab view underneath, because it keeps each page's place while taking the others fully off the screen, out
+    /// of reach of screen readers. Kiku draws its own bar, so the system's stays hidden.
     private var pages: some View {
-        ZStack {
+        TabView(selection: $ui.tab) {
             ForEach(AppTab.allCases) { page in
-                let shown = ui.tab == page
                 Group {
                     switch page {
                     case .library: LibraryView()
@@ -198,13 +198,10 @@ struct MainScreen: View {
                     case .online: OnlineView()
                     }
                 }
-                .environment(\.pageVisible, shown)
-                .offset(x: shown ? 0 : (page.rawValue < ui.tab.rawValue ? -40 : 40))
-                .animation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.36), value: ui.tab)
-                .opacity(shown ? 1 : 0)
-                .animation(shown ? .easeIn(duration: 0.22).delay(0.09) : .easeOut(duration: 0.09), value: ui.tab)
-                .allowsHitTesting(shown)
-                .accessibilityHidden(!shown)
+                .modifier(PageReveal(page: page))
+                .environment(\.pageVisible, ui.tab == page)
+                .toolbar(.hidden, for: .tabBar)
+                .tag(page)
             }
         }
     }
@@ -228,6 +225,23 @@ struct MainScreen: View {
             .allowsHitTesting(false)
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.current == nil)
+    }
+}
+
+/// The old page is gone before the new one appears, so two pages' words never show on top of each other, and a small
+/// slide shows which way you went.
+private struct PageReveal: ViewModifier {
+    let page: AppTab
+    @State private var revealed = false
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: revealed ? 0 : (page.rawValue > AppUI.shared.previousTab.rawValue ? 40 : -40))
+            .opacity(revealed ? 1 : 0)
+            .onAppear {
+                withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.36)) { revealed = true }
+            }
+            .onDisappear { revealed = false }
     }
 }
 

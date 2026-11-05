@@ -193,6 +193,7 @@ struct SongListPage<Header: View, Footer: View>: View {
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: list.map(\.id))
         .background { AppBackground() }
         .statusBarFade()
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private func detail(_ song: Song, _ order: SongOrder) -> String {

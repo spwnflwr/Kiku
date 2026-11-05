@@ -51,6 +51,7 @@ struct PlaylistsView: View {
             .background { AppBackground() }
             .statusBarFade()
             .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .tabBar)
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case let .playlist(id):

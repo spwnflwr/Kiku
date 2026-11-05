@@ -49,6 +49,7 @@ struct OnlineView: View {
             .background { AppBackground() }
             .statusBarFade()
             .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .tabBar)
             .navigationDestination(item: $openAlbum) { AlbumPage(album: $0) }
         }
         .onChange(of: AppUI.shared.onlineSearch) { _, request in
@@ -398,6 +399,7 @@ private struct AlbumPage: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background { AppBackground() }
+        .toolbar(.hidden, for: .tabBar)
         .navigationTitle("Album")
         .navigationBarTitleDisplayMode(.inline)
     }

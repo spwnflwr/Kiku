@@ -103,21 +103,9 @@ extension View {
 
     /// A list row with nothing around it: the page's background shows through, and the row is drawn edge to edge.
     func plainRow(top: CGFloat = 0, bottom: CGFloat = 0, horizontal: CGFloat = 16) -> some View {
-        modifier(PlainRow(insets: EdgeInsets(top: top, leading: horizontal, bottom: bottom, trailing: horizontal)))
-    }
-}
-
-private struct PlainRow: ViewModifier {
-    let insets: EdgeInsets
-    @Environment(\.pageVisible) private var visible
-
-    func body(content: Content) -> some View {
-        content
-            .listRowInsets(insets)
+        listRowInsets(EdgeInsets(top: top, leading: horizontal, bottom: bottom, trailing: horizontal))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
-            // Hiding a whole page doesn't reach the rows of a list inside it, so screen readers would still find them.
-            .accessibilityHidden(!visible)
     }
 }
 
@@ -128,7 +116,7 @@ private struct PageVisibleKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Hidden pages stay alive to keep their place, but shouldn't spend battery animating.
+    /// Pages that aren't showing shouldn't spend battery animating.
     var pageVisible: Bool {
         get { self[PageVisibleKey.self] }
         set { self[PageVisibleKey.self] = newValue }
@@ -161,7 +149,10 @@ enum AppTab: Int, CaseIterable, Identifiable {
 @Observable final class AppUI {
     static let shared = AppUI()
 
-    var tab = AppTab.library
+    var tab = AppTab.library {
+        didSet { previousTab = oldValue }
+    }
+    private(set) var previousTab = AppTab.library
     var onlineSearch: String?
     var showNowPlaying = false
     var showSettings = false
