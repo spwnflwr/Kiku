@@ -38,10 +38,10 @@ final class TourTests: XCTestCase {
             field.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), "tapping a text box brings up the keyboard")
         }
-        // A fresh simulator can show Apple's one-time "slide to type" introduction over the keyboard.
-        let introduction = app.otherElements["UIContinuousPathIntroductionView"].buttons["Continue"]
-        if introduction.waitForExistence(timeout: 1) { introduction.tap() }
         field.typeText(text)
+        // A fresh simulator can follow the first typing with Apple's one-time "slide to type" introduction.
+        let introduction = app.otherElements["UIContinuousPathIntroductionView"].buttons["Continue"]
+        if introduction.waitForExistence(timeout: 2) { introduction.tap() }
     }
 
     private func button(startingWith text: String) -> XCUIElement {
