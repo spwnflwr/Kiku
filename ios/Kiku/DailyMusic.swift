@@ -211,8 +211,9 @@ private func today() -> Int {
 
 /// One rough location, rounded to about 10 km: enough for the weather, not enough to say where someone is.
 private final class OneShotLocation: NSObject, CLLocationManagerDelegate {
-    private var manager: CLLocationManager?
+    private var manager: CLLocationManager? // kept after finishing: letting go of it can take Apple's question off the screen
     private var waiting: CheckedContinuation<(latitude: Double, longitude: Double)?, Never>?
+    private var timeout: DispatchWorkItem?
 
     @MainActor func approximate() async -> (latitude: Double, longitude: Double)? {
         await withCheckedContinuation { continuation in
@@ -221,17 +222,28 @@ private final class OneShotLocation: NSObject, CLLocationManagerDelegate {
             manager.delegate = self
             manager.desiredAccuracy = kCLLocationAccuracyKilometer
             self.manager = manager
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.finish(nil) }
             ask(manager)
         }
     }
 
     private func ask(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
-        case .notDetermined: manager.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse, .authorizedAlways: manager.requestLocation()
-        default: finish(nil)
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()
+            giveUp(after: 90) // the person's time to read the question, which shouldn't be rushed
+        case .authorizedWhenInUse, .authorizedAlways:
+            manager.requestLocation()
+            giveUp(after: 8)
+        default:
+            finish(nil)
         }
+    }
+
+    private func giveUp(after seconds: Double) {
+        timeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.finish(nil) }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -249,7 +261,7 @@ private final class OneShotLocation: NSObject, CLLocationManagerDelegate {
     private func finish(_ location: CLLocation?) {
         guard let continuation = waiting else { return }
         waiting = nil
-        manager = nil
+        timeout?.cancel()
         continuation.resume(returning: location.map {
             (($0.coordinate.latitude * 10).rounded() / 10, ($0.coordinate.longitude * 10).rounded() / 10)
         })

@@ -72,7 +72,7 @@ final class TourTests: XCTestCase {
         // Music of the Day
         tap(app.buttons["Turn on"], "Turn on")
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow While Using App"]
-        if allow.waitForExistence(timeout: 6) { allow.tap() }
+        if allow.waitForExistence(timeout: 30) { allow.tap() } // it can take a while on a freshly made simulator
         pause(7)
         snap("04-music-of-the-day")
 
@@ -155,6 +155,23 @@ final class TourTests: XCTestCase {
         pause(5)
         snap("18b-results")
         tap(app.buttons.matching(identifier: "Download").element(boundBy: 1), "the second song's Download")
+
+        // A dialog left open while that download finishes and the library refreshes behind it has to stay open.
+        tap(tab("Playlists"), "Playlists tab")
+        let back = app.navigationBars.buttons.firstMatch
+        if back.waitForExistence(timeout: 2) { back.tap() }
+        tap(button(startingWith: "New playlist"), "New playlist")
+        let dialogField = app.alerts.textFields.firstMatch
+        if dialogField.waitForExistence(timeout: 5) {
+            type("Keep", into: dialogField)
+            pause(12)
+            XCTAssertTrue(app.alerts.textFields.firstMatch.exists, "a dialog stays open while the library updates")
+            snap("18c-dialog-during-download")
+            tap(app.alerts.buttons["Cancel"], "Cancel")
+        } else {
+            XCTFail("Not on screen: the New playlist dialog")
+        }
+        tap(tab("Online"), "Online tab")
         XCTAssertTrue(app.buttons["In your library"].waitForExistence(timeout: 30), "the download finishes")
         snap("19-downloaded")
 
