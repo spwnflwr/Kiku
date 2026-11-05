@@ -103,9 +103,21 @@ extension View {
 
     /// A list row with nothing around it: the page's background shows through, and the row is drawn edge to edge.
     func plainRow(top: CGFloat = 0, bottom: CGFloat = 0, horizontal: CGFloat = 16) -> some View {
-        listRowInsets(EdgeInsets(top: top, leading: horizontal, bottom: bottom, trailing: horizontal))
+        modifier(PlainRow(insets: EdgeInsets(top: top, leading: horizontal, bottom: bottom, trailing: horizontal)))
+    }
+}
+
+private struct PlainRow: ViewModifier {
+    let insets: EdgeInsets
+    @Environment(\.pageVisible) private var visible
+
+    func body(content: Content) -> some View {
+        content
+            .listRowInsets(insets)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+            // Hiding a whole page doesn't reach the rows of a list inside it, so screen readers would still find them.
+            .accessibilityHidden(!visible)
     }
 }
 
@@ -138,7 +150,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .library: return "square.stack.fill"
+        case .library: return "music.note.square.stack.fill"
         case .playlists: return "music.note.list"
         case .online: return "globe"
         }
@@ -295,7 +307,7 @@ struct SearchField: View {
 
 struct EmptyState: View {
     let message: String
-    var icon = "square.stack.fill"
+    var icon = "music.note.square.stack.fill"
 
     var body: some View {
         VStack(spacing: 16) {

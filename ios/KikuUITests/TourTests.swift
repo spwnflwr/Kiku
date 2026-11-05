@@ -43,6 +43,7 @@ final class TourTests: XCTestCase {
         // First launch
         let nameField = app.textFields["name-field"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 20), "the name screen appears")
+        pause(1.5)
         snap("01-name")
         nameField.tap()
         nameField.typeText("Tester")

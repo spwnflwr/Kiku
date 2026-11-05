@@ -217,6 +217,16 @@ struct MainScreen: View {
             }
             BottomNav()
         }
+        .background {
+            // Liquid glass is so clear that words in the list would read straight through it. They fade out behind it instead.
+            LinearGradient(
+                stops: [.init(color: .clear, location: 0), .init(color: Color.kikuBg.opacity(0.92), location: 0.35)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .padding(.top, -36)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+        }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.current == nil)
     }
 }

@@ -28,6 +28,7 @@ jobs:
         run: |
           xcodebuild -version
           sw_vers
+          xcrun simctl list runtimes
 
       - name: Generate the Xcode project
         run: |
