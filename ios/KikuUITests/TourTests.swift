@@ -38,6 +38,9 @@ final class TourTests: XCTestCase {
             field.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), "tapping a text box brings up the keyboard")
         }
+        // A fresh simulator can show Apple's one-time "slide to type" introduction over the keyboard.
+        let introduction = app.otherElements["UIContinuousPathIntroductionView"].buttons["Continue"]
+        if introduction.waitForExistence(timeout: 1) { introduction.tap() }
         field.typeText(text)
     }
 
