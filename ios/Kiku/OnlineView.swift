@@ -108,6 +108,11 @@ private struct SignInCard: View {
     @State private var haveAccount = false
     @State private var name = ""
     @State private var password = ""
+    @FocusState private var focus: Field?
+
+    private enum Field {
+        case name, password
+    }
 
     private var net: Soulseek { .shared }
 
@@ -121,10 +126,10 @@ private struct SignInCard: View {
                 : "That's all you need: no email, and no password to think of. Kiku creates a strong one and keeps it encrypted on this phone.")
                 .font(.system(size: 14))
                 .foregroundStyle(Color.kikuSubtle)
-            field(TextField(haveAccount ? "Username" : "Your name online", text: Binding(get: { name }, set: { name = String($0.prefix(30)) })))
+            field(TextField(haveAccount ? "Username" : "Your name online", text: Binding(get: { name }, set: { name = String($0.prefix(30)) })), .name)
                 .accessibilityIdentifier("account-name")
             if haveAccount {
-                field(SecureField("Password", text: $password))
+                field(SecureField("Password", text: $password), .password)
             }
             if let problem = net.loginError {
                 Text(problem).font(.system(size: 13)).foregroundStyle(Color.kikuAmber)
@@ -156,13 +161,16 @@ private struct SignInCard: View {
         .onAppear { if name.isEmpty { name = suggestedName(userName) } }
     }
 
-    private func field(_ content: some View) -> some View {
+    private func field(_ content: some View, _ which: Field) -> some View {
         content
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .focused($focus, equals: which)
             .padding(.horizontal, 14)
             .frame(height: 52)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { focus = which } // the whole box, not only the line of text in its middle
     }
 }
 

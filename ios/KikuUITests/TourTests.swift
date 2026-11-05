@@ -31,6 +31,16 @@ final class TourTests: XCTestCase {
         }
     }
 
+    /// The keyboard can take a few seconds to come up the first time on a fresh simulator.
+    private func type(_ text: String, into field: XCUIElement) {
+        field.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 15) {
+            field.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), "tapping a text box brings up the keyboard")
+        }
+        field.typeText(text)
+    }
+
     private func button(startingWith text: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
     }
@@ -45,8 +55,7 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(nameField.waitForExistence(timeout: 20), "the name screen appears")
         pause(1.5)
         snap("01-name")
-        nameField.tap()
-        nameField.typeText("Tester")
+        type("Tester", into: nameField)
         tap(app.buttons["Continue"], "Continue")
 
         // The genre question, then the library arranged by genre
@@ -71,7 +80,7 @@ final class TourTests: XCTestCase {
         tap(button(startingWith: "New playlist"), "New playlist")
         let playlistName = app.alerts.textFields.firstMatch
         if playlistName.waitForExistence(timeout: 5) {
-            playlistName.typeText("Road Trip")
+            type("Road Trip", into: playlistName)
             app.alerts.buttons["Create"].tap()
         }
         tap(button(startingWith: "Road Trip"), "Road Trip")
@@ -119,16 +128,31 @@ final class TourTests: XCTestCase {
         tap(tab("Online"), "Online tab")
         pause(2)
         snap("16-sign-in")
+        let account = app.textFields["account-name"]
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 24) + "taken", into: account)
+        tap(app.buttons["Continue"], "Continue")
+        XCTAssertTrue(app.staticTexts["That name is taken. Try another."].waitForExistence(timeout: 10), "a taken name is explained")
+        snap("16b-name-taken")
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "tester2026", into: account)
         tap(app.buttons["Continue"], "Continue")
         let search = app.textFields["search-field"]
         XCTAssertTrue(search.waitForExistence(timeout: 15), "signing in leads to the search field")
         snap("17-signed-in")
-        search.tap()
-        search.typeText("weeknd\n")
-        pause(8)
-        snap("18-results")
+
+        // A file that claims to be music but isn't must not be kept.
+        type("not really\n", into: search)
+        pause(5)
         tap(app.buttons["Download"].firstMatch, "Download")
-        pause(12)
+        XCTAssertTrue(app.staticTexts["That file isn't really music, so it wasn't saved."].waitForExistence(timeout: 15), "the fake song is refused")
+        snap("18-fake-refused")
+
+        // A real one goes into the library.
+        tap(app.buttons["Clear search"], "Clear search")
+        type("starboy\n", into: search)
+        pause(5)
+        snap("18b-results")
+        tap(app.buttons.matching(identifier: "Download").element(boundBy: 1), "the second song's Download")
+        XCTAssertTrue(app.buttons["In your library"].waitForExistence(timeout: 30), "the download finishes")
         snap("19-downloaded")
 
         // Settings
@@ -157,8 +181,22 @@ final class TourTests: XCTestCase {
             app.buttons["Delete"].firstMatch.tap()
             pause(1)
             snap("23-delete-question")
+            tap(app.alerts.buttons["Delete"], "Delete")
+            pause(2)
+            XCTAssertFalse(button(startingWith: "Levitating").exists, "the song is gone after deleting")
+            snap("24-deleted")
         } else {
             XCTFail("Not on screen: Levitating")
         }
+
+        // After a restart the account is still there, read back from the Keychain.
+        app.terminate()
+        app.launch()
+        tap(tab("Online"), "Online tab", timeout: 20)
+        let searchAgain = app.textFields["search-field"]
+        XCTAssertTrue(searchAgain.waitForExistence(timeout: 10), "still signed in after a restart")
+        type("levitating\n", into: searchAgain)
+        pause(5)
+        snap("25-after-restart")
     }
 }

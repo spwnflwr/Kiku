@@ -96,7 +96,7 @@ jobs:
           mkdir -p build/screens
           xcrun xcresulttool export attachments --path build/tour.xcresult --output-path build/screens || true
           ls build/screens | head -40
-          cat "$RUNNER_TEMP/standin.log" | tail -20 || true
+          grep -E "LOGIN|FILE SENT" "$RUNNER_TEMP/standin.log" || true
 
       - name: Upload the screenshots
         if: ${{ !cancelled() }}

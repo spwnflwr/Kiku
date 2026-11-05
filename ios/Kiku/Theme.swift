@@ -278,6 +278,7 @@ struct SearchField: View {
     @Binding var query: String
     let placeholder: String
     var onSubmit: () -> Void = {}
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -289,6 +290,7 @@ struct SearchField: View {
                 .onSubmit(onSubmit)
                 .accessibilityLabel(placeholder)
                 .accessibilityIdentifier("search-field")
+                .focused($focused)
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -302,6 +304,8 @@ struct SearchField: View {
         .padding(.horizontal, 14)
         .frame(height: 50)
         .liquidGlass(cornerRadius: 18)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true } // the whole box, not only the line of text in its middle
     }
 }
 

@@ -63,6 +63,7 @@ struct RootView: View {
 private struct NameScreen: View {
     let onDone: (String) -> Void
     @State private var name = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         let ready = !name.trimmed.isEmpty
@@ -78,9 +79,12 @@ private struct NameScreen: View {
             TextField("Your name", text: Binding(get: { name }, set: { name = String($0.prefix(30)) }))
                 .textInputAutocapitalization(.words)
                 .submitLabel(.done)
+                .focused($focused)
                 .padding(.horizontal, 16)
                 .frame(height: 54)
                 .liquidGlass(cornerRadius: 14)
+                .contentShape(Rectangle())
+                .onTapGesture { focused = true } // the whole box, not only the line of text in its middle
                 .padding(.top, 24)
                 .onSubmit { if ready { onDone(name.trimmed) } }
                 .accessibilityIdentifier("name-field")
