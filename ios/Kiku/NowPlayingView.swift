@@ -61,6 +61,22 @@ struct NowPlayingView: View {
                 .buttonStyle(BounceStyle())
                 .accessibilityLabel("Close player")
                 Spacer()
+                let liked = UserLibrary.shared.isLiked(song)
+                Button {
+                    UserLibrary.shared.toggleLiked(song)
+                } label: {
+                    Image(systemName: liked ? "heart.fill" : "heart")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(liked ? Color.kikuGreen : .white)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 44, height: 44)
+                        .liquidGlassCircle()
+                        .contentShape(Circle())
+                }
+                .buttonStyle(BounceStyle())
+                .sensoryFeedback(.impact(weight: .light), trigger: liked)
+                .accessibilityLabel(liked ? "Remove from Liked songs" : "Like")
+                .accessibilityIdentifier("like")
             }
         }
         .padding(.top, 8)

@@ -96,7 +96,9 @@ jobs:
           mkdir -p build/screens
           xcrun xcresulttool export attachments --path build/tour.xcresult --output-path build/screens || true
           ls build/screens | head -40
-          grep -E "LOGIN|FILE SENT" "$RUNNER_TEMP/standin.log" || true
+          cp "$RUNNER_TEMP/standin.log" build/standin.log || true
+          # The stand-in plays strangers using what Kiku shares, and says PASS or FAIL for each thing it checks.
+          grep -E "LOGIN|FILE SENT|^PASS|^FAIL|STAND-IN ERROR|ALL UPLOAD" "$RUNNER_TEMP/standin.log" || true
 
       - name: Upload the screenshots
         if: ${{ !cancelled() }}

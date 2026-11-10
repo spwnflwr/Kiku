@@ -69,6 +69,13 @@ func genreGroups(_ songs: [Song]) -> [(name: String, songs: [Song])] {
 
 func songCount(_ count: Int) -> String { "\(count) \(count == 1 ? "song" : "songs")" }
 
+func totalLength(_ songs: [Song]) -> String {
+    let minutes = (songs.reduce(0) { $0 + $1.durationMs } + 30_000) / 60_000
+    return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) hr \(minutes % 60) min"
+}
+
+let likedID = "liked"
+
 func formatTime(ms: Int) -> String {
     let seconds = max(ms, 0) / 1000
     return String(format: "%d:%02d", seconds / 60, seconds % 60)
@@ -160,6 +167,16 @@ private struct SongEdit: Codable {
                 playlist.songPaths.append(path)
             }
         }
+    }
+
+    func isLiked(_ song: Song) -> Bool {
+        playlists.first { $0.id == likedID }?.songPaths.contains(song.id) == true
+    }
+
+    /// Liked songs is an ordinary playlist that appears with the first like.
+    func toggleLiked(_ song: Song) {
+        if !playlists.contains(where: { $0.id == likedID }) { playlists.insert(Playlist(id: likedID, name: "Liked songs", songPaths: []), at: 0) }
+        toggleSong(playlistID: likedID, path: song.id)
     }
 
     func deletePlaylist(id: String) {

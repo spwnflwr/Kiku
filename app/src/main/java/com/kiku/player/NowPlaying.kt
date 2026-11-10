@@ -57,6 +57,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
@@ -158,7 +160,19 @@ fun NowPlaying(
                     Text("PLAYING FROM", fontSize = 11.sp, letterSpacing = 1.6.sp, color = Color.White.copy(0.7f))
                     Text("Your Library", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-                Spacer(Modifier.size(44.dp))
+                val liked = UserLibrary.isLiked(song)
+                val pop by animateFloatAsState(if (liked) 1f else 0.82f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
+                Box(
+                    Modifier.size(44.dp).bounceClick { UserLibrary.toggleLiked(song) }.liquidGlass(CircleShape, glass),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        if (liked) "Remove from Liked songs" else "Like",
+                        Modifier.size(24.dp).graphicsLayer { scaleX = pop; scaleY = pop },
+                        tint = if (liked) Accent else Color.White,
+                    )
+                }
             }
 
             AnimatedContent(

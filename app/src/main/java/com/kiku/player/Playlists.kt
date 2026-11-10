@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,10 +39,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +65,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -132,6 +138,8 @@ internal fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
 
 data class Playlist(val id: String, val name: String, val songPaths: List<String>)
 
+internal const val LIKED_ID = "liked"
+
 private data class SongEdit(val title: String, val artist: String, val album: String, val genre: String)
 
 /**
@@ -197,6 +205,14 @@ object UserLibrary {
         it.copy(songPaths = if (path in it.songPaths) it.songPaths - path else it.songPaths + path)
     }
 
+    fun isLiked(song: Song) = playlists.firstOrNull { it.id == LIKED_ID }?.let { song.path in it.songPaths } == true
+
+    /** Liked songs is an ordinary playlist that appears with the first like. */
+    fun toggleLiked(song: Song) {
+        if (playlists.none { it.id == LIKED_ID }) playlists.add(0, Playlist(LIKED_ID, "Liked songs", emptyList()))
+        toggleSong(LIKED_ID, song.path)
+    }
+
     fun deletePlaylist(id: String) {
         playlists.removeAll { it.id == id }
         savePlaylists()
@@ -219,11 +235,12 @@ object UserLibrary {
     }
 
     private fun savePlaylists() {
+        val saved = prefs ?: return
         val all = JSONArray()
         for (playlist in playlists) {
             all.put(JSONObject().put("id", playlist.id).put("name", playlist.name).put("songs", JSONArray(playlist.songPaths)))
         }
-        prefs?.edit()?.putString("playlists", all.toString())?.apply()
+        saved.edit().putString("playlists", all.toString()).apply()
     }
 
     private fun saveEdits() {
@@ -258,13 +275,13 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
             playlist != null -> {
                 val inPlaylist = remember(all, playlist) { songsIn(playlist, all) }
                 SongListPage(inPlaylist, songs == null, "This playlist is empty.\nTap Add songs to fill it.", playlist, currentId, bottomPadding, actions) {
-                    item(contentType = "header") { PlaylistHeader(playlist, inPlaylist.size, all, onBack = { open = null }) }
+                    item(contentType = "header") { PlaylistHeader(playlist, inPlaylist, all, onBack = { open = null }) }
                 }
             }
             genre != null -> {
                 val inGenre = remember(all, genre) { all.filter { it.genre.ifEmpty { NO_GENRE }.equals(genre, ignoreCase = true) } }
                 SongListPage(inGenre, songs == null, "No songs left in this genre.", null, currentId, bottomPadding, actions) {
-                    item(contentType = "header") { BackTitle(genre, inGenre.size, onBack = { open = null }) }
+                    item(contentType = "header") { CollectionHeader(genre, inGenre, onBack = { open = null }) }
                 }
             }
         }
@@ -282,8 +299,13 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
             )
         }
         item(contentType = "action") { NewPlaylistRow() }
-        items(UserLibrary.playlists, key = { it.id }, contentType = { "row" }) { playlist ->
-            PlaylistRow(playlist.name, songsIn(playlist, all), Modifier.animateItem(fadeOutSpec = null)) { onOpen("p:" + playlist.id) }
+        items(UserLibrary.playlists.chunked(2), key = { it.first().id }, contentType = { "cards" }) { pair ->
+            CardRow(Modifier.animateItem(fadeOutSpec = null)) {
+                pair.forEach { playlist ->
+                    CollectionCard(playlist.name, songsIn(playlist, all), Modifier.weight(1f)) { onOpen("p:" + playlist.id) }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
         }
         item(contentType = "section") {
             Text("By genre", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
@@ -294,8 +316,11 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
                     Text("Finding genres online, ${GenreSorter.remaining} left…", color = Subtle, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
                 }
             }
-            items(genres, key = { "g:" + it.first }, contentType = { "row" }) { (genre, songs) ->
-                PlaylistRow(genre, songs, Modifier.animateItem(fadeOutSpec = null)) { onOpen("g:$genre") }
+            items(genres.chunked(2), key = { "g:" + it.first().first }, contentType = { "cards" }) { pair ->
+                CardRow(Modifier.animateItem(fadeOutSpec = null)) {
+                    pair.forEach { (genre, songs) -> CollectionCard(genre, songs, Modifier.weight(1f)) { onOpen("g:$genre") } }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
         } else {
             item(contentType = "action") {
@@ -303,6 +328,11 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
             }
         }
     }
+}
+
+@Composable
+private fun CardRow(modifier: Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 
 /** A row in the overview that does something, rather than opening songs. */
@@ -336,51 +366,79 @@ private fun NewPlaylistRow() {
     }
 }
 
+/** A playlist's cover: its first four songs' art as a grid, or the one cover when it has fewer. */
 @Composable
-private fun PlaylistRow(name: String, songs: List<Song>, modifier: Modifier, onOpen: () -> Unit) {
-    val art = rememberArt(songs.firstOrNull()?.id, 160)
-    Row(
-        modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().bounceClick(onOpen)
-            .liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ArtImage(art, Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(songCount(songs.size), fontSize = 13.sp, color = Subtle)
+private fun PlaylistCover(songs: List<Song>, modifier: Modifier) {
+    if (songs.size < 4) {
+        ArtImage(rememberArt(songs.firstOrNull()?.id, 320), modifier)
+    } else {
+        Column(modifier) {
+            songs.take(4).chunked(2).forEach { row ->
+                Row(Modifier.weight(1f)) {
+                    row.forEach { ArtImage(rememberArt(it.id, 160), Modifier.weight(1f).fillMaxHeight()) }
+                }
+            }
         }
-        Icon(Icons.Rounded.ChevronRight, null, tint = Subtle)
+    }
+}
+
+@Composable
+private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, onOpen: () -> Unit) {
+    Column(modifier.bounceClick(onOpen).liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp)) {
+        PlaylistCover(songs, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+        Spacer(Modifier.height(8.dp))
+        Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(songCount(songs.size), fontSize = 12.sp, color = Subtle)
     }
 }
 
 internal fun songCount(count: Int) = "$count ${if (count == 1) "song" else "songs"}"
 
-/** The top of an opened page: a way back, its name, and how many songs it holds. */
+/** How long a list of songs runs, like "43 min" or "1 hr 12 min". */
+internal fun totalLength(songs: List<Song>): String {
+    val minutes = (songs.sumOf { it.durationMs } + 30_000) / 60_000
+    return if (minutes < 60) "$minutes min" else "${minutes / 60} hr ${minutes % 60} min"
+}
+
+/** The top of an opened page: a way back, its big cover with its colour washing down the page, its name and how long it runs. */
 @Composable
-private fun BackTitle(title: String, count: Int, onBack: () -> Unit) {
-    Row(Modifier.statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Spacer(Modifier.width(4.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(songCount(count), fontSize = 13.sp, color = Subtle)
-        }
+private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Unit) {
+    val tint = rememberArt(songs.firstOrNull()?.id, 160)?.color ?: DefaultArtColor
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.45f), Color.Transparent)))
+            .statusBarsPadding().padding(bottom = 6.dp),
+    ) {
+        IconButton(onBack, Modifier.padding(start = 8.dp, top = 4.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+        PlaylistCover(
+            songs,
+            Modifier.align(Alignment.CenterHorizontally).size(190.dp).shadow(24.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)),
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            title, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        )
+        Text(
+            if (songs.isEmpty()) songCount(0) else "${songCount(songs.size)} · ${totalLength(songs)}",
+            fontSize = 13.sp, color = Subtle, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        )
     }
 }
 
-/** The top of an open playlist: its name, and adding songs, renaming and deleting. */
+/** An open playlist's header, with adding songs, renaming and deleting. Liked songs can only be added to. */
 @Composable
-private fun PlaylistHeader(playlist: Playlist, count: Int, all: List<Song>, onBack: () -> Unit) {
+private fun PlaylistHeader(playlist: Playlist, songs: List<Song>, all: List<Song>, onBack: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     Column {
-        BackTitle(playlist.name, count, onBack)
+        CollectionHeader(playlist.name, songs, onBack)
         Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassPill("Add songs", Icons.Rounded.Add, Modifier.weight(1f)) { picking = true }
-            GlassIcon(Icons.Rounded.Edit, "Rename playlist") { renaming = true }
-            GlassIcon(Icons.Rounded.Delete, "Delete playlist") { deleting = true }
+            if (playlist.id != LIKED_ID) {
+                GlassIcon(Icons.Rounded.Edit, "Rename playlist") { renaming = true }
+                GlassIcon(Icons.Rounded.Delete, "Delete playlist") { deleting = true }
+            }
         }
     }
     if (renaming) {
@@ -416,14 +474,19 @@ private fun GlassIcon(icon: ImageVector, description: String, onClick: () -> Uni
 @Composable
 private fun SongPickerSheet(playlistId: String, all: List<Song>, onClose: () -> Unit) {
     val playlist = UserLibrary.playlists.firstOrNull { it.id == playlistId } ?: return
-    val sorted = remember(all, UserLibrary.sortOrder) { sortSongs(all, UserLibrary.sortOrder) }
+    var query by remember { mutableStateOf("") }
+    val search = query.trim()
+    val sorted = remember(all, UserLibrary.sortOrder, search) {
+        sortSongs(all.filter { s -> search.isEmpty() || s.title.contains(search, ignoreCase = true) || s.artist.contains(search, ignoreCase = true) }, UserLibrary.sortOrder)
+    }
     ModalBottomSheet(
         onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = SheetBg,
         contentColor = Color.White,
     ) {
-        Text("Add songs", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+        Text("Add songs", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp))
+        SearchField(query, "Songs, artists", { query = it })
         LazyColumn(Modifier.fillMaxHeight(0.85f).navigationBarsPadding()) {
             items(sorted, key = { it.path }) { song ->
                 val added = song.path in playlist.songPaths
@@ -463,6 +526,11 @@ internal fun SongMenu(song: Song, openPlaylist: Playlist?, onEdited: (Song) -> U
                 Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
                     Text(song.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(song.artist, fontSize = 14.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val liked = UserLibrary.isLiked(song)
+                MenuRow(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Remove from Liked songs" else "Like", if (liked) Accent else Color.White) {
+                    UserLibrary.toggleLiked(song)
+                    onClose()
                 }
                 MenuRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { page = MenuPage.AddToPlaylist }
                 MenuRow(Icons.Rounded.Edit, "Edit song details") { page = MenuPage.Edit }

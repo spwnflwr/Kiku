@@ -12,12 +12,13 @@
   Kiku (聞く) means "to listen" in Japanese.
 </p>
 
-<p align="center">Made by hyewonn777 · MIT License</p>
+<p align="center">Made by hannya-man · MIT License · <a href="docs/legal/TERMS.md">Terms</a> · <a href="docs/legal/PRIVACY.md">Privacy</a></p>
 
 ## Features
 
-- **Your music, your device.** Plays local audio files, with background playback and lock-screen controls. Swipe a song to the left to delete it from the device (Kiku asks first).
-- **Sort and organise.** Sort by title, artist, album, genre or download date, and new songs slot into place by themselves. Kiku offers to arrange your music into genres, reading each file's tags and looking up the rest online. Make your own playlists, and fix a song's title, artist, album or genre (Kiku keeps your edits; the music file isn't changed).
+- **Your music, your device.** Plays local audio files, with background playback and lock-screen controls. Swipe a song to the left to delete it from the device: Kiku asks first, with the song's cover in view.
+- **Sort and organise.** Sort by title, artist, album, genre or download date, and new songs slot into place by themselves. Kiku offers to arrange your music into genres, reading each file's tags and looking up the rest online. Fix a song's title, artist, album or genre (Kiku keeps your edits; the music file isn't changed).
+- **Playlists and Liked songs.** Playlists and genres show as covers, made from their songs' art, and open onto a big cover with their total length. Tap the heart in the player to add a song to Liked songs. Swiping a song inside a playlist only takes it out of the playlist.
 - **Lyrics that find themselves.** The first time a song plays, Kiku looks up its lyrics on [LRCLIB](https://lrclib.net) and saves them as a `.txt` file in `Documents/Kiku/Lyrics`. Timed lyrics scroll along with the song, even offline. Edit a file and Kiku uses your version; delete it and Kiku looks again.
 - **A visualizer driven by the actual audio.** No microphone permission needed. The player has ring, bars and waves views, cover art pulses with the bass, and songs without cover art get an animated visualizer in its place.
 - **Lossless.** Plays FLAC and WAV, marks them with a badge, and can filter downloads to lossless copies. Apple Lossless `.m4a` files play only on phones with a decoder for them.
@@ -25,15 +26,16 @@
 - **Equalizer.** Band sliders and presets, over a live view of the music's spectrum.
 - **Loudness boost.** Up to 300% of the phone's maximum volume. It resets to 100% each session, so a forgotten boost can't surprise you.
 - **Music of the Day.** Optional: a song from your country's chart that suits today's weather.
-- **Online.** Search other people's shared music by song, artist or album. The same song from many people is one row; open it to see who is sharing each copy and how good and fast it is. Downloads go straight into your library (`Music/Kiku`).
+- **Online.** Search other people's shared music by song, artist or album. The same song from many people is one row; open it to see who is sharing each copy and how good and fast it is. Downloads go straight into your library (`Music/Kiku`). If someone refuses, goes quiet or sends something that isn't music, Kiku moves on to the next person with the same song by itself.
+- **Sharing, if you want it.** Off unless you turn it on. Then other people can download the songs Kiku downloaded for you, which makes some of them more willing to send you music in return.
 
 ## On iPhone
 
 The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with the same features and Apple's real Liquid Glass on iOS 26. It needs iOS 17 or newer. A few things work differently, because iPhones work differently:
 
-- **Your music goes in Kiku's folder.** Apple doesn't let apps browse a phone's music files, so songs come from importing them (Settings > Import songs from Files), dropping them into Kiku's folder in the Files app, or downloading them on the Online page. Songs in Apple Music can't be played.
+- **Your music goes in Kiku's folder.** Apple doesn't let apps browse a phone's music files, so songs come from importing them (Settings > Import songs from Files), dropping them into Kiku's folder in the Files app, or downloading them on the Online page, which saves them in Kiku's Downloads folder. Songs in Apple Music can't be played.
 - **It isn't on the App Store.** Apple doesn't allow peer-to-peer music downloaders there, so it has to be installed by hand. Download `Kiku-unsigned.ipa` from the latest [iOS build](../../actions/workflows/ios.yml) (you need to be signed in to GitHub), then sideload it with a tool such as [Sideloadly](https://sideloadly.io) or [AltStore](https://altstore.io), using your own Apple ID. With a free Apple ID the install stops opening after 7 days and has to be refreshed; a paid developer account lasts a year.
-- **Downloads pause in the background.** iOS suspends apps that leave the screen unless music is playing. Tap a paused download to resume it from where it stopped.
+- **Downloads and sharing pause in the background.** iOS suspends apps that leave the screen unless music is playing. Tap a paused download to resume it from where it stopped.
 - **Ogg and Opus files can't be played,** so Online doesn't offer them.
 
 ## Online music and the Soulseek network
@@ -43,9 +45,10 @@ The Online screen is a client for the [Soulseek](https://www.slsknet.org) peer-t
 - **You need an account, but it takes one step.** Choose a name and Kiku creates the account. It generates a strong password and keeps it encrypted with the Android Keystore, because the protocol sends passwords unencrypted and has no password reset. If you use an existing account instead, use a password you don't use anywhere else.
 - **It isn't anonymous.** Other people on the network can see your IP address, and searches aren't encrypted.
 - **Only download music you have the right to.** That's your responsibility, and it's also a condition of the network's [terms of use](https://www.slsknet.org/news/node/682).
-- **Kiku only downloads.** Nothing on your phone is shared, so some people may refuse requests from accounts that share nothing.
-- **Nothing can connect to your phone.** Kiku opens no listening port, and won't dial addresses on your own network. Downloads only work from people whose own connection accepts incoming connections.
-- **Files are checked.** A download is only kept if its contents really are an audio format, and file names from other people can't escape the music folder.
+- **Sharing is your choice.** Nothing is shared unless you turn it on in Settings, which explains it first. Then anyone on the network can see and download the songs Kiku downloaded, and nothing else. It only runs on Wi-Fi, one upload at a time, while Kiku is running. Only share music you have the right to.
+- **Nothing is encrypted.** The network has no encryption, so your internet provider can see what you search for, download and share. A VPN is the way to hide that; Kiku doesn't include one.
+- **Nothing can connect to your phone.** Kiku opens no listening port, and won't dial addresses on your own network. Downloads only work from people whose own connection accepts incoming connections, and the same goes for sending to them.
+- **Files are checked.** A download is only kept if its first bytes match an audio format and the phone's own decoder can read sound from it. File names from other people can't escape the music folder. This isn't a virus scan.
 
 The client is written from the community's [protocol documentation](https://nicotine-plus.org/doc/SLSKPROTOCOL.html), and identifies itself with the version number reserved for new clients. If you work on it, please follow that document's guidance: no automated accounts, and test against a local server such as [Soulfind](https://github.com/soulfind-dev/soulfind) rather than the real network. Debug builds can point at one:
 
@@ -55,8 +58,11 @@ adb shell am start -n com.kiku.player.debug/com.kiku.player.MainActivity --es ki
 
 ## What leaves your device
 
+The [privacy notice](docs/legal/PRIVACY.md) has the details. In short:
+
 - **Lyrics lookups:** a song's title, artist, album and length are sent to LRCLIB.
 - **Online, only if you use it:** your username, password, searches and IP address, as described above. The names of the songs in your results are also looked up on Apple's iTunes search to show their covers.
+- **Sharing, only if you turn it on:** the names and sizes of the songs Kiku downloaded, and the songs themselves to whoever asks for them.
 - **Genre lookups, only if you accept:** the title and artist of songs whose files don't name a genre are sent to Apple's iTunes search.
 - **Music of the Day, only if you turn it on:** your location rounded to about 10 km goes to [Open-Meteo](https://open-meteo.com) for the weather, and your country to Apple's public chart. The location is never saved. If location is refused or unavailable, Kiku uses the main city of your time zone instead, whose name goes to Open-Meteo.
 - **Nothing else.** The name Kiku asks for when you first open it stays on the device.
@@ -81,6 +87,10 @@ open Kiku.xcodeproj
 ```
 
 Without a Mac, the [iOS workflow](.github/workflows/ios.yml) compiles it on GitHub's machines, runs the tests, tours the app on a simulated iPhone saving a screenshot of each screen, and produces an unsigned `.ipa`.
+
+## A personal project
+
+Kiku is a free, open-source project made by one person, for the love of music. Nothing is sold, there are no ads, and there's no company or server behind it. It comes with no warranty: the [terms of use](docs/legal/TERMS.md), which Kiku shows when it's first opened, explain what that means and what you're responsible for. They're plain language, not legal advice.
 
 ## License
 

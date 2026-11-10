@@ -295,6 +295,117 @@ final class KikuTests: XCTestCase {
         XCTAssertEqual(albums[0].copies, 2)
     }
 
+    // MARK: Other sources and sharing
+
+    func testAnotherSourceIsTheSameSongTheSameKindOfFileFirst() {
+        let flac = file("a", "Music\\The Weeknd - Starboy.flac")
+        let mp3 = file("b", "Music\\The Weeknd - Starboy.mp3")
+        let otherFlac = file("c", "Tapes\\The Weeknd - Starboy.flac")
+        let otherSong = file("d", "Music\\The Weeknd - Blinding Lights.flac")
+        let all = [flac, mp3, otherFlac, otherSong, mp3]
+        XCTAssertEqual(otherSources(flac, all: all).map(\.user), ["c", "b"])
+        XCTAssertEqual(otherSources(mp3, all: all).map(\.user), ["a", "c"])
+        XCTAssertTrue(otherSources(otherSong, all: all).isEmpty)
+        let nameless = file("e", "Music\\!!!.mp3")
+        XCTAssertTrue(otherSources(nameless, all: [nameless, file("f", "Other\\???.mp3")]).isEmpty) // no words to compare
+    }
+
+    private func shared(_ name: String, _ size: Int64 = 1) -> SharedFile {
+        SharedFile(url: URL(fileURLWithPath: "/var/mobile/Containers/Data/Documents/Downloads/\(name)"), size: size)
+    }
+
+    func testASharedFileGivesAwayNothingAboutThePhone() {
+        let file = shared("中村 - Song.mp3", 5)
+        XCTAssertEqual(readable(file.name), "中村 - Song.mp3")
+        XCTAssertEqual(readable(file.path), "Kiku\\中村 - Song.mp3")
+        XCTAssertFalse(readable(file.path).contains("Containers"))
+    }
+
+    func testSearchesFollowTheNetworksRules() {
+        let words = shared("The Weeknd - Blinding Lights.mp3").words
+        func hit(_ query: String) -> Bool { NetworkSearch(query).matches(words) }
+        XCTAssertTrue(hit("weeknd blinding"))
+        XCTAssertTrue(hit("BLINDING  lights"))
+        XCTAssertFalse(hit("weeknd starboy"))
+        XCTAssertFalse(hit("blind")) // whole words only
+        XCTAssertTrue(hit("*inding"))
+        XCTAssertFalse(hit("blinding -weeknd"))
+        XCTAssertTrue(hit("blinding -starboy"))
+        XCTAssertFalse(hit("-starboy")) // nothing actually asked for
+        XCTAssertFalse(hit(""))
+        XCTAssertFalse(hit("!!! ???"))
+        XCTAssertTrue(NetworkSearch("ac/dc").matches(shared("AC-DC - Thunder.flac").words))
+    }
+
+    func testOurSearchAnswersReadBackThroughOurOwnParser() throws {
+        let files = [shared("A - One.flac", 300), shared("中村 - Two.mp3", 400)]
+        let parsed = try parseSearchResponse(deflate(searchResultBody(me: "me", token: 77, files: files, slotFree: true, speed: 1000, queue: 2)), user: "them")
+        XCTAssertEqual(parsed.token, 77)
+        XCTAssertEqual(parsed.results.map { readable($0.path) }, ["Kiku\\A - One.flac", "Kiku\\中村 - Two.mp3"])
+        XCTAssertEqual(parsed.results.map(\.size), [300, 400])
+        XCTAssertEqual(parsed.results[0].user, "them")
+        XCTAssertTrue(parsed.results[0].slotFree)
+        XCTAssertEqual(parsed.results[0].speed, 1000)
+        XCTAssertEqual(parsed.results[0].queue, 2)
+    }
+
+    func testTheSharedListHasTheLayoutOtherClientsExpect() throws {
+        let reader = In(try inflate(deflate(sharedListBody([shared("A - One.flac", 300)])), limit: 1 << 20))
+        XCTAssertEqual(try reader.u32(), 1) // folders
+        XCTAssertEqual(try reader.str(), "Kiku")
+        XCTAssertEqual(try reader.u32(), 1) // files
+        XCTAssertEqual(try reader.u8(), 1)
+        XCTAssertEqual(try reader.str(), "A - One.flac")
+        XCTAssertEqual(try reader.u64(), 300)
+        XCTAssertEqual(try reader.str(), "")
+        XCTAssertEqual(try reader.u32(), 0) // attributes
+        XCTAssertEqual(try reader.u32(), 0)
+        XCTAssertEqual(try reader.u32(), 0) // private folders
+        XCTAssertEqual(reader.remaining, 0)
+        XCTAssertEqual(try In(sharedListBody([])).u32(), 0)
+    }
+
+    func testOnlyTheSharedFolderHasContents() throws {
+        let files = [shared("A - One.flac", 300)]
+        let known = In(folderContentsBody(token: 9, folder: "Kiku", files: files))
+        XCTAssertEqual(try known.u32(), 9)
+        XCTAssertEqual(try known.str(), "Kiku")
+        XCTAssertEqual(try known.u32(), 1)
+        let other = In(folderContentsBody(token: 9, folder: "C:\\Windows", files: files))
+        XCTAssertEqual(try other.u32(), 9)
+        XCTAssertEqual(try other.str(), "C:\\Windows")
+        XCTAssertEqual(try other.u32(), 0) // they learn nothing from asking
+        XCTAssertEqual(other.remaining, 0)
+    }
+
+    func testCompressedDataRoundTripsWithARealChecksum() throws {
+        let data = (0..<100_000).map { UInt8($0 % 7) }
+        XCTAssertEqual(try inflate(deflate(data), limit: 200_000), data)
+        XCTAssertEqual(adler32(Array("Wikipedia".utf8)), 0x11E6_0398)
+    }
+
+    // MARK: Playlists
+
+    func testAListsLengthReadsNaturally() {
+        func song(minutes: Int) -> Song { Song(id: "/s", title: "s", artist: "a", album: "", durationMs: minutes * 60_000, genre: "", dateAdded: Date()) }
+        XCTAssertEqual(totalLength([]), "0 min")
+        XCTAssertEqual(totalLength([song(minutes: 3), song(minutes: 4)]), "7 min")
+        XCTAssertEqual(totalLength([song(minutes: 61), song(minutes: 13)]), "1 hr 14 min")
+    }
+
+    func testLikingMakesOneListThatStaysFirstAndTogglesTheSong() {
+        let library = UserLibrary.shared
+        let liked = song("A liked one")
+        defer { library.deletePlaylist(id: likedID) } // the tour runs on this same simulator afterwards
+        XCTAssertFalse(library.isLiked(liked))
+        library.toggleLiked(liked)
+        XCTAssertTrue(library.isLiked(liked))
+        XCTAssertEqual(library.playlists.first?.id, likedID)
+        library.toggleLiked(liked)
+        XCTAssertFalse(library.isLiked(liked))
+        XCTAssertEqual(library.playlists.filter { $0.id == likedID }.count, 1)
+    }
+
     func testReadyUploadersAndBetterQualityComeFirst() {
         func result(_ free: Bool, _ fileExtension: String, _ speed: Int, _ queue: Int) -> SearchResult {
             SearchResult(user: "u", path: "s.\(fileExtension)", size: 1_000_000, bitrate: 192, seconds: 0, sampleRate: 0, bitDepth: 0, slotFree: free, speed: speed, queue: queue)

@@ -298,8 +298,9 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
 private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
     var open by rememberSaveable(song.key) { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(250), label = "expand")
-    // The button follows whichever copy is already downloading.
-    val source = song.sources.firstOrNull { result -> Soulseek.downloads.any { it.result.key == result.key } } ?: song.best
+    // The button follows whichever copy is downloading, even after moving on to someone else's.
+    val mine = Soulseek.downloads.filter { it.result.songKey == song.key }
+    val source = (mine.firstOrNull { it.active } ?: mine.firstOrNull())?.result ?: song.best
     Column(modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp))) {
         Row(Modifier.clickable { open = !open }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover("${song.artist} ${song.title}", "song", song.title, Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)))
@@ -462,7 +463,7 @@ private fun TrackRow(result: SearchResult) {
 
 @Composable
 private fun DownloadControl(result: SearchResult) {
-    val download = Soulseek.downloads.firstOrNull { it.result.key == result.key }
+    val download = Soulseek.downloadOf(result)
     Box(
         Modifier.size(46.dp).clip(CircleShape).clickable {
             when (download?.stage) {
@@ -499,7 +500,7 @@ private fun DownloadControl(result: SearchResult) {
 
 @Composable
 private fun DownloadNote(result: SearchResult) {
-    val download = Soulseek.downloads.firstOrNull { it.result.key == result.key } ?: return
+    val download = Soulseek.downloadOf(result) ?: return
     val note = download.note ?: return
     Text(
         note,

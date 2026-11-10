@@ -7,6 +7,7 @@ struct KikuApp: App {
         #if DEBUG
         DebugHooks.apply()
         #endif
+        Soulseek.shared.start() // after any test server is set: with sharing on, it connects straight away
     }
 
     var body: some Scene {
@@ -38,6 +39,7 @@ enum DebugHooks {
 struct RootView: View {
     @State private var splashDone = false
     @AppStorage("name") private var name = ""
+    @AppStorage("terms_accepted") private var accepted = false
 
     var body: some View {
         ZStack {
@@ -47,6 +49,9 @@ struct RootView: View {
                     withAnimation(.easeOut(duration: 0.6)) { splashDone = true }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 1.3)))
+            } else if !accepted {
+                TermsScreen { accepted = true }
+                    .transition(.opacity)
             } else if name.isEmpty {
                 NameScreen { name = $0 }
                     .transition(.opacity)
@@ -56,6 +61,206 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.5), value: name.isEmpty)
+        .animation(.easeOut(duration: 0.5), value: accepted)
+    }
+}
+
+/// One line of what something means, with an icon.
+private struct Fact: View {
+    let icon: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 18))
+                .foregroundStyle(Color.kikuGreen)
+                .frame(width: 24)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 15, weight: .semibold))
+                Text(detail).font(.system(size: 13)).foregroundStyle(Color.kikuSubtle)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Shown once, before anything else. It's also where location gets its first answer.
+private struct TermsScreen: View {
+    let onAccept: () -> Void
+    @State private var useLocation = DailyMusic.shared.turnedOn
+    @State private var reading = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    LogoMark().frame(width: 52)
+                    Text("Before you start")
+                        .font(.system(size: 28, weight: .bold))
+                        .tracking(-0.5)
+                        .padding(.top, 20)
+                    Text("Kiku is a free, open-source personal project made by one person. There's no company behind it, and it comes with no warranty.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color.kikuSubtle)
+                        .padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 16) {
+                        Fact(icon: "hand.raised.fill", title: "You're responsible for your use of it", detail: "Use it at your own risk. Only download or share music you have the right to. The laws where you live apply.")
+                        Fact(icon: "globe", title: "Online music comes from strangers", detail: "Kiku doesn't host or check what people share. Other people can see your IP address, and nothing on that network is encrypted.")
+                        Fact(icon: "exclamationmark.shield.fill", title: "No check catches everything", detail: "Kiku refuses files that aren't real audio, but that isn't a virus scan and it can't promise a file is safe.")
+                        Fact(icon: "square.and.arrow.up", title: "Sharing stays off", detail: "Nothing on your phone is shared unless you turn it on in Settings, and Kiku explains what that means first.")
+                    }
+                    .padding(16)
+                    .liquidGlass(cornerRadius: 22)
+                    .padding(.top, 18)
+                    Toggle(isOn: $useLocation) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Use my location").font(.system(size: 16, weight: .medium))
+                            Text("For Music of the Day: a song for today's weather. Your location is rounded to about 10 km and never saved. Change it any time in Settings.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.kikuSubtle)
+                        }
+                    }
+                    .padding(16)
+                    .liquidGlass(cornerRadius: 22)
+                    .padding(.top, 10)
+                    Button("Read the full terms and privacy notice") { reading = true }
+                        .font(.system(size: 15, weight: .medium))
+                        .padding(.top, 14)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 28)
+                .padding(.bottom, 12)
+            }
+            PillButton(label: "Agree and continue", icon: "arrow.right") {
+                if useLocation && !DailyMusic.shared.turnedOn { DailyMusic.shared.turnOn() }
+                if !useLocation && DailyMusic.shared.turnedOn { DailyMusic.shared.hide() }
+                onAccept()
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+        }
+        .sheet(isPresented: $reading) { TermsSheet() }
+    }
+}
+
+/// The same documents as in the repository, so what people read in the app can't drift from what's published.
+private struct TermsSheet: View {
+    private let lines: [String] = ["TERMS", "PRIVACY"].flatMap { name -> [String] in
+        guard let url = Bundle.main.url(forResource: name, withExtension: "md"), let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text.components(separatedBy: "\n")
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    row(line).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(24)
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .glassSheet()
+    }
+
+    @ViewBuilder private func row(_ line: String) -> some View {
+        if line.hasPrefix("# ") {
+            Text(String(line.dropFirst(2))).font(.system(size: 24, weight: .bold)).padding(.top, 18).padding(.bottom, 4)
+        } else if line.hasPrefix("## ") {
+            Text(String(line.dropFirst(3))).font(.system(size: 17, weight: .semibold)).padding(.top, 16).padding(.bottom, 4)
+        } else if line.hasPrefix("- ") {
+            Text("•  " + line.dropFirst(2)).font(.system(size: 14)).foregroundStyle(Color.kikuSubtle).padding(.bottom, 6)
+        } else if !line.trimmed.isEmpty {
+            Text(line).font(.system(size: 14)).foregroundStyle(Color.kikuSubtle).padding(.bottom, 8)
+        }
+    }
+}
+
+/// What turning sharing on really means, said plainly before it happens. It's off until someone says yes here.
+private struct ShareSheet: View {
+    let onAccept: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Share your downloads?").font(.system(size: 22, weight: .bold))
+                Text("Some people only send music to those who share back, so this can mean fewer refusals. It helps others find songs, but doesn't make your downloads faster.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.kikuSubtle)
+                    .padding(.top, 6)
+                VStack(alignment: .leading, spacing: 14) {
+                    Fact(icon: "folder.fill", title: "Only what Kiku downloaded", detail: "Anyone on the network can see and download the songs in Kiku's Downloads folder. Nothing else on your phone is shared.")
+                    Fact(icon: "eye.fill", title: "People can see it's you", detail: "They see your online name, your IP address and the names of those songs. An IP address can show roughly where you are.")
+                    Fact(icon: "lock.open.fill", title: "It isn't encrypted", detail: "This network has no encryption, so your internet provider can see what you send. Only a VPN hides that.")
+                    Fact(icon: "hand.raised.fill", title: "What you share is on you", detail: "Only share music you have the right to. Sharing copyrighted music without permission is against the law in many countries, and people have been sued for it.")
+                    Fact(icon: "wifi", title: "Wi-Fi only", detail: "One upload at a time, and only while Kiku is open or playing music. Turn it off in Settings whenever you like.")
+                }
+                .padding(.top, 16)
+                HStack(spacing: 10) {
+                    GlassPill(label: "Keep it off", icon: "xmark") { dismiss() }
+                    PillButton(label: "Share", icon: "square.and.arrow.up") {
+                        onAccept()
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("confirm-share")
+                }
+                .padding(.top, 20)
+            }
+            .padding(24)
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .glassSheet()
+    }
+}
+
+/// Asks with the song's own cover in view, tinted by it.
+private struct DeleteSheet: View {
+    let song: Song
+    @Environment(\.dismiss) private var dismiss
+    @State private var tint = Color.kikuDefaultArt
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ArtImage(song: song)
+                .frame(width: 104, height: 104)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+            Text("Delete this song?")
+                .font(.system(size: 22, weight: .bold))
+                .padding(.top, 16)
+            Text("“\(song.title)” will be permanently deleted from this device. It can't be restored.")
+                .font(.system(size: 14))
+                .foregroundStyle(Color.kikuSubtle)
+                .multilineTextAlignment(.center)
+                .padding(.top, 6)
+            HStack(spacing: 10) {
+                GlassPill(label: "Keep it", icon: "xmark") { dismiss() }
+                PillButton(label: "Delete", icon: "trash", background: .kikuDanger, foreground: .white) {
+                    dismiss()
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                    AppUI.shared.say(MusicLibrary.shared.delete(song) ? "Deleted “\(song.title)”" : "Couldn't delete this song")
+                }
+                .accessibilityIdentifier("confirm-delete")
+            }
+            .padding(.top, 20)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .background {
+            LinearGradient(colors: [tint.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+        }
+        .task {
+            if let art = await ArtStore.shared.load(song, size: 160) { withAnimation(.easeInOut(duration: 0.5)) { tint = art.color } }
+        }
+        .presentationDetents([.height(380)])
+        .presentationDragIndicator(.visible)
+        .glassSheet()
     }
 }
 
@@ -142,14 +347,7 @@ struct MainScreen: View {
             if case let .success(urls) = result { library.importFiles(urls) }
         }
         .onOpenURL { library.importFiles([$0]) }
-        .alert("Delete this song?", isPresented: deleting, presenting: ui.songToDelete) { song in
-            Button("Delete", role: .destructive) {
-                if !library.delete(song) { ui.say("Couldn't delete this song") }
-            }
-            Button("Keep it", role: .cancel) {}
-        } message: { song in
-            Text("“\(song.title)” will be permanently deleted from this device. It can't be restored.")
-        }
+        .sheet(item: $ui.songToDelete) { DeleteSheet(song: $0) }
         .alert("Arrange your music by genre?", isPresented: askingAboutGenres) {
             Button("Arrange") { GenreSorter.shared.answer(arrange: true) }
             Button("Not now", role: .cancel) { GenreSorter.shared.answer(arrange: false) }
@@ -177,10 +375,6 @@ struct MainScreen: View {
         .onChange(of: player.current?.id) { _, id in
             if id == nil { ui.showNowPlaying = false }
         }
-    }
-
-    private var deleting: Binding<Bool> {
-        Binding(get: { ui.songToDelete != nil }, set: { if !$0 { ui.songToDelete = nil } })
     }
 
     private var askingAboutGenres: Binding<Bool> {
@@ -366,6 +560,8 @@ private struct SettingsSheet: View {
     @AppStorage("name") private var name = ""
     @State private var signingOut = false
     @State private var showAbout = false
+    @State private var askingToShare = false
+    @State private var readingTerms = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -394,8 +590,19 @@ private struct SettingsSheet: View {
                 }
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
                 if let account = Soulseek.shared.account {
+                    Toggle(isOn: Binding(
+                        get: { Soulseek.shared.sharing },
+                        set: { if $0 { askingToShare = true } else { Soulseek.shared.switchSharing(false) } }
+                    )) {
+                        toggleLabel("square.and.arrow.up", "Share my downloads", shareDetail)
+                    }
+                    .accessibilityIdentifier("share-toggle")
+                    .plainRow(top: 8, bottom: 8, horizontal: 24)
+                    .sheet(isPresented: $askingToShare) { ShareSheet { Soulseek.shared.switchSharing(true) } }
                     row("rectangle.portrait.and.arrow.right", "Sign out of Online (\(account))") { signingOut = true }
                 }
+                row("doc.text.fill", "Terms and privacy") { readingTerms = true }
+                    .sheet(isPresented: $readingTerms) { TermsSheet() }
                 row("info.circle.fill", "About Kiku") { showAbout = true }
             }
             .listStyle(.plain)
@@ -413,6 +620,14 @@ private struct SettingsSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .glassSheet()
+    }
+
+    private var shareDetail: String {
+        let net = Soulseek.shared
+        if !net.sharing { return "Let others download the songs Kiku saved for you" }
+        if !net.shareRunning { return "Paused: Kiku only shares on Wi-Fi" }
+        if let sending = net.sendingNow { return "Sending “\(sending)” to someone" }
+        return "\(songCount(net.sharedCount)) shared. Wi-Fi only, while Kiku is open or playing"
     }
 
     private func row(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
@@ -444,9 +659,9 @@ private struct AboutSheet: View {
         VStack(spacing: 18) {
             LogoMark().frame(width: 56)
             Text("Kiku").font(.system(size: 24, weight: .bold))
-            Text("Made by hyewonn777")
-            Text("Free and open source under the MIT License.")
-            Text("Lyrics come from LRCLIB and are saved in Kiku's Lyrics folder, in the Files app. Downloaded music goes in its Music folder.")
+            Text("Made by hannya-man")
+            Text("A personal project: free, open source under the MIT License, and offered as is, with no warranty.")
+            Text("Lyrics come from LRCLIB and are saved in Kiku's Lyrics folder, in the Files app. Downloaded music goes in its Downloads folder.")
             Text("Weather data by Open-Meteo.com. Charts and genres from Apple's iTunes.")
         }
         .font(.system(size: 15))

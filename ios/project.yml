@@ -8,13 +8,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.3"
+    CURRENT_PROJECT_VERSION: "4"
 targets:
   Kiku:
     type: application
     platform: iOS
-    sources: [Kiku]
+    sources:
+      - Kiku
+      # The terms people read in the app are the published documents themselves.
+      - path: ../docs/legal
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kiku.player

@@ -240,8 +240,9 @@ private struct SongCard: View {
 
     var body: some View {
         // The button follows whichever copy is already downloading.
-        let downloads = Soulseek.shared.downloads
-        let source = song.sources.first { result in downloads.contains { $0.result.key == result.key } } ?? song.best
+        // The button follows whichever copy is downloading, even after moving on to someone else's.
+        let mine = Soulseek.shared.downloads.filter { $0.result.songKey == song.id }
+        let source = (mine.first { $0.active } ?? mine.first)?.result ?? song.best
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Button {
@@ -457,7 +458,7 @@ private struct DownloadControl: View {
 
     var body: some View {
         let net = Soulseek.shared
-        let download = net.downloads.first { $0.result.key == result.key }
+        let download = net.downloadOf(result)
         Button {
             switch download?.stage {
             case nil, .failed: net.download([result])
@@ -510,7 +511,7 @@ private struct DownloadNote: View {
     let result: SearchResult
 
     var body: some View {
-        if let download = Soulseek.shared.downloads.first(where: { $0.result.key == result.key }), let note = download.note {
+        if let download = Soulseek.shared.downloadOf(result), let note = download.note {
             Text(note)
                 .font(.system(size: 12))
                 .foregroundStyle(download.stage == .failed ? Color.kikuAmber : Color.kikuSubtle)

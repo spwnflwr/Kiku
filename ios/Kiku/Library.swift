@@ -17,6 +17,8 @@ enum Files {
 
     static var music: URL { folder(documents.appendingPathComponent("Music")) }
     static var lyrics: URL { folder(documents.appendingPathComponent("Lyrics")) }
+    /// Only what Kiku downloaded lives here, so it's the only thing sharing can ever offer.
+    static var downloads: URL { folder(documents.appendingPathComponent("Downloads")) }
     static var partials: URL {
         folder(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("downloads"))
     }

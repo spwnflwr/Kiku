@@ -116,6 +116,29 @@ class KikuTest {
         assertFalse(sameName("", "The Weeknd"))
     }
 
+    @Test
+    fun aListsLengthReadsNaturally() {
+        fun song(minutes: Int) = Song(0, "s", "a", "", minutes * 60_000L, "audio/mpeg", "/s", 0)
+        assertEquals("43 min", totalLength(listOf(song(40), song(3))))
+        assertEquals("1 hr 12 min", totalLength(listOf(song(60), song(12))))
+        assertEquals("0 min", totalLength(emptyList()))
+    }
+
+    @Test
+    fun likingMakesOneListThatStaysFirstAndTogglesTheSong() {
+        val liked = song("Liked one")
+        val other = song("Other one")
+        UserLibrary.createPlaylist("Mine")
+        UserLibrary.toggleLiked(liked)
+        UserLibrary.toggleLiked(other)
+        assertTrue(UserLibrary.isLiked(liked))
+        assertEquals(LIKED_ID, UserLibrary.playlists.first().id)
+        UserLibrary.toggleLiked(liked)
+        assertFalse(UserLibrary.isLiked(liked))
+        assertTrue(UserLibrary.isLiked(other))
+        assertEquals(1, UserLibrary.playlists.count { it.id == LIKED_ID })
+    }
+
     // ---------- Music of the Day ----------
 
     @Test
@@ -311,6 +334,97 @@ class KikuTest {
         assertEquals("b", albums[0].tracks[0].user)
         assertEquals(listOf("Alone Again", "Too Late", "Hardest To Love"), albums[0].tracks.map { it.title })
         assertEquals(2, albums[0].copies)
+    }
+
+    @Test
+    fun anotherSourceIsTheSameSongTheSameKindOfFileFirst() {
+        val flac = file("a", "Music\\The Weeknd - Starboy.flac")
+        val mp3 = file("b", "Music\\The Weeknd - Starboy.mp3")
+        val otherFlac = file("c", "Tapes\\The Weeknd - Starboy.flac")
+        val otherSong = file("d", "Music\\The Weeknd - Blinding Lights.flac")
+        val all = listOf(flac, mp3, otherFlac, otherSong, mp3)
+        assertEquals(listOf(otherFlac, mp3), otherSources(flac, all))
+        assertEquals(listOf(flac, otherFlac), otherSources(mp3, all))
+        assertTrue(otherSources(otherSong, all).isEmpty())
+        val nameless = file("e", "Music\\!!!.mp3")
+        assertTrue(otherSources(nameless, listOf(nameless, file("f", "Other\\???.mp3"))).isEmpty()) // no words to compare
+    }
+
+    @Test
+    fun aSharedFileGivesAwayNothingAboutThePhone() {
+        val shared = SharedFile(java.io.File("/storage/emulated/0/Music/Kiku/中村 - Song.mp3"), 5)
+        assertEquals("中村 - Song.mp3", readable(shared.name))
+        assertEquals("Kiku\\中村 - Song.mp3", readable(shared.path))
+        assertFalse("storage" in readable(shared.path))
+    }
+
+    @Test
+    fun searchesFollowTheNetworksRules() {
+        val words = SharedFile(java.io.File("The Weeknd - Blinding Lights.mp3"), 1).words
+        fun hit(query: String) = NetworkSearch(query).matches(words)
+        assertTrue(hit("weeknd blinding"))
+        assertTrue(hit("BLINDING  lights"))
+        assertFalse(hit("weeknd starboy"))
+        assertFalse(hit("blind")) // whole words only
+        assertTrue(hit("*inding"))
+        assertFalse(hit("blinding -weeknd"))
+        assertTrue(hit("blinding -starboy"))
+        assertFalse(hit("-starboy")) // nothing actually asked for
+        assertFalse(hit(""))
+        assertFalse(hit("!!! ???"))
+        assertTrue(SharedFile(java.io.File("AC-DC - Thunder.flac"), 1).words.let { NetworkSearch("ac/dc").matches(it) })
+    }
+
+    @Test
+    fun ourSearchAnswersReadBackThroughOurOwnParser() {
+        val files = listOf(SharedFile(java.io.File("A - One.flac"), 300), SharedFile(java.io.File("中村 - Two.mp3"), 400))
+        val parsed = parseSearchResponse(deflate(searchResultBody("me", 77, files, true, 1000, 2)), "them")
+        assertEquals(77, parsed.token)
+        assertEquals(listOf("Kiku\\A - One.flac", "Kiku\\中村 - Two.mp3"), parsed.results.map { readable(it.path) })
+        assertEquals(listOf(300L, 400L), parsed.results.map { it.size })
+        assertEquals("them", parsed.results[0].user)
+        assertTrue(parsed.results[0].slotFree)
+        assertEquals(1000, parsed.results[0].speed)
+        assertEquals(2, parsed.results[0].queue)
+    }
+
+    @Test
+    fun theSharedListHasTheLayoutOtherClientsExpect() {
+        val r = In(inflate(deflate(sharedListBody(listOf(SharedFile(java.io.File("A - One.flac"), 300)))), 1 shl 20))
+        assertEquals(1, r.u32()) // folders
+        assertEquals("Kiku", r.str())
+        assertEquals(1, r.u32()) // files
+        assertEquals(1, r.u8())
+        assertEquals("A - One.flac", r.str())
+        assertEquals(300L, r.u64())
+        assertEquals("", r.str())
+        assertEquals(0, r.u32()) // attributes
+        assertEquals(0, r.u32())
+        assertEquals(0, r.u32()) // private folders
+        assertEquals(0, r.remaining)
+
+        val empty = In(sharedListBody(emptyList()))
+        assertEquals(0, empty.u32())
+    }
+
+    @Test
+    fun onlyTheSharedFolderHasContents() {
+        val files = listOf(SharedFile(java.io.File("A - One.flac"), 300))
+        val known = In(folderContentsBody(9, "Kiku", files))
+        assertEquals(9, known.u32())
+        assertEquals("Kiku", known.str())
+        assertEquals(1, known.u32())
+        val other = In(folderContentsBody(9, "C:\\Windows", files))
+        assertEquals(9, other.u32())
+        assertEquals("C:\\Windows", other.str())
+        assertEquals(0, other.u32()) // they learn nothing from asking
+        assertEquals(0, other.remaining)
+    }
+
+    @Test
+    fun compressedDataRoundTrips() {
+        val data = ByteArray(100_000) { (it % 7).toByte() }
+        assertTrue(inflate(deflate(data), 200_000).contentEquals(data))
     }
 
     @Test

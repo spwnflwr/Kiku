@@ -15,7 +15,8 @@ private let shareRoots: Set<String> = [
     "albums", "singles", "various artists", "va",
 ]
 private let maxInflatedResults = 8 << 20
-private let maxResultsPerPeer = 25
+let maxResultsPerPeer = 25
+let shareFolder = "Kiku"
 let maxFileBytes: Int64 = 4 << 30
 
 extension String {
@@ -75,6 +76,11 @@ final class Out {
 
     /// Remote paths have to go back byte for byte, whatever encoding they arrived in.
     @discardableResult func raw(_ text: String) -> Out { sized(Array(text.data(using: .isoLatin1) ?? Data())) }
+
+    @discardableResult func blob(_ data: [UInt8]) -> Out {
+        bytes += data
+        return self
+    }
 
     private func sized(_ encoded: [UInt8]) -> Out {
         u32(encoded.count)
@@ -167,6 +173,32 @@ func inflate(_ data: [UInt8], limit: Int) throws -> [UInt8] {
             if produced == 0 && stream.src_size == 0 { throw WireError.malformed("data ended early") }
         }
     }
+}
+
+/// The network's zlib. Apple's encoder makes raw deflate, so the two byte header and the Adler-32 checksum are added here.
+func deflate(_ data: [UInt8]) -> [UInt8] {
+    guard !data.isEmpty else { return [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01] }
+    var out = [UInt8](repeating: 0, count: data.count + data.count / 16 + 1024) // more than deflate can ever need
+    let written = data.withUnsafeBufferPointer { source in
+        out.withUnsafeMutableBufferPointer { target in
+            compression_encode_buffer(target.baseAddress!, target.count, source.baseAddress!, source.count, nil, COMPRESSION_ZLIB)
+        }
+    }
+    let check = adler32(data)
+    var wrapped: [UInt8] = [0x78, 0x9C]
+    wrapped += out[0..<written]
+    wrapped += [UInt8(check >> 24), UInt8(check >> 16 & 255), UInt8(check >> 8 & 255), UInt8(check & 255)]
+    return wrapped
+}
+
+func adler32(_ data: [UInt8]) -> UInt32 {
+    var a: UInt32 = 1
+    var b: UInt32 = 0
+    for byte in data {
+        a = (a + UInt32(byte)) % 65521
+        b = (b + a) % 65521
+    }
+    return b << 16 | a
 }
 
 // MARK: - Results
@@ -343,6 +375,14 @@ func groupAlbums(_ results: [SearchResult]) -> [AlbumGroup] {
         .sorted { $0.tracks.count > $1.tracks.count }
 }
 
+/// Everyone else with the same song. The same kind of file comes first, so a refused FLAC only becomes an MP3 if no other FLAC exists.
+func otherSources(_ chosen: SearchResult, all: [SearchResult]) -> [SearchResult] {
+    guard !chosen.songKey.isEmpty else { return [] }
+    var seen: Set<String> = [chosen.key]
+    let same = all.filter { $0.songKey == chosen.songKey && seen.insert($0.key).inserted }
+    return same.filter { $0.lossless == chosen.lossless } + same.filter { $0.lossless != chosen.lossless }
+}
+
 struct PeerResults {
     let token: Int
     let results: [SearchResult]
@@ -387,6 +427,85 @@ func parseSearchResponse(_ compressed: [UInt8], user: String) throws -> PeerResu
             )
         }
     return PeerResults(token: token, results: Array(results))
+}
+
+// MARK: - Sharing: what's offered, and how it's described to the network
+
+/// A file offered to others. Its `path` is the only name peers ever see, so nothing about the phone's folders gets out.
+struct SharedFile {
+    let url: URL
+    let size: Int64
+    /// Raw wire text, like everything peers send back to us.
+    let name: String
+    let path: String
+    let words: Set<String>
+
+    init(url: URL, size: Int64) {
+        self.url = url
+        self.size = size
+        name = String(bytes: Array(url.lastPathComponent.utf8), encoding: .isoLatin1) ?? ""
+        path = "\(shareFolder)\\\(name)"
+        words = Set(normalized(url.lastPathComponent).split(separator: " ").map(String.init))
+    }
+}
+
+/// The network's search rules: every word must be there, "-word" must not be, and "*ending" matches the end of a word.
+struct NetworkSearch {
+    private struct Term {
+        let excluded: Bool
+        let ending: Bool
+        let parts: [String]
+    }
+
+    private let terms: [Term]
+
+    init(_ query: String) {
+        terms = query.split(separator: " ").map(String.init)
+            .filter { $0.contains { $0.isLetter || $0.isNumber } }
+            .map { text in
+                Term(
+                    excluded: text.hasPrefix("-"),
+                    ending: text.drop { $0 == "-" }.hasPrefix("*"),
+                    parts: normalized(text).split(separator: " ").map(String.init)
+                )
+            }
+    }
+
+    func matches(_ words: Set<String>) -> Bool {
+        terms.contains { !$0.excluded } && terms.allSatisfy { term in
+            let found = term.ending ? words.contains { $0.hasSuffix(term.parts.joined()) } : term.parts.allSatisfy(words.contains)
+            return found != term.excluded
+        }
+    }
+}
+
+// shortcut: listings carry no bitrate or length, so peers can't filter on them; add them from the files' tags if that matters.
+private extension Out {
+    @discardableResult func fileEntry(_ name: String, _ size: Int64) -> Out { u8(1).raw(name).u64(size).raw("").u32(0) }
+
+    @discardableResult func shareFolderEntry(_ files: [SharedFile]) -> Out {
+        raw(shareFolder).u32(files.count)
+        for file in files { fileEntry(file.name, file.size) }
+        return self
+    }
+}
+
+func sharedListBody(_ files: [SharedFile]) -> [UInt8] {
+    let out = Out().u32(files.isEmpty ? 0 : 1)
+    if !files.isEmpty { out.shareFolderEntry(files) }
+    return out.u32(0).u32(0).bytes // an always-zero field, then no private folders
+}
+
+func folderContentsBody(token: Int, folder: String, files: [SharedFile]) -> [UInt8] {
+    let out = Out().u32(token).raw(folder).u32(folder == shareFolder ? 1 : 0)
+    if folder == shareFolder { out.shareFolderEntry(files) }
+    return out.bytes
+}
+
+func searchResultBody(me: String, token: Int, files: [SharedFile], slotFree: Bool, speed: Int, queue: Int) -> [UInt8] {
+    let out = Out().str(me).u32(token).u32(files.count)
+    for file in files { out.fileEntry(file.path, file.size) }
+    return out.u8(slotFree ? 1 : 0).u32(speed).u32(queue).u32(0).bytes
 }
 
 // MARK: - Checks on what strangers send

@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -57,7 +56,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -71,12 +73,22 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -93,8 +105,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -102,6 +116,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -113,6 +128,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,6 +141,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -145,12 +163,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val clear = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(clear), SystemBarStyle.dark(clear))
+        // Lets a local test server stand in for the real network. Never in release builds: it would redirect passwords.
+        if (BuildConfig.DEBUG) intent.getStringExtra("kiku_server")?.let(Soulseek::useServer)
         Soulseek.attach(this)
         UserLibrary.attach(this)
         GenreSorter.attach(this)
         DailyMusic.attach(this)
-        // Lets a local test server stand in for the real network. Never in release builds: it would redirect passwords.
-        if (BuildConfig.DEBUG) intent.getStringExtra("kiku_server")?.let(Soulseek::useServer)
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         controllerFuture.addListener({ player = runCatching { controllerFuture.get() }.getOrNull() }, ContextCompat.getMainExecutor(this))
         setContent { MusicApp(player) }
@@ -185,6 +203,14 @@ fun MusicApp(player: Player?) {
 private fun MainScreen(player: Player?) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("kiku", Context.MODE_PRIVATE) }
+    var accepted by remember { mutableStateOf(prefs.getBoolean("terms_accepted", false)) }
+    if (!accepted) {
+        TermsScreen {
+            prefs.edit().putBoolean("terms_accepted", true).apply()
+            accepted = true
+        }
+        return
+    }
     var userName by remember { mutableStateOf(prefs.getString("name", null)) }
     val name = userName
     if (name == null) {
@@ -244,8 +270,27 @@ private fun MainScreen(player: Player?) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val lastNotice = remember { mutableStateOf("") } // still shown while it fades away
+    notice?.let { lastNotice.value = it }
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(2400)
+            notice = null
+        }
+    }
     var awaitingConsent by remember { mutableStateOf<Song?>(null) }
 
+    val scope = rememberCoroutineScope()
+    val leaving = remember { mutableStateListOf<Long>() }
+    fun leave(song: Song, then: () -> Unit) {
+        leaving += song.id
+        scope.launch {
+            delay(300) // the row folding shut
+            then()
+            leaving -= song.id
+        }
+    }
     fun queuePosition(p: Player, song: Song) = (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == song.id.toString() }
     fun forget(song: Song) {
         player?.let { p -> queuePosition(p, song)?.let(p::removeMediaItem) }
@@ -253,7 +298,12 @@ private fun MainScreen(player: Player?) {
         deletions++
     }
     val systemConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) awaitingConsent?.let { forget(it) }
+        if (result.resultCode == Activity.RESULT_OK) {
+            awaitingConsent?.let { song ->
+                leave(song) { forget(song) }
+                notice = "Deleted “${song.title}”"
+            }
+        }
         awaitingConsent = null
     }
     val actions = SongActions(
@@ -262,6 +312,9 @@ private fun MainScreen(player: Player?) {
         delete = { songToDelete = it },
         // Updates the notification and lock screen too, without interrupting the music.
         edited = { song -> player?.let { p -> queuePosition(p, song)?.let { p.replaceMediaItem(it, song.toMediaItem()) } } },
+        notify = { notice = it },
+        leaving = leaving,
+        leave = ::leave,
     )
 
     LaunchedEffect(ui?.isPlaying) { Spectrum.run(ui?.isPlaying == true) }
@@ -311,7 +364,18 @@ private fun MainScreen(player: Player?) {
                 )
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
+        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedVisibility(notice != null) {
+                Row(
+                    Modifier.padding(bottom = 4.dp).liquidGlass(RoundedCornerShape(16.dp), tint = Color(0xF21B1B20))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp), tint = Accent)
+                    Spacer(Modifier.width(8.dp))
+                    Text(lastNotice.value, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             AnimatedVisibility(current != null) {
                 if (current != null && player != null && ui != null && position != null) {
                     val duration = ui.duration.takeIf { it > 0 } ?: current.durationMs
@@ -338,16 +402,17 @@ private fun MainScreen(player: Player?) {
     }
     if (!GenreSorter.asked && tab == Tab.Library && !showNowPlaying && songs.orEmpty().size >= 2) GenrePrompt()
     songToDelete?.let { song ->
-        DeleteDialog(
+        DeleteSheet(
             song,
             onCancel = { songToDelete = null },
             onConfirm = {
                 songToDelete = null
                 try {
                     if (deleteSongFile(context, song)) {
-                        forget(song)
+                        leave(song) { forget(song) }
+                        notice = "Deleted “${song.title}”"
                     } else {
-                        Toast.makeText(context, "Couldn't delete this song", Toast.LENGTH_SHORT).show()
+                        notice = "Couldn't delete this song"
                     }
                 } catch (e: SecurityException) {
                     // Android 11+ only lets an app silently delete files it created. For the rest, it shows its own prompt.
@@ -356,7 +421,7 @@ private fun MainScreen(player: Player?) {
                         val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(song.uri))
                         systemConsent.launch(IntentSenderRequest.Builder(request.intentSender).build())
                     } else {
-                        Toast.makeText(context, "Couldn't delete this song", Toast.LENGTH_SHORT).show()
+                        notice = "Couldn't delete this song"
                     }
                 }
             },
@@ -431,6 +496,8 @@ private fun BottomNav(tab: Tab, glass: HazeState, onSelect: (Tab) -> Unit) {
 private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Unit, onClose: () -> Unit) {
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { DailyMusic.turnOn() }
     var signingOut by remember { mutableStateOf(false) }
+    var askingToShare by remember { mutableStateOf(false) }
+    var readingTerms by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -445,11 +512,30 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
             }
             ToggleRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online", GenreSorter.arranged, GenreSorter::answer)
             Soulseek.account?.let { account ->
+                val sending = Soulseek.sendingNow
+                ToggleRow(
+                    Icons.Rounded.IosShare, "Share my downloads",
+                    when {
+                        !Soulseek.sharing -> "Let others download the songs Kiku saved for you"
+                        !Soulseek.shareRunning -> "Paused: Kiku only shares on Wi-Fi"
+                        sending != null -> "Sending “$sending” to someone"
+                        else -> "${Soulseek.sharedCount} ${if (Soulseek.sharedCount == 1) "song" else "songs"} shared. Wi-Fi only, while Kiku is running"
+                    },
+                    Soulseek.sharing,
+                ) { on -> if (on) askingToShare = true else Soulseek.switchSharing(false) }
                 MenuRow(Icons.AutoMirrored.Rounded.Logout, "Sign out of Online ($account)") { signingOut = true }
             }
+            MenuRow(Icons.Rounded.Gavel, "Terms and privacy") { readingTerms = true }
             MenuRow(Icons.Rounded.Info, "About Kiku", onClick = onAbout)
         }
     }
+    if (askingToShare) {
+        ShareSheet(onCancel = { askingToShare = false }) {
+            askingToShare = false
+            Soulseek.switchSharing(true)
+        }
+    }
+    if (readingTerms) TermsSheet { readingTerms = false }
     if (signingOut) {
         ConfirmDialog(
             "Sign out?",
@@ -477,6 +563,114 @@ private fun ToggleRow(icon: ImageVector, label: String, detail: String, checked:
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Color.Black))
+    }
+}
+
+/** What turning sharing on really means, said plainly before it happens. It's off until someone says yes here. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShareSheet(onCancel: () -> Unit, onAccept: () -> Unit) {
+    ModalBottomSheet(onCancel, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = SheetBg, contentColor = Color.White) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 20.dp)) {
+            Text("Share your downloads?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Some people only send music to those who share back, so this can mean fewer refusals. It helps others find songs, but doesn't make your downloads faster.",
+                color = Subtle, fontSize = 14.sp, lineHeight = 20.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            ShareFact(Icons.Rounded.FolderOpen, "Only what Kiku downloaded", "Anyone on the network can see and download the songs in Music/Kiku. Nothing else on your phone is shared.")
+            ShareFact(Icons.Rounded.Visibility, "People can see it's you", "They see your online name, your IP address and the names of those songs. An IP address can show roughly where you are.")
+            ShareFact(Icons.Rounded.LockOpen, "It isn't encrypted", "This network has no encryption, so your internet provider can see what you send. Only a VPN hides that.")
+            ShareFact(Icons.Rounded.Gavel, "What you share is on you", "Only share music you have the right to. Sharing copyrighted music without permission is against the law in many countries, and people have been sued for it.")
+            ShareFact(Icons.Rounded.Wifi, "Wi-Fi only", "One upload at a time, only while Kiku is running. Turn it off in Settings whenever you like.")
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPill("Keep it off", Icons.Rounded.Close, Modifier.weight(1f), onClick = onCancel)
+                PillButton("Share", Icons.Rounded.IosShare, Accent, Color.Black, Modifier.weight(1f), onAccept)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareFact(icon: ImageVector, title: String, detail: String) {
+    Row(Modifier.padding(bottom = 14.dp)) {
+        Icon(icon, null, Modifier.padding(top = 2.dp).size(22.dp), tint = Accent)
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = Subtle, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+/** Shown once, before anything else. It's also where location gets its first answer. */
+@Composable
+private fun TermsScreen(onAccept: () -> Unit) {
+    var useLocation by rememberSaveable { mutableStateOf(DailyMusic.turnedOn) }
+    var reading by rememberSaveable { mutableStateOf(false) }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        DailyMusic.turnOn()
+        onAccept()
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 28.dp, bottom = 12.dp)) {
+            LogoMark(Modifier.width(52.dp))
+            Spacer(Modifier.height(20.dp))
+            Text("Before you start", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Kiku is a free, open-source personal project made by one person. There's no company behind it, and it comes with no warranty.",
+                color = Subtle, fontSize = 15.sp, lineHeight = 21.sp,
+            )
+            Spacer(Modifier.height(18.dp))
+            Column(Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp)).padding(16.dp)) {
+                ShareFact(Icons.Rounded.Gavel, "You're responsible for your use of it", "Use it at your own risk. Only download or share music you have the right to. The laws where you live apply.")
+                ShareFact(Icons.Rounded.Public, "Online music comes from strangers", "Kiku doesn't host or check what people share. Other people can see your IP address, and nothing on that network is encrypted.")
+                ShareFact(Icons.Rounded.Info, "No check catches everything", "Kiku refuses files that aren't real audio, but that isn't a virus scan and it can't promise a file is safe.")
+                ShareFact(Icons.Rounded.IosShare, "Sharing stays off", "Nothing on your phone is shared unless you turn it on in Settings, and Kiku explains what that means first.")
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp))) {
+                ToggleRow(
+                    Icons.Rounded.WbSunny, "Use my location",
+                    "For Music of the Day: a song for today's weather. Your location is rounded to about 10 km and never saved. Change it any time in Settings.",
+                    useLocation,
+                ) { useLocation = it }
+            }
+            TextButton({ reading = true }, Modifier.padding(top = 6.dp)) { Text("Read the full terms and privacy notice") }
+        }
+        PillButton("Agree and continue", Icons.AutoMirrored.Rounded.ArrowForward, Accent, Color.Black, Modifier.padding(top = 8.dp, bottom = 16.dp).fillMaxWidth()) {
+            when {
+                useLocation && !DailyMusic.turnedOn -> askLocation.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                else -> {
+                    if (!useLocation && DailyMusic.turnedOn) DailyMusic.hide()
+                    onAccept()
+                }
+            }
+        }
+    }
+    if (reading) TermsSheet { reading = false }
+}
+
+/** The same documents as in the repository, so what people read in the app can't drift from what's published. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TermsSheet(onClose: () -> Unit) {
+    val context = LocalContext.current
+    val lines = remember { listOf("TERMS.md", "PRIVACY.md").flatMap { name -> context.assets.open(name).bufferedReader().use { it.readLines() } } }
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = SheetBg, contentColor = Color.White) {
+        LazyColumn(Modifier.navigationBarsPadding().padding(horizontal = 24.dp)) {
+            items(lines) { line ->
+                when {
+                    line.startsWith("# ") -> Text(line.drop(2), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
+                    line.startsWith("## ") -> Text(line.drop(3), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                    line.startsWith("- ") -> Text("•  " + line.drop(2), color = Subtle, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    line.isNotBlank() -> Text(line, color = Subtle, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(bottom = 8.dp))
+                }
+            }
+        }
     }
 }
 
@@ -537,13 +731,39 @@ private fun PermissionScreen(name: String, onAllow: () -> Unit) {
     }
 }
 
+/** Asks with the song's own cover in view, tinted by it, and slides away before anything happens. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeleteDialog(song: Song, onCancel: () -> Unit, onConfirm: () -> Unit) {
-    ConfirmDialog(
-        "Delete this song?",
-        "“${song.title}” will be permanently deleted from this device. It can't be restored.",
-        "Delete", "Keep it", onCancel, onConfirm,
-    )
+private fun DeleteSheet(song: Song, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    val art = rememberArt(song.id, 320)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    fun slideAwayThen(next: () -> Unit) {
+        scope.launch { sheet.hide() }.invokeOnCompletion { next() }
+    }
+    ModalBottomSheet(onCancel, sheetState = sheet, containerColor = SheetBg, contentColor = Color.White, dragHandle = null) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(listOf((art?.color ?: DefaultArtColor).copy(alpha = 0.28f), Color.Transparent)))
+                .navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BottomSheetDefaults.DragHandle() // inside, so the wash of colour reaches the sheet's top edge
+            ArtImage(art, Modifier.size(104.dp).shadow(18.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)))
+            Spacer(Modifier.height(16.dp))
+            Text("Delete this song?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "“${song.title}” will be permanently deleted from this device. It can't be restored.",
+                color = Subtle, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPill("Keep it", Icons.Rounded.Close, Modifier.weight(1f)) { slideAwayThen(onCancel) }
+                PillButton("Delete", Icons.Rounded.Delete, Danger, Color.White, Modifier.weight(1f)) { slideAwayThen(onConfirm) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -556,7 +776,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         text = {
             Text(
                 "Made by ${stringResource(R.string.creator)}\n\n" +
-                    "Free and open source under the MIT License.\n\n" +
+                    "A personal project: free, open source under the MIT License, and offered as is, with no warranty.\n\n" +
                     "Lyrics come from LRCLIB and are saved in Documents/Kiku/Lyrics. Downloaded music is saved in Music/Kiku.\n\n" +
                     "Weather data by Open-Meteo.com. Charts and genres from Apple's iTunes.",
                 textAlign = TextAlign.Center,

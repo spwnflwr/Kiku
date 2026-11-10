@@ -99,7 +99,7 @@ struct LogoSplash: View {
             }
             VStack {
                 Spacer()
-                Text("Made by hyewonn777")
+                Text("Made by hannya-man")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.kikuSubtle)
                     .opacity(reveal ? 1 : 0)

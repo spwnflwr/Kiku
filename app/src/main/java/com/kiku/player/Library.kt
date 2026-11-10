@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.provider.MediaStore.Audio.Media
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.CubicBezierEasing
@@ -23,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -68,6 +70,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
@@ -92,6 +95,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -103,9 +107,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -402,6 +408,10 @@ internal class SongActions(
     val shuffle: (List<Song>) -> Unit,
     val delete: (Song) -> Unit,
     val edited: (Song) -> Unit,
+    val notify: (String) -> Unit,
+    /** Rows folding shut before they're removed. */
+    val leaving: List<Long>,
+    val leave: (Song, () -> Unit) -> Unit,
 )
 
 @Composable
@@ -493,13 +503,29 @@ internal fun SongListPage(
             else -> itemsIndexed(shown, key = { _, s -> s.id }, contentType = { _, _ -> "song" }) { i, s ->
                 val detail = if (order == SortOrder.Newest || order == SortOrder.Oldest) formatDate(s.dateAdded) else formatTime(s.durationMs)
                 Column(Modifier.animateItem(fadeOutSpec = null)) {
+                    // Folding shut carries everything below up with it, where a fade would let the next row slide over this one.
+                    AnimatedVisibility(s.id !in actions.leaving, exit = shrinkVertically(tween(300)) + fadeOut(tween(180))) {
+                    Column {
                     if (grouped && (i == 0 || !shown[i - 1].genre.equals(s.genre, ignoreCase = true))) {
                         Text(
                             s.genre.ifEmpty { NO_GENRE }, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
                         )
                     }
-                    SongRow(s, s.id == currentId, detail, onMenu = { menuSong = s }, onDelete = { actions.delete(s) }) { actions.play(shown, i) }
+                    SongRow(
+                        s, s.id == currentId, detail, inPlaylist = openPlaylist != null, onMenu = { menuSong = s },
+                        onSwipe = {
+                            // Inside a playlist, a swipe only takes the song out of it: the file is safe, so there's nothing to ask.
+                            if (openPlaylist == null) {
+                                actions.delete(s)
+                            } else {
+                                actions.leave(s) { UserLibrary.toggleSong(openPlaylist.id, s.path) }
+                                actions.notify("Removed from ${openPlaylist.name}")
+                            }
+                        },
+                    ) { actions.play(shown, i) }
+                    }
+                    }
                 }
             }
         }
@@ -528,16 +554,21 @@ private val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -> Unit, onDelete: () -> Unit, onClick: () -> Unit) {
+private fun SongRow(song: Song, isCurrent: Boolean, detail: String, inPlaylist: Boolean, onMenu: () -> Unit, onSwipe: () -> Unit, onClick: () -> Unit) {
     val art = rememberArt(song.id, 160)
-    // A swipe only asks: returning false springs the row back while the confirmation dialog takes over.
+    // A swipe only asks: returning false springs the row back while whatever it asked takes over.
     val swipe = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
+            if (value == SwipeToDismissBoxValue.EndToStart) onSwipe()
             false
         },
         positionalThreshold = { it * 0.4f },
     )
+    // Far enough to count: the icon pops and the phone ticks, so the finger feels it before letting go.
+    val armed = swipe.targetValue == SwipeToDismissBoxValue.EndToStart
+    val pop by animateFloatAsState(if (armed) 1.35f else 0.85f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "swipeIcon")
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(armed) { if (armed) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     SwipeToDismissBox(
         swipe,
         enableDismissFromStartToEnd = false,
@@ -549,14 +580,25 @@ private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -
                         // Only the uncovered part, icon included: the row itself is see-through.
                         if (swiping) {
                             val left = size.width + swipe.requireOffset()
-                            drawRect(Danger, Offset(left, 0f), Size(size.width - left, size.height))
+                            val inset = 4.dp.toPx()
+                            drawRoundRect(
+                                if (inPlaylist) Color(0xFF4A4A55) else Danger,
+                                Offset(left + inset, inset),
+                                Size((size.width - left - inset * 2).coerceAtLeast(0f), size.height - inset * 2),
+                                CornerRadius(14.dp.toPx()),
+                            )
                             clipRect(left = left) { this@drawWithContent.drawContent() }
                         }
                     }
                     .padding(end = 24.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                if (swiping) Icon(Icons.Rounded.Delete, null, tint = Color.White)
+                if (swiping) {
+                    Icon(
+                        if (inPlaylist) Icons.Rounded.RemoveCircleOutline else Icons.Rounded.Delete, null,
+                        Modifier.graphicsLayer { scaleX = pop; scaleY = pop }, tint = Color.White,
+                    )
+                }
             }
         },
     ) {
@@ -564,8 +606,8 @@ private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp)
                 .semantics {
                     // Screen readers can't swipe a row, so the same action is offered in their actions menu.
-                    customActions = listOf(CustomAccessibilityAction("Delete song") {
-                        onDelete()
+                    customActions = listOf(CustomAccessibilityAction(if (inPlaylist) "Remove from playlist" else "Delete song") {
+                        onSwipe()
                         true
                     })
                 },

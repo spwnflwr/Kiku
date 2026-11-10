@@ -273,14 +273,24 @@ private struct SongRow: View {
             .accessibilityLabel("\(song.title), \(song.artist), \(detail)")
             SongMenu(song: song, playlist: playlist)
         }
-        // A swipe only asks: the confirmation dialog takes over from here.
+        // Inside a playlist a swipe only takes the song out of it. Anywhere else it asks before deleting the file.
         .swipeActions(edge: .trailing) {
-            Button {
-                AppUI.shared.songToDelete = song
-            } label: {
-                Label("Delete", systemImage: "trash")
+            if let playlist {
+                Button {
+                    UserLibrary.shared.toggleSong(playlistID: playlist.id, path: song.id)
+                    AppUI.shared.say("Removed from \(playlist.name)")
+                } label: {
+                    Label("Remove", systemImage: "minus.circle")
+                }
+                .tint(Color(hex: 0x4A4A55))
+            } else {
+                Button {
+                    AppUI.shared.songToDelete = song
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .tint(Color.kikuDanger)
             }
-            .tint(Color.kikuDanger)
         }
     }
 }
@@ -305,6 +315,11 @@ private struct SongMenu: View {
                         Label(item.name, systemImage: item.songPaths.contains(song.id) ? "checkmark.circle.fill" : "music.note.list")
                     }
                 }
+            }
+            Button {
+                library.toggleLiked(song)
+            } label: {
+                Label(library.isLiked(song) ? "Remove from Liked songs" : "Like", systemImage: library.isLiked(song) ? "heart.slash" : "heart")
             }
             Button("Edit song details") { editing = true }
             if let playlist {

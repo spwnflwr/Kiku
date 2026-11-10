@@ -28,8 +28,6 @@ Two things are worth knowing about the build types:
 - **Debug builds install beside a normal copy of Kiku** as `com.kiku.player.debug`, with their own separate data. Test on the debug copy so your real library and account stay untouched.
 - **Debug builds stutter, and that's expected.** Compose only runs smoothly after R8 has optimised it, so judge animations and scrolling on a release build (`./gradlew assembleRelease`).
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organised.
-
 The iPhone version is a separate SwiftUI app in [`ios/`](ios), with no code shared with Android. Compiling it needs a Mac, or the [iOS workflow](.github/workflows/ios.yml), which runs on every change to it. A feature or fix in one should usually be made in the other too, and both have matching unit tests.
 
 ## Ground rules for changes
@@ -38,7 +36,7 @@ The iPhone version is a separate SwiftUI app in [`ios/`](ios), with no code shar
 
 Kiku tells people exactly what leaves their device. Keep that true:
 
-- Anything new that sends data off the device must be listed under [What leaves your device](README.md#what-leaves-your-device) in the same pull request.
+- Anything new that sends data off the device must be listed in the [privacy notice](docs/legal/PRIVACY.md), and summed up under [What leaves your device](README.md#what-leaves-your-device), in the same pull request. The app shows the privacy notice and the [terms](docs/legal/TERMS.md) themselves, so keep them plain text: headings, paragraphs and `- ` lists only.
 - Optional online features must stay off until the person turns them on.
 - No analytics, tracking or advertising code.
 
@@ -52,9 +50,9 @@ The Online screen connects to a real peer-to-peer network run by other people, s
   adb shell am start -n com.kiku.player.debug/com.kiku.player.MainActivity --es kiku_server HOST:PORT
   ```
 
-  On iPhone, set the `KIKU_SERVER` environment variable instead. [`ios/ci/fake_network.py`](ios/ci/fake_network.py) is a small stand-in network for testing downloads. This override only exists in debug builds, because in a release build it could be used to redirect passwords.
+  On iPhone, set the `KIKU_SERVER` environment variable instead. [`ios/ci/fake_network.py`](ios/ci/fake_network.py) is a small stand-in network: it serves downloads, including refusals and fake files, and when sharing is on it plays strangers who browse, attack and download from Kiku, logging PASS or FAIL for each check. This override only exists in debug builds, because in a release build it could be used to redirect passwords. Debug builds without it refuse to connect at all, so a test copy with sharing on can't reach the real network by accident.
 - **Treat everything from the network as hostile.** Peers control file names, paths, sizes and message contents. Keep the existing limits, and add a unit test for any new parsing.
-- **Kiku stays download-only and outbound-only.** Please don't add listening sockets or sharing.
+- **Kiku stays outbound-only.** Please don't add listening sockets. Sharing stays opt-in and limited to Kiku's own downloads folder, and a path a peer asks for must only ever be compared with the shared list, never used to open a file.
 - **The app's interface doesn't name the network.** It talks about "Online" and shared music, and the README explains which network that is.
 
 ### Design

@@ -53,6 +53,18 @@ final class TourTests: XCTestCase {
     func testTour() {
         app.launch()
 
+        // The terms come before anything else
+        let agree = app.buttons["Agree and continue"]
+        XCTAssertTrue(agree.waitForExistence(timeout: 20), "the terms come first")
+        pause(1.5)
+        snap("00-terms")
+        tap(app.buttons["Read the full terms and privacy notice"], "Read the full terms")
+        pause(1.5)
+        snap("00b-full-terms")
+        app.swipeDown(velocity: .fast)
+        pause(1)
+        tap(agree, "Agree and continue")
+
         // First launch
         let nameField = app.textFields["name-field"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 20), "the name screen appears")
@@ -107,6 +119,9 @@ final class TourTests: XCTestCase {
         tap(app.staticTexts["Beat Check"].firstMatch, "the mini player")
         pause(3)
         snap("10-player-cover")
+        tap(app.buttons["like"], "Like")
+        pause(1)
+        snap("10b-liked")
         tap(app.buttons["Visual"], "Visual")
         pause(2)
         snap("11-visual-ring")
@@ -126,6 +141,10 @@ final class TourTests: XCTestCase {
         pause(1)
         tap(app.buttons["Close player"], "Close player")
         pause(1)
+        let backToPlaylists = app.navigationBars.buttons.firstMatch
+        if backToPlaylists.waitForExistence(timeout: 2) { backToPlaylists.tap() }
+        pause(1)
+        snap("15b-liked-songs")
 
         // Online: one step to an account, then a search and a download
         tap(tab("Online"), "Online tab")
@@ -149,12 +168,12 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["That file isn't really music, so it wasn't saved."].waitForExistence(timeout: 15), "the fake song is refused")
         snap("18-fake-refused")
 
-        // A real one goes into the library.
+        // The best copy's owner refuses, so Kiku moves on to someone else's by itself.
         tap(app.buttons["Clear search"], "Clear search")
         type("starboy\n", into: search)
         pause(5)
         snap("18b-results")
-        tap(app.buttons.matching(identifier: "Download").element(boundBy: 1), "the second song's Download")
+        tap(app.buttons.matching(identifier: "Download").firstMatch, "Starboy's Download")
 
         // A dialog left open while that download finishes and the library refreshes behind it has to stay open.
         tap(tab("Playlists"), "Playlists tab")
@@ -175,6 +194,14 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["In your library"].waitForExistence(timeout: 30), "the download finishes")
         snap("19-downloaded")
 
+        // A fake that passes a first look is caught by actually decoding it, and someone else's real copy comes instead.
+        tap(app.buttons["Clear search"], "Clear search")
+        type("die for you\n", into: search)
+        pause(5)
+        tap(app.buttons.matching(identifier: "Download").firstMatch, "Die For You's Download")
+        XCTAssertTrue(app.buttons["In your library"].waitForExistence(timeout: 40), "a fake copy is swapped for a real one")
+        snap("19b-fake-swapped")
+
         // Settings
         tap(tab("Library"), "Library tab")
         pause(2)
@@ -185,6 +212,19 @@ final class TourTests: XCTestCase {
         tap(app.buttons["About Kiku"], "About Kiku")
         pause(2)
         snap("21-about")
+        app.swipeDown(velocity: .fast)
+        pause(1)
+
+        // Sharing is explained first. Then strangers on the stand-in network browse, attack and download, and it logs the verdicts.
+        tap(app.switches["share-toggle"], "Share my downloads")
+        XCTAssertTrue(app.buttons["confirm-share"].waitForExistence(timeout: 5), "turning sharing on explains it first")
+        snap("21b-share-question")
+        tap(app.buttons["confirm-share"], "Share")
+        pause(30)
+        snap("21c-sharing")
+        tap(app.buttons["Terms and privacy"], "Terms and privacy")
+        pause(1.5)
+        snap("21d-terms")
         app.swipeDown(velocity: .fast)
         pause(1)
         app.swipeDown(velocity: .fast)
@@ -201,7 +241,7 @@ final class TourTests: XCTestCase {
             app.buttons["Delete"].firstMatch.tap()
             pause(1)
             snap("23-delete-question")
-            tap(app.alerts.buttons["Delete"], "Delete")
+            tap(app.buttons["confirm-delete"], "Delete")
             pause(2)
             XCTAssertFalse(button(startingWith: "Levitating").exists, "the song is gone after deleting")
             snap("24-deleted")

@@ -1,7 +1,12 @@
 package com.kiku.player
 
 import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Environment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,7 +21,6 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -28,8 +32,12 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.Deflater
 import java.util.zip.Inflater
 import kotlin.concurrent.thread
 import kotlin.math.min
@@ -41,7 +49,7 @@ import kotlin.random.Random
  *
  * It is outbound only. There is no listening socket, so nothing on the internet can open a connection to the phone;
  * peers reach us by asking the server to tell us to dial them, the same path every firewalled client uses.
- * It only downloads: nothing on the phone is ever shared.
+ * Nothing is shared unless the person turns sharing on, and then only what Kiku itself downloaded.
  */
 
 // The documentation reserves major version 177 for new clients; never reuse another client's numbers.
@@ -50,10 +58,15 @@ private const val CLIENT_MINOR = 19273
 
 private const val MAX_SERVER_MESSAGE = 16 shl 20
 private const val MAX_PEER_MESSAGE = 4 shl 20
+private const val MAX_SMALL_MESSAGE = 64 shl 10
 private const val MAX_INFLATED_RESULTS = 8 shl 20
 private const val MAX_RESULTS_PER_PEER = 25
 private const val MAX_RESULTS = 400
 private const val MAX_FILE_BYTES = 4L shl 30
+private const val MAX_UPLOAD_QUEUE = 20
+private const val MAX_UPLOADS_PER_PERSON = 5
+private const val MAX_UPLOAD_NANOS = 30 * 60_000_000_000L
+private const val SHARE_FOLDER = "Kiku"
 
 private const val CODE_LOGIN = 1
 private const val CODE_SET_PORT = 2
@@ -66,10 +79,21 @@ private const val CODE_SHARED_COUNTS = 35
 private const val CODE_RELOGGED = 41
 private const val CODE_HAVE_NO_PARENT = 71
 private const val CODE_ACCEPT_CHILDREN = 100
+private const val CODE_POSSIBLE_PARENTS = 102
+private const val CODE_SEND_UPLOAD_SPEED = 121
+private const val CODE_BRANCH_LEVEL = 126
+private const val CODE_BRANCH_ROOT = 127
+private const val CODE_RESET_DISTRIBUTED = 130
 private const val CODE_EXCLUDED_PHRASES = 160
 private const val CODE_CANT_CONNECT = 1001
 
+private const val PEER_GET_SHARED_LIST = 4
+private const val PEER_SHARED_LIST = 5
 private const val PEER_SEARCH_RESPONSE = 9
+private const val PEER_USER_INFO_REQUEST = 15
+private const val PEER_USER_INFO = 16
+private const val PEER_FOLDER_REQUEST = 36
+private const val PEER_FOLDER_CONTENTS = 37
 private const val PEER_TRANSFER_REQUEST = 40
 private const val PEER_TRANSFER_RESPONSE = 41
 private const val PEER_QUEUE_UPLOAD = 43
@@ -77,6 +101,10 @@ private const val PEER_QUEUE_PLACE = 44
 private const val PEER_UPLOAD_FAILED = 46
 private const val PEER_UPLOAD_DENIED = 50
 private const val PEER_QUEUE_PLACE_REQUEST = 51
+
+private const val DISTRIB_SEARCH = 3
+private const val DISTRIB_BRANCH_LEVEL = 4
+private const val DISTRIB_BRANCH_ROOT = 5
 
 /** Bytes map one-to-one to chars, so remote paths survive a round trip: peers match them byte for byte. */
 private val RAW: Charset = Charsets.ISO_8859_1
@@ -100,6 +128,7 @@ internal class Out {
     fun u64(v: Long) = apply { for (shift in 0..56 step 8) bytes.write((v ushr shift).toInt()) }
     fun str(s: String) = text(s, Charsets.UTF_8)
     fun raw(s: String) = text(s, RAW)
+    fun blob(data: ByteArray) = apply { bytes.write(data) }
     private fun text(s: String, charset: Charset) = apply {
         val encoded = s.toByteArray(charset)
         u32(encoded.size)
@@ -139,8 +168,8 @@ private fun message(code: Int, body: Out.() -> Unit = {}): ByteArray {
 
 private fun pierceFirewall(token: Int) = Out().u32(5).u8(0).u32(token).toByteArray()
 
-private fun peerInit(user: String): ByteArray {
-    val payload = Out().u8(1).str(user).str("P").u32(0).toByteArray()
+private fun peerInit(user: String, type: String = "P"): ByteArray {
+    val payload = Out().u8(1).str(user).str(type).u32(0).toByteArray()
     return Out().u32(payload.size).toByteArray() + payload
 }
 
@@ -173,6 +202,20 @@ internal fun inflate(data: ByteArray, limit: Int): ByteArray {
         return out.toByteArray()
     } finally {
         inflater.end()
+    }
+}
+
+internal fun deflate(data: ByteArray): ByteArray {
+    val deflater = Deflater()
+    try {
+        deflater.setInput(data)
+        deflater.finish()
+        val out = ByteArrayOutputStream()
+        val chunk = ByteArray(8192)
+        while (!deflater.finished()) out.write(chunk, 0, deflater.deflate(chunk))
+        return out.toByteArray()
+    } finally {
+        deflater.end()
     }
 }
 
@@ -281,6 +324,12 @@ internal fun groupAlbums(results: List<SearchResult>) = results.filter { it.albu
     }
     .sortedByDescending { it.tracks.size }
 
+/** Everyone else with the same song. The same kind of file comes first, so a refused FLAC only becomes an MP3 if no other FLAC exists. */
+internal fun otherSources(chosen: SearchResult, all: List<SearchResult>) = all
+    .filter { it.songKey == chosen.songKey && it.key != chosen.key && it.songKey.isNotEmpty() }
+    .distinctBy { it.key }
+    .sortedByDescending { it.lossless == chosen.lossless } // a stable sort, so each kind stays in the order it came
+
 internal class PeerResults(val token: Int, val results: List<SearchResult>)
 
 /**
@@ -346,16 +395,71 @@ internal fun safeAudioFileName(remotePath: String): String? {
     return "${base.take(120).trim()}.$extension"
 }
 
+// ---------- Sharing: what's offered, and how it's described to the network ----------
+
+/** A file offered to others. Its [path] is the only name peers ever see, so nothing about the phone's folders gets out. */
+internal class SharedFile(val file: File, val size: Long = file.length()) {
+    val name: String = String(file.name.toByteArray(), RAW)
+    val path = "$SHARE_FOLDER\\$name"
+    val words = normalized(file.name).split(' ').toSet()
+}
+
+/** The network's search rules: every word must be there, "-word" must not be, and "*ending" matches the end of a word. */
+internal class NetworkSearch(query: String) {
+    private class Term(text: String) {
+        val excluded = text.startsWith('-')
+        val ending = text.trimStart('-').startsWith('*')
+        val parts = normalized(text).split(' ')
+        fun isIn(words: Set<String>) = if (ending) words.any { it.endsWith(parts.joinToString("")) } else parts.all { it in words }
+    }
+
+    private val terms = query.split(' ').filter { it.any(Char::isLetterOrDigit) }.map(::Term)
+
+    fun matches(words: Set<String>) = terms.any { !it.excluded } && terms.all { it.isIn(words) != it.excluded }
+}
+
+// shortcut: listings carry no bitrate or length, so peers can't filter on them; add them from the library's tags if that matters.
+private fun Out.fileEntry(name: String, size: Long) = u8(1).raw(name).u64(size).raw("").u32(0)
+
+private fun Out.shareFolder(files: List<SharedFile>) = apply {
+    raw(SHARE_FOLDER).u32(files.size)
+    files.forEach { fileEntry(it.name, it.size) }
+}
+
+internal fun sharedListBody(files: List<SharedFile>) = Out().apply {
+    u32(if (files.isEmpty()) 0 else 1)
+    if (files.isNotEmpty()) shareFolder(files)
+    u32(0) // always 0 in other clients
+    u32(0) // no private folders
+}.toByteArray()
+
+internal fun folderContentsBody(token: Int, folder: String, files: List<SharedFile>) = Out().u32(token).raw(folder).apply {
+    u32(if (folder == SHARE_FOLDER) 1 else 0)
+    if (folder == SHARE_FOLDER) shareFolder(files)
+}.toByteArray()
+
+internal fun searchResultBody(me: String, token: Int, files: List<SharedFile>, slotFree: Boolean, speed: Int, queue: Int) =
+    Out().str(me).u32(token).u32(files.size).apply {
+        files.forEach { fileEntry(it.path, it.size) }
+        u8(if (slotFree) 1 else 0).u32(speed).u32(queue).u32(0)
+    }.toByteArray()
+
 // ---------- Downloads ----------
 
 enum class Stage { Connecting, Queued, Downloading, Done, Failed }
 
-class Download(val result: SearchResult) {
+class Download(first: SearchResult, val others: List<SearchResult> = emptyList()) {
+    /** Whose copy this is. It changes if that person can't send it and someone else has the song. */
+    var result by mutableStateOf(first)
+    /** Every copy asked for so far, so the screen can follow the download and nobody gets asked twice. */
+    var tried by mutableStateOf(setOf(first.key))
     var stage by mutableStateOf(Stage.Connecting)
     var note by mutableStateOf<String?>(null)
     var received by mutableLongStateOf(0L)
-    var total by mutableLongStateOf(result.size)
+    var total by mutableLongStateOf(first.size)
     @Volatile var cancelled = false
+    @Volatile var heardBack = false
+    @Volatile var refused = false
     val active get() = !cancelled && stage != Stage.Done && stage != Stage.Failed
 
     fun fail(reason: String) {
@@ -380,6 +484,12 @@ object Soulseek {
     val downloads = mutableStateListOf<Download>()
     /** Goes up whenever a finished download reaches the music library. */
     var libraryVersion by mutableIntStateOf(0); private set
+    /** The person's choice. Off until they turn it on, and it only runs on a connection without data charges. */
+    var sharing by mutableStateOf(false); private set
+    /** False while sharing is switched on but waiting for Wi-Fi. */
+    var shareRunning by mutableStateOf(false); private set
+    var sharedCount by mutableIntStateOf(0); private set
+    var sendingNow by mutableStateOf<String?>(null); private set
 
     private lateinit var app: Context
     private var endpoints = listOf("server.slsknet.org" to 2242, "server.slsknet.org" to 2416)
@@ -398,6 +508,24 @@ object Soulseek {
     @Volatile private var searchToken = 0
     @Volatile private var searchUntil = 0L
     private var lastSearchAt = 0L
+    private val reconnecting = AtomicBoolean(false)
+
+    private val shareLock = Any()
+    @Volatile private var announced = 0
+    @Volatile private var index = emptyList<SharedFile>()
+    @Volatile private var indexedAt = 0L
+    @Volatile private var lastSpeed = 0
+    private class Upload(val user: String, val shared: SharedFile)
+    private val uploadQueue = ArrayList<Upload>()
+    private var uploaderRunning = false
+    private val uploadReplies = ConcurrentHashMap<Int, CompletableFuture<Boolean>>()
+    @Volatile private var uploadSocket: Socket? = null
+    @Volatile private var parent: Socket? = null
+    private val parentLock = Any()
+    private val parentTries = AtomicInteger(0)
+    private val stuckWrites by lazy {
+        ScheduledThreadPoolExecutor(1) { work -> Thread(work).apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
+    }
 
     /** Popular searches trigger hundreds of peers at once; past this limit the extras are simply declined. */
     private val searchPeers = ThreadPoolExecutor(24, 24, 20, TimeUnit.SECONDS, ArrayBlockingQueue(64)).apply {
@@ -405,12 +533,26 @@ object Soulseek {
     }
 
     fun attach(context: Context) {
+        val firstTime = !::app.isInitialized
         app = context.applicationContext
         // Anything saved by an older version moves to encrypted storage. It can't be replaced: there's no password reset.
         prefs().getString("net_pass", null)?.let { old ->
             runCatching { prefs().edit().putString("net_pass_enc", Secrets.encrypt(old)).remove("net_pass").apply() }
         }
         account = prefs().getString("net_user", null)
+        sharing = account != null && prefs().getBoolean("share_on", false)
+        if (firstTime) {
+            // Sharing pauses by itself on mobile data and picks up again back on Wi-Fi.
+            app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = networkChanged()
+                override fun onLost(network: Network) = networkChanged()
+            })
+            networkChanged()
+        }
+    }
+
+    private fun networkChanged() {
+        if (sharing) thread(isDaemon = true) { syncShare() }
     }
 
     /** Debug builds only: "host:port" of a local test server to use instead of the real network. */
@@ -443,6 +585,7 @@ object Soulseek {
     }
 
     fun signOut() {
+        switchSharing(false) // it was agreed to for this account: a new one gets asked again
         runCatching { server?.close() }
         prefs().edit().remove("net_user").remove("net_pass_enc").remove("net_pass").apply()
         account = null
@@ -499,7 +642,8 @@ object Soulseek {
             // We never accept connections, so this advertised port stays closed and peers fall back to asking us to dial.
             out.write(message(CODE_SET_PORT) { u32(2234) })
             out.write(message(CODE_SET_STATUS) { u32(2) })
-            out.write(message(CODE_SHARED_COUNTS) { u32(0); u32(0) })
+            announced = if (sharingNow) shareIndex(fresh = true).size else 0
+            out.write(message(CODE_SHARED_COUNTS) { u32(if (announced > 0) 1 else 0); u32(announced) })
             out.write(message(CODE_HAVE_NO_PARENT) { u8(1) })
             out.write(message(CODE_ACCEPT_CHILDREN) { u8(0) })
             myName = user
@@ -525,6 +669,8 @@ object Soulseek {
     }
 
     private fun openServerSocket(): Socket? {
+        // A debug build with sharing on would sign in by itself at launch. Without a test server it must never reach the real network.
+        if (BuildConfig.DEBUG && !allowPrivatePeers) return null
         for ((host, port) in endpoints) {
             try {
                 return Socket().apply { connect(InetSocketAddress(host, port), 10_000) }
@@ -557,7 +703,8 @@ object Soulseek {
                         relogged = true
                         return
                     }
-                    CODE_PEER_ADDRESS, CODE_CONNECT_TO_PEER, CODE_EXCLUDED_PHRASES -> handleServer(code, In(input.bytes(size)))
+                    CODE_PEER_ADDRESS, CODE_CONNECT_TO_PEER, CODE_EXCLUDED_PHRASES, CODE_POSSIBLE_PARENTS, CODE_RESET_DISTRIBUTED, CODE_FILE_SEARCH ->
+                        handleServer(code, In(input.bytes(size)))
                     else -> input.discard(size)
                 }
             }
@@ -570,21 +717,32 @@ object Soulseek {
                 link = if (relogged) Link.SignedInElsewhere else Link.Offline
             }
             addressWaiters.values.forEach { it.complete(null) }
-            // Waiting downloads can only start if the server can tell us to dial, so stay connected for them.
-            if (!relogged) {
-                while (server == null && downloads.any { it.active }) {
-                    Thread.sleep(30_000)
-                    connect()
-                }
-            }
+            runCatching { parent?.close() } // a new login starts the search tree over
+            if (!relogged) stayConnected()
         }
     }
+
+    /** Waiting downloads and sharing both depend on the server, the only way anyone can reach the phone. */
+    private fun stayConnected() {
+        if (!reconnecting.compareAndSet(false, true)) return
+        try {
+            while (server == null && (downloads.any { it.active } || (sharingNow && mayConnectAlone))) {
+                Thread.sleep(30_000)
+                connect()
+            }
+        } finally {
+            reconnecting.set(false)
+        }
+    }
+
+    /** A refused login won't fix itself, and taking the account back from another device isn't Kiku's call to make. */
+    private val mayConnectAlone get() = link != Link.Rejected && link != Link.SignedInElsewhere
 
     private fun keepAlive(socket: Socket) {
         while (server === socket) {
             Thread.sleep(60_000)
             val idleMinutes = (System.nanoTime() - lastUsed) / 60_000_000_000L
-            if (idleMinutes >= 10 && downloads.none { it.active }) {
+            if (idleMinutes >= 10 && downloads.none { it.active } && !sharingNow) {
                 runCatching { socket.close() } // don't sit online for no reason
                 return
             }
@@ -610,6 +768,19 @@ object Soulseek {
                 onDialRequest(user, type, ipAddress(ip), port, token)
             }
             CODE_EXCLUDED_PHRASES -> excludedPhrases = List(r.count(minItemBytes = 4)) { readable(r.str()).lowercase() }
+            CODE_POSSIBLE_PARENTS -> {
+                val offers = List(r.count(minItemBytes = 12)) {
+                    r.str()
+                    ipAddress(r.u32()) to r.u32()
+                }.take(10)
+                if (sharingNow && parent == null) tryParents(offers)
+            }
+            CODE_RESET_DISTRIBUTED -> runCatching { parent?.close() }
+            CODE_FILE_SEARCH -> {
+                val user = r.str()
+                val token = r.u32()
+                onNetworkSearch(user, token, r.str())
+            }
         }
     }
 
@@ -623,14 +794,14 @@ object Soulseek {
 
     private fun hasActiveDownload(user: String) = downloads.any { it.active && it.result.user == user }
 
-    /** The server says a peer wants to reach us. We only dial when it's for a search or a download of ours. */
+    /** The server says a peer wants to reach us. We only dial for a search or download of ours, or when sharing is on. */
     private fun onDialRequest(user: String, type: String, ip: InetAddress, port: Int, token: Int) {
         val forDownload = hasActiveDownload(user)
         when {
             !mayDial(ip) -> declineDial(token, user)
             type == "F" && forDownload -> thread(isDaemon = true) { receiveFile(user, ip, port, token) }
             type == "P" && forDownload -> thread(isDaemon = true) { answerPeer(user, ip, port, token) }
-            type == "P" && System.nanoTime() < searchUntil -> try {
+            type == "P" && (System.nanoTime() < searchUntil || sharingNow) -> try {
                 searchPeers.execute { answerPeer(user, ip, port, token) }
             } catch (_: RejectedExecutionException) {
                 declineDial(token, user)
@@ -661,25 +832,65 @@ object Soulseek {
 
     private fun talkToPeer(user: String, socket: Socket) {
         val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
-        val out = socket.getOutputStream()
         while (true) {
             val size = input.u32() - 4
             val code = input.u32()
             if (size !in 0..MAX_PEER_MESSAGE) return
+            // Only search results are ever big. Setting aside megabytes for anything else, on a stranger's say-so, would be a free way to exhaust memory.
+            if (size > MAX_SMALL_MESSAGE && code != PEER_SEARCH_RESPONSE) {
+                input.discard(size)
+                continue
+            }
             when (code) {
                 PEER_SEARCH_RESPONSE -> {
                     addResults(input.bytes(size), user)
                     if (!hasActiveDownload(user)) return // done with this peer: free the slot
                 }
-                PEER_TRANSFER_REQUEST -> onTransferRequest(user, In(input.bytes(size)), out)
+                PEER_TRANSFER_REQUEST -> onTransferRequest(user, In(input.bytes(size)), socket)
                 PEER_QUEUE_PLACE -> {
                     val r = In(input.bytes(size))
-                    findDownload(user, r.str())?.note = "Number ${r.u32()} in line"
+                    findDownload(user, r.str())?.let {
+                        it.heardBack = true
+                        it.note = "Number ${r.u32()} in line"
+                    }
                 }
-                PEER_UPLOAD_FAILED -> findDownload(user, In(input.bytes(size)).str())?.fail("The upload stopped. Tap to try again.")
+                PEER_UPLOAD_FAILED -> findDownload(user, In(input.bytes(size)).str())?.let { moveOn(it, "The upload stopped. Tap to try again.") }
                 PEER_UPLOAD_DENIED -> {
                     val r = In(input.bytes(size))
-                    findDownload(user, r.str())?.fail("The uploader declined: ${readable(r.str())}")
+                    findDownload(user, r.str())?.let {
+                        it.refused = true
+                        moveOn(it, "The uploader declined: ${readable(r.str())}")
+                    }
+                }
+                PEER_TRANSFER_RESPONSE -> {
+                    val r = In(input.bytes(size))
+                    uploadReplies[r.u32()]?.complete(r.u8() != 0)
+                }
+                PEER_GET_SHARED_LIST -> {
+                    input.discard(size)
+                    if (sharingNow) socket.writeOrDrop(message(PEER_SHARED_LIST) { blob(deflate(sharedListBody(shareIndex()))) })
+                }
+                PEER_FOLDER_REQUEST -> {
+                    val r = In(input.bytes(size))
+                    val token = r.u32()
+                    val folder = r.str()
+                    if (sharingNow) socket.writeOrDrop(message(PEER_FOLDER_CONTENTS) { blob(deflate(folderContentsBody(token, folder, shareIndex()))) })
+                }
+                PEER_USER_INFO_REQUEST -> {
+                    input.discard(size)
+                    if (sharingNow) socket.writeOrDrop(message(PEER_USER_INFO) {
+                        str("")
+                        u8(0) // no picture
+                        u32(1)
+                        u32(synchronized(uploadQueue) { uploadQueue.size })
+                        u8(if (sendingNow == null) 1 else 0)
+                    })
+                }
+                PEER_QUEUE_UPLOAD -> onQueueUpload(user, In(input.bytes(size)).str(), socket)
+                PEER_QUEUE_PLACE_REQUEST -> {
+                    val path = In(input.bytes(size)).str()
+                    val place = synchronized(uploadQueue) { uploadQueue.indexOfFirst { it.user == user && it.shared.path == path } + 1 }
+                    if (place > 0) socket.writeOrDrop(message(PEER_QUEUE_PLACE) { raw(path); u32(place) })
                 }
                 else -> input.discard(size)
             }
@@ -754,14 +965,49 @@ object Soulseek {
         lastUsed = System.nanoTime()
         // A whole album from one person shares one connection: the protocol allows only one per peer.
         results.groupBy { it.user }.values.forEach { files ->
-            val batch = files.mapNotNull { result ->
-                val existing = downloads.firstOrNull { it.result.key == result.key }
-                if (existing?.active == true || existing?.stage == Stage.Done) return@mapNotNull null
-                if (existing != null) downloads.remove(existing)
-                Download(result).also { downloads.add(0, it) }
+            val batch = synchronized(downloads) {
+                files.mapNotNull { result ->
+                    val existing = downloadOf(result)
+                    if (existing?.active == true || existing?.stage == Stage.Done) return@mapNotNull null
+                    if (existing != null) downloads.remove(existing)
+                    Download(result, otherSources(result, this.results)).also { downloads.add(0, it) }
+                }
             }
             if (batch.isNotEmpty()) thread(isDaemon = true) { requestFiles(batch) }
         }
+    }
+
+    /** This copy's download, even if it has since moved on to someone else's copy. */
+    fun downloadOf(result: SearchResult) = downloads.firstOrNull { result.key in it.tried }
+
+    /**
+     * One person not sending a song isn't the end of it: someone else usually has it. A null [reason] means they've only
+     * gone quiet, which isn't a refusal, so with nobody else to ask it keeps waiting for them.
+     */
+    private fun moveOn(download: Download, reason: String?) {
+        val next = synchronized(downloads) {
+            if (!download.active) return
+            // Results still arriving count too: more people may have answered since the download started.
+            otherSources(download.result, download.others + results).firstOrNull { other -> downloads.none { other.key in it.tried } }?.also {
+                partFile(download).delete() // half of one person's copy can't be finished from another's
+                download.result = it
+                download.tried += it.key
+            }
+        }
+        if (next == null) {
+            if (reason != null) {
+                val shareBack = if (download.refused && !sharing) " Some people only send to those who share back: you can turn that on in Settings." else ""
+                download.fail((if (download.tried.size > 1) "Nobody who has this could send it. Tap to try again." else reason) + shareBack)
+            }
+            return
+        }
+        download.heardBack = false
+        download.stage = Stage.Connecting
+        download.note = "Trying another source…"
+        download.received = 0
+        download.total = next.size
+        // shortcut: a whole album moving on opens one connection per song, not one per person; group them if peers object.
+        thread(isDaemon = true) { requestFiles(listOf(download)) }
     }
 
     fun cancel(download: Download) {
@@ -770,20 +1016,21 @@ object Soulseek {
         partFile(download).delete()
     }
 
+    private fun peerAddress(user: String): InetSocketAddress? {
+        val mine = CompletableFuture<InetSocketAddress?>()
+        val reply = addressWaiters.putIfAbsent(user, mine) ?: mine.also { send(message(CODE_PEER_ADDRESS) { raw(user) }) }
+        return runCatching { reply.get(10, TimeUnit.SECONDS) }.getOrNull().also { addressWaiters.remove(user, reply) }
+    }
+
     private fun requestFiles(batch: List<Download>) {
-        fun failAll(reason: String) = batch.forEach { it.fail(reason) }
         val user = batch.first().result.user
-        if (!connect()) return failAll("Couldn't reach the network. Tap to try again.")
-        val reply = CompletableFuture<InetSocketAddress?>()
-        addressWaiters[user] = reply
-        send(message(CODE_PEER_ADDRESS) { raw(user) })
-        val address = runCatching { reply.get(10, TimeUnit.SECONDS) }.getOrNull()
-        addressWaiters.remove(user, reply)
-        if (address == null) return failAll("The uploader is offline. Tap to try again.")
+        // Our own connection is the problem here, so nobody else could send it either.
+        if (!connect()) return batch.forEach { it.fail("Couldn't reach the network. Tap to try again.") }
+        val address = peerAddress(user) ?: return batch.forEach { moveOn(it, "The uploader is offline. Tap to try again.") }
         val socket = try {
             dial(address)
         } catch (_: IOException) {
-            return failAll("Couldn't reach the uploader. Tap to try again.")
+            return batch.forEach { moveOn(it, "Couldn't reach the uploader. Tap to try again.") }
         }
         // If the line goes quiet the peer can still start the transfer later by asking the server to have us dial.
         runCatching {
@@ -798,25 +1045,28 @@ object Soulseek {
                 talkToPeer(user, it)
             }
         }
+        // Some people block others without a word. Silence isn't a refusal, but someone else may simply send it.
+        batch.filter { it.stage == Stage.Queued && !it.heardBack && it.result.user == user }.forEach { moveOn(it, null) }
     }
 
-    private fun onTransferRequest(user: String, r: In, out: OutputStream) {
+    private fun onTransferRequest(user: String, r: In, socket: Socket) {
         val direction = r.u32()
         val token = r.u32()
         val download = findDownload(user, r.str())
         if (direction == 1 && download != null) {
             val size = r.u64()
             if (size in 1..MAX_FILE_BYTES) {
+                download.heardBack = true
                 download.total = size
                 transfers[token] = download
-                out.write(message(PEER_TRANSFER_RESPONSE) {
+                socket.writeOrDrop(message(PEER_TRANSFER_RESPONSE) {
                     u32(token)
                     u8(1)
                 })
                 return
             }
         }
-        out.write(message(PEER_TRANSFER_RESPONSE) {
+        socket.writeOrDrop(message(PEER_TRANSFER_RESPONSE) {
             u32(token)
             u8(0)
             str("Cancelled")
@@ -882,11 +1132,11 @@ object Soulseek {
             // The name is whatever the sender says it is, so look at what the file really contains before keeping it.
             val header = ByteArray(12)
             val read = part.inputStream().use { it.read(header) }
-            if (!looksLikeAudio(header.copyOf(read.coerceAtLeast(0)))) {
+            if (!looksLikeAudio(header.copyOf(read.coerceAtLeast(0))) || !holdsRealAudio(part)) {
                 part.delete()
-                return download.fail("That file isn't really music, so it wasn't saved.")
+                return moveOn(download, "That file isn't really music, so it wasn't saved.")
             }
-            val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Kiku").apply { mkdirs() }
+            val folder = downloadsFolder().apply { mkdirs() }
             var target = File(folder, name)
             var copy = 1
             while (target.exists()) target = File(folder, "${name.substringBeforeLast('.')} (${copy++}).${name.substringAfterLast('.')}")
@@ -895,8 +1145,268 @@ object Soulseek {
             download.received = download.total
             download.stage = Stage.Done
             MediaScannerConnection.scanFile(app, arrayOf(target.path), null) { _, _ -> libraryVersion++ }
+            indexedAt = 0
+            if (sharing) syncShare()
         } catch (_: IOException) {
             download.fail("Couldn't save the file. Is the phone full?")
+        }
+    }
+
+    /** First bytes are easy to fake, so Android's own media parser has to find real audio inside too. This isn't a virus scan. */
+    private fun holdsRealAudio(file: File): Boolean {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.path)
+            (0 until extractor.trackCount).any { track ->
+                extractor.getTrackFormat(track).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true && run {
+                    extractor.selectTrack(track)
+                    extractor.sampleTrackIndex == track && extractor.sampleSize > 0
+                }
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun downloadsFolder() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Kiku")
+
+    // ----- Sharing -----
+    //
+    // Still no listening socket: peers ask the server to have us dial them, and we dial out to deliver a file. So people
+    // whose own connection accepts nothing can't receive from a phone, which is the price of keeping every door closed.
+
+    private val sharingNow get() = sharing && !app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+
+    fun switchSharing(on: Boolean) {
+        sharing = on
+        prefs().edit().putBoolean("share_on", on).apply()
+        indexedAt = 0
+        thread(isDaemon = true) { syncShare() }
+    }
+
+    /** Brings what the network is told, and what's running, into line with the switch and the current connection. */
+    private fun syncShare(): Unit = synchronized(shareLock) {
+        val on = sharingNow
+        if (!on && shareRunning) {
+            synchronized(uploadQueue) { uploadQueue.clear() }
+            runCatching { uploadSocket?.close() }
+            runCatching { parent?.close() }
+        }
+        val wasRunning = shareRunning
+        shareRunning = on
+        if (on && mayConnectAlone && !connect()) {
+            thread(isDaemon = true) { stayConnected() }
+            return
+        }
+        val count = if (on) shareIndex().size else 0
+        sharedCount = count
+        if (count != announced) {
+            announced = count
+            send(message(CODE_SHARED_COUNTS) { u32(if (count > 0) 1 else 0); u32(count) })
+        }
+        if (on && !wasRunning && parent == null) send(message(CODE_HAVE_NO_PARENT) { u8(1) })
+    }
+
+    /** Only what Kiku itself downloaded, never the rest of the phone. */
+    private fun shareIndex(fresh: Boolean = false): List<SharedFile> {
+        val now = System.nanoTime()
+        if (fresh || indexedAt == 0L || now - indexedAt > 60_000_000_000L) {
+            index = downloadsFolder().listFiles().orEmpty()
+                .filter { it.isFile && it.length() > 0 && it.extension.lowercase() in AUDIO_EXTENSIONS }
+                .sortedBy { it.name }
+                .map { SharedFile(it) }
+            indexedAt = now
+        }
+        return index
+    }
+
+    /** Sockets have no write timeout, so a peer that stops reading would otherwise hold this thread for ever. */
+    private fun Socket.writeOrDrop(bytes: ByteArray, count: Int = bytes.size) {
+        val guard = stuckWrites.schedule({ runCatching { close() } }, 60, TimeUnit.SECONDS)
+        try {
+            val out = getOutputStream()
+            synchronized(out) { out.write(bytes, 0, count) }
+        } finally {
+            guard.cancel(false)
+        }
+    }
+
+    /** What a peer asks for is only ever compared with the list Kiku gave out. It's never opened as a path. */
+    private fun onQueueUpload(user: String, path: String, socket: Socket) {
+        val shared = if (sharingNow) shareIndex().firstOrNull { it.path == path && it.file.isFile } else null
+        if (shared == null) return socket.writeOrDrop(message(PEER_UPLOAD_DENIED) { raw(path); str("File not shared.") })
+        val place = synchronized(uploadQueue) {
+            val waiting = uploadQueue.indexOfFirst { it.user == user && it.shared.path == path }
+            when {
+                waiting >= 0 -> waiting + 1
+                uploadQueue.size >= MAX_UPLOAD_QUEUE || uploadQueue.count { it.user == user } >= MAX_UPLOADS_PER_PERSON -> 0
+                else -> {
+                    uploadQueue.add(Upload(user, shared))
+                    if (!uploaderRunning) {
+                        uploaderRunning = true
+                        thread(isDaemon = true) { runUploads() }
+                    }
+                    uploadQueue.size
+                }
+            }
+        }
+        socket.writeOrDrop(
+            if (place == 0) message(PEER_UPLOAD_DENIED) { raw(path); str("Too many files") }
+            else message(PEER_QUEUE_PLACE) { raw(path); u32(place) }
+        )
+    }
+
+    /** One at a time, however many people are waiting: this is a phone. */
+    private fun runUploads() {
+        while (true) {
+            val next = synchronized(uploadQueue) {
+                uploadQueue.firstOrNull() ?: run {
+                    uploaderRunning = false
+                    return
+                }
+            }
+            runCatching { upload(next) }
+            synchronized(uploadQueue) { uploadQueue.remove(next) }
+        }
+    }
+
+    private fun upload(item: Upload) {
+        val address = peerAddress(item.user) ?: return
+        val token = Random.nextInt(1, Int.MAX_VALUE)
+        val answer = CompletableFuture<Boolean>()
+        uploadReplies[token] = answer
+        val talk = dial(address)
+        thread(isDaemon = true) { runCatching { talk.use { talkToPeer(item.user, it) } } }
+        try {
+            talk.writeOrDrop(peerInit(myName))
+            talk.writeOrDrop(message(PEER_TRANSFER_REQUEST) { u32(1); u32(token); raw(item.shared.path); u64(item.shared.size) })
+            if (answer.get(60, TimeUnit.SECONDS)) sendFile(item, address, token)
+        } catch (_: Exception) {
+            runCatching { talk.writeOrDrop(message(PEER_UPLOAD_FAILED) { raw(item.shared.path) }) }
+        } finally {
+            uploadReplies.remove(token)
+        }
+    }
+
+    private fun sendFile(item: Upload, address: InetSocketAddress, token: Int) {
+        dial(address).use { socket ->
+            uploadSocket = socket
+            socket.soTimeout = 30_000
+            socket.writeOrDrop(peerInit(myName, "F"))
+            socket.writeOrDrop(Out().u32(token).toByteArray())
+            val size = item.shared.size
+            val offset = java.lang.Long.reverseBytes(DataInputStream(socket.getInputStream()).readLong())
+            if (offset !in 0..size) throw IOException("bad offset") // also the -1 that old clients send
+            val started = System.nanoTime()
+            sendingNow = item.shared.file.nameWithoutExtension
+            try {
+                item.shared.file.inputStream().use { file ->
+                    var toSkip = offset
+                    while (toSkip > 0) toSkip -= file.skip(toSkip).also { if (it <= 0) throw EOFException() }
+                    val chunk = ByteArray(64 * 1024)
+                    var sent = offset
+                    while (sent < size) {
+                        if (System.nanoTime() - started > MAX_UPLOAD_NANOS) throw IOException("too slow") // one person can't hold the only slot
+                        val count = file.read(chunk, 0, min(chunk.size.toLong(), size - sent).toInt())
+                        if (count < 0) throw EOFException()
+                        socket.writeOrDrop(chunk, count)
+                        sent += count
+                    }
+                }
+            } finally {
+                sendingNow = null
+            }
+            val seconds = ((System.nanoTime() - started) / 1_000_000_000L).coerceAtLeast(1)
+            lastSpeed = ((size - offset) / seconds).toInt()
+            send(message(CODE_SEND_UPLOAD_SPEED) { u32(lastSpeed) })
+            runCatching { socket.getInputStream().read() } // the downloader closes first once it has everything
+        }
+    }
+
+    /** Joins the network's search tree as a leaf, so searches can find what's shared. The first offer to send a search stays. */
+    private fun tryParents(offers: List<Pair<InetAddress, Int>>) {
+        if (!parentTries.compareAndSet(0, offers.size)) return
+        offers.forEach { (ip, port) ->
+            thread(isDaemon = true) {
+                runCatching { listenToParent(ip, port) }
+                if (parentTries.decrementAndGet() == 0 && parent == null && sharingNow) {
+                    Thread.sleep(60_000) // nobody stayed: ask for more, gently
+                    send(message(CODE_HAVE_NO_PARENT) { u8(1) })
+                }
+            }
+        }
+    }
+
+    private fun listenToParent(ip: InetAddress, port: Int) {
+        if (!mayDial(ip)) return
+        dial(InetSocketAddress(ip, port)).use { socket ->
+            socket.writeOrDrop(peerInit(myName, "D"))
+            val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+            var level = -1
+            var root: String? = null
+            try {
+                while (shareRunning && (parent == null || parent === socket)) {
+                    val size = input.u32()
+                    if (size !in 1..MAX_PEER_MESSAGE) return
+                    val r = In(input.bytes(size))
+                    when (r.u8()) {
+                        DISTRIB_BRANCH_LEVEL -> level = r.u32()
+                        DISTRIB_BRANCH_ROOT -> root = r.str()
+                        DISTRIB_SEARCH -> {
+                            r.u32()
+                            val user = r.str()
+                            val token = r.u32()
+                            val query = r.str()
+                            if (adoptParent(socket, level, root)) onNetworkSearch(user, token, query)
+                        }
+                    }
+                }
+            } finally {
+                if (parent === socket) {
+                    parent = null
+                    send(message(CODE_HAVE_NO_PARENT) { u8(1) })
+                    send(message(CODE_BRANCH_ROOT) { str(myName) })
+                    send(message(CODE_BRANCH_LEVEL) { u32(0) })
+                }
+            }
+        }
+    }
+
+    private fun adoptParent(socket: Socket, level: Int, root: String?): Boolean = synchronized(parentLock) {
+        if (parent != null) return parent === socket
+        if (level < 0 || root == null) return false
+        parent = socket
+        socket.soTimeout = 5 * 60_000
+        send(message(CODE_HAVE_NO_PARENT) { u8(0) })
+        send(message(CODE_BRANCH_ROOT) { raw(root) })
+        send(message(CODE_BRANCH_LEVEL) { u32(level + 1) })
+        true
+    }
+
+    private fun onNetworkSearch(user: String, token: Int, query: String) {
+        if (!shareRunning || user == myName) return
+        val search = NetworkSearch(readable(query))
+        val hits = shareIndex().asSequence()
+            .filter { file -> search.matches(file.words) && excludedPhrases.none { it in file.file.name.lowercase() } }
+            .take(MAX_RESULTS_PER_PEER)
+            .toList()
+        if (hits.isEmpty()) return
+        try {
+            searchPeers.execute { runCatching { sendResults(user, token, hits) } }
+        } catch (_: RejectedExecutionException) {
+            // too busy: this search simply goes unanswered
+        }
+    }
+
+    private fun sendResults(user: String, token: Int, hits: List<SharedFile>) {
+        val address = peerAddress(user) ?: return
+        dial(address).use { socket ->
+            socket.writeOrDrop(peerInit(myName))
+            val waiting = synchronized(uploadQueue) { uploadQueue.size }
+            socket.writeOrDrop(message(PEER_SEARCH_RESPONSE) { blob(deflate(searchResultBody(myName, token, hits, waiting == 0, lastSpeed, waiting))) })
+            talkToPeer(user, socket) // they often ask for the file straight away, on this same connection
         }
     }
 }
