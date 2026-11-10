@@ -65,7 +65,9 @@ UPLOADERS = {
     "sneaky": (1, 5_000_000, 0, "ready"),
     "quiet_one": (1, 9_000_000, 0, "silent"),
 }
-N = len(AUDIO)
+# Real MPEG frames (silence): Apple's decoder goes by a file's extension, so anything called .mp3 has to really be one.
+MP3 = (bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)) * 1200
+N = len(MP3)
 F = len(FLAC)
 FILES = {
     "moonlit_records": [
@@ -379,7 +381,7 @@ def receive_upload(s, tok):
         if not chunk:
             break
         data += chunk
-    original = FLAC if path.lower().endswith(b".flac") else AUDIO
+    original = FLAC if path.lower().endswith(b".flac") else MP3
     log("UPLOAD RECEIVED", path.decode(), "bytes", len(data), "from offset", offset)
     expect("every byte matches the original", data == original[offset:])
     s.close()  # the downloader closes first
@@ -522,7 +524,7 @@ def send_file(s, tok, path):
     elif b"Sneaky" in path:
         data = b"ID3\x04\0\0\0\0\0\0" + bytes(39_990)  # looks like an MP3 until something actually reads it
     else:
-        data = FLAC if path.lower().endswith(b".flac") else AUDIO
+        data = FLAC if path.lower().endswith(b".flac") else MP3
     log("FILE START", path.decode(), "offset", offset)
     flaky = UPLOADERS[PATH_OWNER[path]][3] == "flaky" and path not in flaked
     sent = offset

@@ -216,7 +216,13 @@ final class TourTests: XCTestCase {
         pause(1)
 
         // Sharing is explained first. Then strangers on the stand-in network browse, attack and download, and it logs the verdicts.
-        tap(app.switches["share-toggle"], "Share my downloads")
+        // The switch itself, at the row's right end: tapping a SwiftUI toggle's words doesn't flip it.
+        let shareToggle = app.switches["share-toggle"]
+        if shareToggle.waitForExistence(timeout: 5) {
+            shareToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        } else {
+            XCTFail("Not on screen: Share my downloads")
+        }
         XCTAssertTrue(app.buttons["confirm-share"].waitForExistence(timeout: 5), "turning sharing on explains it first")
         snap("21b-share-question")
         tap(app.buttons["confirm-share"], "Share")
