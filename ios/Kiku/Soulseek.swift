@@ -421,11 +421,11 @@ enum NetLink {
         network.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let cheap = path.status == .satisfied && !path.isExpensive && !path.isConstrained
-            if locked({ () -> Bool in
-                cheapNetwork = cheap
-                return sharingOn
+            if self.locked({ () -> Bool in
+                self.cheapNetwork = cheap
+                return self.sharingOn
             }) {
-                background { [self] in syncShare() }
+                self.background { self.syncShare() }
             }
         }
         network.start(queue: DispatchQueue(label: "kiku.network"))
