@@ -57,21 +57,25 @@ class Screenshots {
             }
         }
         shot(out, "07-now-playing", settle = 6_000) { NowPlayingScreen(song, art, art?.color ?: DefaultArtColor) }
+        AppUi.page = Page.Online
+        shot(out, "08-online") { MainScreen("Tester") {} }
+        AppUi.page = Page.Library
     }
+}
 
-    private fun shot(out: File, name: String, settle: Long = 2_500, content: @Composable () -> Unit) {
-        val scene = ImageComposeScene(1280, 820, Density(1f)) {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
-                Surface(color = Bg, contentColor = Color.White) { content() }
-            }
+/** Draws [content] off-screen into out/name.png, letting it run for [settle] ms of real time first. */
+internal fun shot(out: File, name: String, settle: Long = 2_500, content: @Composable () -> Unit) {
+    val scene = ImageComposeScene(1280, 820, Density(1f)) {
+        MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
+            Surface(color = Bg, contentColor = Color.White) { content() }
         }
-        val start = System.nanoTime()
-        var image = scene.render(0)
-        while (System.nanoTime() - start < settle * 1_000_000) {
-            Thread.sleep(30) // real time, so pictures and lyrics finish loading
-            image = scene.render(System.nanoTime() - start)
-        }
-        File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
-        scene.close()
     }
+    val start = System.nanoTime()
+    var image = scene.render(0)
+    while (System.nanoTime() - start < settle * 1_000_000) {
+        Thread.sleep(30) // real time, so pictures and lyrics finish loading
+        image = scene.render(System.nanoTime() - start)
+    }
+    File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+    scene.close()
 }

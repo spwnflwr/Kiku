@@ -105,7 +105,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import kotlin.math.abs
@@ -196,11 +195,11 @@ private fun Controls(compact: Boolean) {
 
 // ---------- The full player ----------
 
-private enum class Stage { Cover, Visual }
+private enum class PlayerView { Cover, Visual }
 
 @Composable
 fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
-    var stage by remember { mutableStateOf(Stage.Cover) }
+    var stage by remember { mutableStateOf(PlayerView.Cover) }
     var showSound by remember { mutableStateOf(false) }
     val position = rememberPosition()
     val glass = remember { HazeState() }
@@ -223,8 +222,8 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                     val side = minOf(maxWidth, maxHeight)
                     AnimatedContent(stage, transitionSpec = { (fadeIn(tween(400, 90)) + scaleIn(tween(450), 0.96f)) togetherWith fadeOut(tween(200)) }, label = "stage") { shown ->
                         when (shown) {
-                            Stage.Visual -> VisualizerStage(art, color, Player.isPlaying, Modifier.size(side))
-                            Stage.Cover -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+                            PlayerView.Visual -> VisualizerStage(art, color, Player.isPlaying, Modifier.size(side))
+                            PlayerView.Cover -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
                                 val scale by animateFloatAsState(if (Player.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
                                 Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
                                     val beat = Spectrum.bass()
@@ -260,8 +259,8 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StageChip("Cover", Icons.Rounded.Album, stage == Stage.Cover, glass) { stage = Stage.Cover }
-                    StageChip("Visual", Icons.Rounded.GraphicEq, stage == Stage.Visual, glass) { stage = Stage.Visual }
+                    StageChip("Cover", Icons.Rounded.Album, stage == PlayerView.Cover, glass) { stage = PlayerView.Cover }
+                    StageChip("Visual", Icons.Rounded.GraphicEq, stage == PlayerView.Visual, glass) { stage = PlayerView.Visual }
                 }
                 Row(
                     Modifier.align(Alignment.Center).liquidGlass(RoundedCornerShape(44.dp), glass).padding(horizontal = 18.dp, vertical = 8.dp),

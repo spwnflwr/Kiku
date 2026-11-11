@@ -40,10 +40,11 @@ The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with
 
 ## On Windows
 
-The Windows version lives in [`windows/`](windows), built with Compose for Desktop in the same design as the Android app. This first version is the player: your library, playlists and Liked songs, lyrics, the visualizers, the equalizer and loudness boost. The Online page isn't there yet.
+The Windows version lives in [`windows/`](windows), built with Compose for Desktop in the same design as the Android app. It has your library, playlists and Liked songs, lyrics, the visualizers, the equalizer and loudness boost, and the Online page.
 
 - **Your music folders.** Kiku plays what's in your Music folder and any other folders you add in Settings. It reads FLAC, MP3, AAC and M4A, Ogg, Opus, WAV and more, through FFmpeg.
 - **Deleting can be undone.** Deleting a song moves it to the Recycle Bin.
+- **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
 - **Keys.** Space plays and pauses, Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Double-click a song to play it, and right-click it for more.
 - **Installing.** Run `Kiku-1.3.0.exe`. It installs for your account only, with no administrator rights. The installer isn't signed, so Windows may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
@@ -51,13 +52,13 @@ The Windows version lives in [`windows/`](windows), built with Compose for Deskt
 
 The Online screen is a client for the [Soulseek](https://www.slsknet.org) peer-to-peer network. Kiku isn't affiliated with Soulseek. Before you use it:
 
-- **You need an account, but it takes one step.** Choose a name and Kiku creates the account. It generates a strong password and keeps it encrypted with the Android Keystore, because the protocol sends passwords unencrypted and has no password reset. If you use an existing account instead, use a password you don't use anywhere else.
+- **You need an account, but it takes one step.** Choose a name and Kiku creates the account. It generates a strong password and keeps it encrypted on your device (the Android Keystore, the iPhone's Keychain, or Windows' own encryption), because the protocol sends passwords unencrypted and has no password reset. If you use an existing account instead, use a password you don't use anywhere else.
 - **It isn't anonymous.** Other people on the network can see your IP address, and searches aren't encrypted.
 - **Only download music you have the right to.** That's your responsibility, and it's also a condition of the network's [terms of use](https://www.slsknet.org/news/node/682).
-- **Sharing is your choice.** Nothing is shared unless you turn it on in Settings, which explains it first. Then anyone on the network can see and download the songs Kiku downloaded, and nothing else. It only runs on Wi-Fi, one upload at a time, while Kiku is running. Only share music you have the right to.
+- **Sharing is your choice.** Nothing is shared unless you turn it on in Settings, which explains it first. Then anyone on the network can see and download the songs Kiku downloaded, and nothing else. It runs one upload at a time while Kiku is running, and on a phone only on Wi-Fi. Only share music you have the right to.
 - **Nothing is encrypted.** The network has no encryption, so your internet provider can see what you search for, download and share. A VPN is the way to hide that; Kiku doesn't include one.
-- **Nothing can connect to your phone.** Kiku opens no listening port, and won't dial addresses on your own network. Downloads only work from people whose own connection accepts incoming connections, and the same goes for sending to them.
-- **Files are checked.** A download is only kept if its first bytes match an audio format and the phone's own decoder can read sound from it. File names from other people can't escape the music folder. This isn't a virus scan.
+- **Nothing can connect to your device.** Kiku opens no listening port, and won't dial addresses on your own network. Downloads only work from people whose own connection accepts incoming connections, and the same goes for sending to them.
+- **Files are checked.** A download is only kept if its first bytes match an audio format and the device's own decoder (FFmpeg on Windows) can read sound from it. File names from other people can't escape the music folder. This isn't a virus scan.
 
 The client is written from the community's [protocol documentation](https://nicotine-plus.org/doc/SLSKPROTOCOL.html), and identifies itself with the version number reserved for new clients. If you work on it, please follow that document's guidance: no automated accounts, and test against a local server such as [Soulfind](https://github.com/soulfind-dev/soulfind) rather than the real network. Debug builds can point at one:
 
@@ -102,6 +103,7 @@ The Windows version builds with the same JDK 17, on Windows:
 ```sh
 ./gradlew :windows:run                 # try it
 ./gradlew :windows:test                # its tests, including real decoding and playback
+KIKU_STANDIN=1 ./gradlew :windows:test # also Online end to end, against a stand-in network on this PC (needs Python)
 ./gradlew :windows:packageReleaseExe   # windows/build/compose/binaries/main-release/exe/Kiku-1.3.0.exe
 ```
 

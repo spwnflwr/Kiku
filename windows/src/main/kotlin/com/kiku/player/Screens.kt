@@ -8,6 +8,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.PointerMatcher
 import androidx.compose.foundation.VerticalScrollbar
@@ -34,6 +42,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -52,17 +62,26 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -72,7 +91,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,7 +114,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.delay
@@ -103,6 +123,7 @@ import javax.swing.JFileChooser
 sealed interface Page {
     data object Library : Page
     data object Playlists : Page
+    data object Online : Page
     data class Playlist(val id: String) : Page
     data class Genre(val name: String) : Page
 }
@@ -115,8 +136,12 @@ object AppUi {
     var songToDelete by mutableStateOf<Song?>(null)
     var songToFile by mutableStateOf<Song?>(null)
     var showSettings by mutableStateOf(false)
+    /** Goes up each time the open page is asked to go back to its top. */
+    var toTop by mutableIntStateOf(0)
 
+    /** Opens a page; asking for the one already open scrolls it back to the top instead. */
     fun open(next: Page) {
+        if (next == page && !showPlayer) toTop++
         page = next
         showPlayer = false
     }
@@ -153,6 +178,7 @@ fun MainScreen(name: String, onRename: () -> Unit) {
                     when (page) {
                         Page.Library -> LibraryPage(songs, name, bottom)
                         Page.Playlists -> PlaylistsPage(songs.orEmpty(), bottom)
+                        Page.Online -> FindMusicScreen(name, null, bottom) {}
                         is Page.Playlist -> PlaylistPage(page.id, songs.orEmpty(), bottom)
                         is Page.Genre -> GenrePage(page.name, songs.orEmpty(), bottom)
                     }
@@ -204,6 +230,7 @@ private fun Sidebar(modifier: Modifier) {
         NavItem(Icons.Rounded.LibraryMusic, "Library", page == Page.Library) { AppUi.open(Page.Library) }
         NavItem(Icons.AutoMirrored.Rounded.QueueMusic, "Playlists", page == Page.Playlists) { AppUi.open(Page.Playlists) }
         NavItem(Icons.Rounded.Favorite, "Liked songs", page == Page.Playlist(LIKED_ID)) { AppUi.open(Page.Playlist(LIKED_ID)) }
+        NavItem(Icons.Rounded.Public, "Online", page == Page.Online) { AppUi.open(Page.Online) }
         Text("YOUR PLAYLISTS", fontSize = 11.sp, letterSpacing = 1.2.sp, color = Subtle, modifier = Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp))
         LazyColumn(Modifier.weight(1f)) {
             items(UserLibrary.playlists.filter { it.id != LIKED_ID }, key = { it.id }) { playlist ->
@@ -267,6 +294,7 @@ private fun PlaylistsPage(all: List<Song>, bottom: Dp) {
     val genres = remember(all) { genreGroups(all).takeIf { it.size > 1 }.orEmpty() }
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
+        ScrollsToTop(list)
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 30.dp, bottom = bottom)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,6 +314,7 @@ private fun PlaylistsPage(all: List<Song>, bottom: Dp) {
             }
         }
         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
+        BackToTop(list, bottom)
     }
     if (creating) NameDialog("New playlist", "", "Create", onDismiss = { creating = false }) {
         creating = false
@@ -437,6 +466,7 @@ private fun SongListPage(
     val grouped = order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
+        ScrollsToTop(list)
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
             header()
             item {
@@ -459,7 +489,7 @@ private fun SongListPage(
                     Text("TITLE", fontSize = 12.sp, letterSpacing = 1.sp, color = Subtle, modifier = Modifier.weight(2f))
                     Text("ALBUM", fontSize = 12.sp, letterSpacing = 1.sp, color = Subtle, modifier = Modifier.weight(1.3f))
                     Text(if (byDate) "ADDED" else "LENGTH", fontSize = 12.sp, letterSpacing = 1.sp, color = Subtle, textAlign = TextAlign.End, modifier = Modifier.width(110.dp))
-                    Spacer(Modifier.width(48.dp))
+                    Spacer(Modifier.width(96.dp)) // the heart and the three dots
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 28.dp), color = Color.White.copy(alpha = 0.08f))
             }
@@ -481,6 +511,32 @@ private fun SongListPage(
             }
         }
         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
+        BackToTop(list, bottom)
+    }
+}
+
+/** Takes [list] back to its top when the sidebar's item for this page is clicked again. */
+@Composable
+private fun ScrollsToTop(list: LazyListState) {
+    var seen by remember { mutableIntStateOf(AppUi.toTop) }
+    LaunchedEffect(AppUi.toTop) {
+        if (AppUi.toTop != seen) list.animateScrollToItem(0)
+        seen = AppUi.toTop
+    }
+}
+
+/** A round button that floats up once the list has scrolled away from its top, and glides back there. */
+@Composable
+private fun BoxScope.BackToTop(list: LazyListState, bottom: Dp) {
+    val away by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
+    val scope = rememberCoroutineScope()
+    AnimatedVisibility(
+        away,
+        Modifier.align(Alignment.BottomEnd).padding(end = 30.dp, bottom = bottom + 14.dp),
+        enter = fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f), initialScale = 0.5f),
+        exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.5f),
+    ) {
+        RoundButton(Icons.Rounded.KeyboardArrowUp, "Back to the top", 48, tint = Color.White) { scope.launch { list.animateScrollToItem(0) } }
     }
 }
 
@@ -519,6 +575,19 @@ private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?
         }
         Text(song.album, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.3f).padding(end = 12.dp))
         Text(detail, color = Subtle, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.width(110.dp))
+        val liked = UserLibrary.isLiked(song)
+        Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
+            // Liked songs always show their heart; the others offer one under the pointer.
+            if (liked || hovered) {
+                val pop by animateFloatAsState(if (liked) 1f else 0.85f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
+                Icon(
+                    if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (liked) "Remove ${song.title} from Liked songs" else "Like ${song.title}",
+                    Modifier.size(20.dp).graphicsLayer { scaleX = pop; scaleY = pop }.bounceClick { UserLibrary.toggleLiked(song) },
+                    tint = if (liked) Accent else Color.White.copy(alpha = 0.8f),
+                )
+            }
+        }
         Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
             Icon(Icons.Rounded.MoreHoriz, "More options for ${song.title}", Modifier.size(22.dp).bounceClick { menu = true }, tint = if (hovered || menu) Color.White else Subtle)
             SongMenu(song, playlist, menu, onPlay) { menu = false }
@@ -693,6 +762,8 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
     var folders by remember { mutableStateOf(Store.folders) }
     var reading by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
+    var askingToShare by remember { mutableStateOf(false) }
+    var signingOut by remember { mutableStateOf(false) }
     fun close() {
         AppUi.showSettings = false
     }
@@ -735,12 +806,44 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                 MusicLibrary.reload()
                 AppUi.notice = "Looking for new music"
             }
+            Soulseek.account?.let { account ->
+                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.08f))
+                val sending = Soulseek.sendingNow
+                ToggleLine(
+                    Icons.Rounded.IosShare, "Share my downloads",
+                    when {
+                        !Soulseek.sharing -> "Let others download the songs Kiku saved for you"
+                        sending != null -> "Sending “$sending” to someone"
+                        else -> "${songCount(Soulseek.sharedCount)} shared, while Kiku is open"
+                    },
+                    Soulseek.sharing,
+                ) { on -> if (on) askingToShare = true else Soulseek.switchSharing(false) }
+                MenuLine(Icons.AutoMirrored.Rounded.Logout, "Sign out of Online ($account)") { signingOut = true }
+            }
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.08f))
             MenuLine(Icons.Rounded.Category, "Terms and privacy") { reading = true }
             MenuLine(Icons.Rounded.Info, "About Kiku") { about = true }
         }
     }
     if (reading) TermsDialog { reading = false }
+    if (askingToShare) ShareDialog(onCancel = { askingToShare = false }) {
+        askingToShare = false
+        Soulseek.switchSharing(true)
+    }
+    if (signingOut) {
+        AlertDialog(
+            onDismissRequest = { signingOut = false },
+            title = { Text("Sign out?") },
+            text = { Text("If Kiku created this account, its password exists only on this PC, so signing out loses the account for good. You can always create a new one.") },
+            confirmButton = {
+                TextButton({
+                    signingOut = false
+                    Soulseek.signOut()
+                }) { Text("Sign out", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton({ signingOut = false }) { Text("Stay signed in") } },
+        )
+    }
     if (about) {
         AlertDialog(
             onDismissRequest = { about = false },
@@ -758,6 +861,60 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
             },
             confirmButton = { TextButton({ about = false }) { Text("Close") } },
         )
+    }
+}
+
+@Composable
+private fun ToggleLine(icon: ImageVector, label: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand).clickable { onChange(!checked) }.padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(detail, fontSize = 12.sp, color = Subtle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Color.Black))
+    }
+}
+
+/** What turning sharing on really means, said plainly before it happens. It's off until someone says yes here. */
+@Composable
+private fun ShareDialog(onCancel: () -> Unit, onAccept: () -> Unit) {
+    Dialog(onDismissRequest = onCancel) {
+        Column(Modifier.width(560.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).padding(26.dp)) {
+            Text("Share your downloads?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Some people only send music to those who share back, so this can mean fewer refusals. It helps others find songs, but doesn't make your downloads faster.",
+                color = Subtle, fontSize = 14.sp, lineHeight = 20.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            ShareFact(Icons.Rounded.FolderOpen, "Only what Kiku downloaded", "Anyone on the network can see and download the songs in Music\\Kiku. Nothing else on your PC is shared.")
+            ShareFact(Icons.Rounded.Visibility, "People can see it's you", "They see your online name, your IP address and the names of those songs. An IP address can show roughly where you are.")
+            ShareFact(Icons.Rounded.LockOpen, "It isn't encrypted", "This network has no encryption, so your internet provider can see what you send. Only a VPN hides that.")
+            ShareFact(Icons.Rounded.Gavel, "What you share is on you", "Only share music you have the right to. Sharing copyrighted music without permission is against the law in many countries, and people have been sued for it.")
+            ShareFact(Icons.Rounded.Schedule, "Only while Kiku is open", "One upload at a time. Turn it off in Settings whenever you like.")
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPill("Keep it off", Icons.Rounded.Close, Modifier.weight(1f), onClick = onCancel)
+                PillButton("Share", Icons.Rounded.IosShare, Accent, Color.Black, Modifier.weight(1f), onAccept)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareFact(icon: ImageVector, title: String, detail: String) {
+    Row(Modifier.padding(bottom = 14.dp)) {
+        Icon(icon, null, Modifier.padding(top = 2.dp).size(22.dp), tint = Accent)
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = Subtle, fontSize = 13.sp, lineHeight = 18.sp)
+        }
     }
 }
 

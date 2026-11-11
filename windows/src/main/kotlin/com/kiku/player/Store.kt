@@ -38,6 +38,10 @@ object Store {
     var eq = emptyList<Float>()
     var folders = emptyList<String>()
     var playlists = emptyList<Playlist>()
+    var netUser = ""
+    /** Encrypted by Windows for this account: see Secrets. */
+    var netPass = ""
+    var shareOn = false
 
     init {
         load()
@@ -50,6 +54,9 @@ object Store {
         sort = SortOrder.entries.firstOrNull { it.name == json.optString("sort") } ?: SortOrder.TitleAz
         eq = json.optJSONArray("eq")?.let { array -> List(array.length()) { array.getDouble(it).toFloat() } }.orEmpty()
         folders = json.optJSONArray("folders")?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
+        netUser = json.optString("netUser")
+        netPass = json.optString("netPass")
+        shareOn = json.optBoolean("shareOn")
         playlists = json.optJSONArray("playlists")?.let { array ->
             List(array.length()) { i ->
                 val p = array.getJSONObject(i)
@@ -67,6 +74,9 @@ object Store {
             .put("sort", sort.name)
             .put("eq", JSONArray(eq.map { it.toDouble() }))
             .put("folders", JSONArray(folders))
+            .put("netUser", netUser)
+            .put("netPass", netPass)
+            .put("shareOn", shareOn)
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)) }))
         runCatching {
             file.parentFile?.mkdirs()

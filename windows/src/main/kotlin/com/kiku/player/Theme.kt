@@ -47,7 +47,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -226,24 +234,34 @@ fun SongChange(song: Song, modifier: Modifier = Modifier, content: @Composable (
 }
 
 @Composable
-fun SearchField(query: String, placeholder: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+fun SearchField(query: String, placeholder: String, modifier: Modifier = Modifier, onSubmit: (() -> Unit)? = null, onChange: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val glow by animateFloatAsState(if (focused) 1f else 0f, tween(240), label = "searchGlow")
     Row(
-        modifier.height(44.dp).liquidGlass(RoundedCornerShape(14.dp)).padding(horizontal = 14.dp),
+        modifier.height(44.dp).liquidGlass(RoundedCornerShape(14.dp))
+            .border(1.5.dp, Accent.copy(alpha = 0.75f * glow), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, null, tint = Subtle, modifier = Modifier.size(20.dp))
+        Icon(Icons.Rounded.Search, null, tint = lerp(Subtle, Accent, glow), modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text(placeholder, color = Subtle, fontSize = 14.sp)
+            androidx.compose.animation.AnimatedVisibility(query.isEmpty(), enter = fadeIn(tween(180)), exit = fadeOut(tween(120))) {
+                Text(placeholder, color = Subtle, fontSize = 14.sp)
+            }
             BasicTextField(
                 query, onChange,
                 singleLine = true,
                 textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
                 cursorBrush = SolidColor(Accent),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent {
+                    val enter = onSubmit != null && it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)
+                    if (enter) onSubmit?.invoke()
+                    enter
+                },
             )
         }
-        if (query.isNotEmpty()) {
+        androidx.compose.animation.AnimatedVisibility(query.isNotEmpty(), enter = fadeIn() + scaleIn(initialScale = 0.6f), exit = fadeOut() + scaleOut(targetScale = 0.6f)) {
             Icon(Icons.Rounded.Close, "Clear search", Modifier.size(18.dp).bounceClick { onChange("") }, tint = Subtle)
         }
     }

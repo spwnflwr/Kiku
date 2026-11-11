@@ -76,6 +76,7 @@ import java.io.File
 fun main() {
     // FFmpeg's DLLs unpack here on first use, instead of into a folder in the person's home.
     System.setProperty("org.bytedeco.javacpp.cachedir", File(System.getenv("LOCALAPPDATA") ?: Folders.data.path, "Kiku/native").path)
+    Soulseek.attach() // with sharing on, it signs in straight away so people can reach what's shared
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp), position = WindowPosition(Alignment.Center))
         Window(
@@ -194,7 +195,8 @@ internal fun TermsScreen(onAccept: () -> Unit) {
                     Fact(Icons.Rounded.VolunteerActivism, "You're responsible for your use of it", "Use it at your own risk, and only play music you have the right to. The laws where you live apply.")
                     Fact(Icons.Rounded.Public, "Lyrics come from the internet", "The first time a song plays, its title, artist, album and length go to LRCLIB to find its lyrics. Nothing else about you leaves this PC.")
                     Fact(Icons.Rounded.Security, "Your music stays yours", "Kiku only reads your music folders. It never changes your files, and deleting a song moves it to the Recycle Bin.")
-                    Fact(Icons.Rounded.WarningAmber, "Files can be faulty", "A damaged or unusual file might not play. Kiku skips it rather than crash.")
+                    Fact(Icons.Rounded.Public, "Online music comes from strangers", "Kiku doesn't host or check what people share. Other people can see your IP address, and nothing on that network is encrypted. Only download or share music you have the right to.")
+                    Fact(Icons.Rounded.WarningAmber, "No check catches everything", "Kiku refuses downloads that aren't real audio, but that isn't a virus scan and it can't promise a file is safe. Sharing stays off unless you turn it on.")
                 }
                 TextButton({ reading = true }, Modifier.padding(top = 6.dp)) { Text("Read the full terms and privacy notice") }
             }

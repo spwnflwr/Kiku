@@ -22,6 +22,9 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.CharBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
 import javax.imageio.ImageIO
@@ -42,6 +45,22 @@ data class Song(
 ) {
     val id get() = path
     val lossless get() = path.substringAfterLast('.').lowercase() in setOf("flac", "wav", "aiff", "aif")
+}
+
+private val windows1252: Charset = Charset.forName("windows-1252")
+
+/**
+ * Some taggers save UTF-8 text but label it Latin-1, so "Can’t" arrives as "Canâ€™t". If the text turns back into
+ * valid UTF-8 bytes, that's what it was meant to be; real accented names like "Beyoncé" don't, and stay as they are.
+ */
+fun fixMojibake(text: String): String {
+    if (text.all { it.code < 0x80 }) return text
+    val encoder = windows1252.newEncoder()
+    if (!encoder.canEncode(text)) return text
+    return runCatching {
+        Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(encoder.encode(CharBuffer.wrap(text))).toString()
+    }.getOrDefault(text)
 }
 
 /** Untagged files often carry the names in their file name, like "03 - The Weeknd - Blinding Lights". */
@@ -100,9 +119,9 @@ object MusicLibrary {
         val (fileArtist, fileTitle) = nameFromFile(file.nameWithoutExtension)
         return Song(
             path = file.absolutePath,
-            title = entry.tags.title ?: fileTitle,
-            artist = entry.tags.artist ?: fileArtist ?: UNKNOWN_ARTIST,
-            album = entry.tags.album.orEmpty(),
+            title = entry.tags.title?.let(::fixMojibake) ?: fileTitle,
+            artist = entry.tags.artist?.let(::fixMojibake) ?: fileArtist ?: UNKNOWN_ARTIST,
+            album = entry.tags.album?.let(::fixMojibake).orEmpty(),
             durationMs = entry.tags.durationMs,
             genre = cleanGenre(entry.tags.genre),
             dateAdded = entry.created,

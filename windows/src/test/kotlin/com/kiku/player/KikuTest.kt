@@ -100,6 +100,13 @@ class KikuTest {
     }
 
     @Test
+    fun textSavedWithTheWrongEncodingReadsRight() {
+        assertEquals("CAN’T SEE", fixMojibake("CANâ€™T SEE"))
+        assertEquals("Beyoncé", fixMojibake("Beyoncé"))
+        assertEquals("中村", fixMojibake("中村"))
+    }
+
+    @Test
     fun likingMakesOneListThatStaysFirstAndTogglesTheSong() {
         Store.file = File.createTempFile("kiku", ".json").apply { deleteOnExit() }
         val other = UserLibrary.create("Mine")
