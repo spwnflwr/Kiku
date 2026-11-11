@@ -5,6 +5,7 @@ package com.kiku.player
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -19,6 +20,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -33,6 +36,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,9 +74,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -248,9 +250,10 @@ fun NowPlaying(
                 }
             }
         }
+        SoundPanel(showSound, onClose = { showSound = false })
     }
-    if (showSound) SoundSheet(onClose = { showSound = false })
     BackHandler(onBack = onClose)
+    BackHandler(enabled = showSound) { showSound = false } // added last, so Back closes the panel before the player
 }
 
 @Composable
@@ -258,16 +261,26 @@ private fun ModePill(label: String, icon: ImageVector, selected: Boolean, glass:
     if (selected) PillButton(label, icon, Color.White, Color.Black, modifier, onClick) else GlassPill(label, icon, modifier, glass, onClick)
 }
 
-/** Equalizer and loudness boost, with the live spectrum moving behind the band sliders. */
+/**
+ * Equalizer and loudness boost, with the live spectrum moving behind the band sliders. It rises inside the player
+ * instead of as a sheet: a sheet can be dragged, and while it was still sliding open it took drags meant for a slider.
+ */
 @Composable
-private fun SoundSheet(onClose: () -> Unit) {
-    ModalBottomSheet(
-        onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF1A1A20),
-        contentColor = Color.White,
+private fun BoxScope.SoundPanel(visible: Boolean, onClose: () -> Unit) {
+    AnimatedVisibility(visible, Modifier.matchParentSize(), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).pointerInput(Unit) { detectTapGestures { onClose() } })
+    }
+    AnimatedVisibility(
+        visible,
+        Modifier.align(Alignment.BottomCenter),
+        enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it },
+        exit = slideOutVertically(tween(220)) { it },
     ) {
-        Column(Modifier.navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Color(0xFF1A1A20))
+                .pointerInput(Unit) { detectTapGestures { } } // a tap beside the sliders stays on the panel
+                .navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
+        ) {
             if (Eq.bandsHz.isNotEmpty()) {
                 Text("Equalizer", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(12.dp))

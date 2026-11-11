@@ -27,6 +27,7 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.UUID
 import javax.imageio.ImageIO
 import kotlin.math.abs
 
@@ -182,7 +183,8 @@ fun cleanGenre(raw: String?): String {
 
 // ---------- Cover art ----------
 
-class Art(val image: ImageBitmap, val ambient: ImageBitmap, val color: Color)
+/** [palette] is a few of the cover's own colours, for the visualizers. */
+class Art(val image: ImageBitmap, val ambient: ImageBitmap, val color: Color, val palette: List<Color> = listOf(color))
 
 val DefaultArtColor = Color(0xFF4A3F6B)
 
@@ -197,10 +199,15 @@ object ArtStore {
 
     fun forget(song: Song) = synchronized(cache) { cache.keys.removeAll { it.startsWith(song.path + "@") } }
 
-    suspend fun load(path: String, size: Int): Art? {
+    suspend fun load(path: String, size: Int): Art? = remembered(path, size) { picture(File(path)) }
+
+    /** A picture file of its own, such as the one chosen for a playlist. */
+    suspend fun loadPicture(file: File, size: Int): Art? = remembered(file.path, size) { runCatching { file.readBytes() }.getOrNull() }
+
+    private suspend fun remembered(path: String, size: Int, bytes: () -> ByteArray?): Art? {
         val key = "$path@$size"
         synchronized(cache) { if (cache.containsKey(key)) return cache[key] }
-        val art = withContext(Dispatchers.IO) { picture(File(path))?.let { decode(it, size) } }
+        val art = withContext(Dispatchers.IO) { bytes()?.let { decode(it, size) } }
         synchronized(cache) { cache[key] = art }
         return art
     }
@@ -214,11 +221,12 @@ object ArtStore {
         val source = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
         val image = scaled(source, size)
         val tiny = scaled(image, 16)
-        return Art(image.toComposeImageBitmap(), tiny.toComposeImageBitmap(), vibrantColor(tiny))
+        val color = vibrantColor(tiny)
+        return Art(image.toComposeImageBitmap(), tiny.toComposeImageBitmap(), color, paletteOf(tiny, color))
     }
 
     /** Halving in steps averages the whole picture; one big jump would only sample a few pixels. */
-    private fun scaled(source: BufferedImage, size: Int): BufferedImage {
+    internal fun scaled(source: BufferedImage, size: Int): BufferedImage {
         var image = source
         while (minOf(image.width, image.height) > size) {
             val w = maxOf(image.width / 2, if (image.width <= image.height) size else size * image.width / image.height)
@@ -248,12 +256,74 @@ object ArtStore {
         fun channel(shift: Int) = pool.sumOf { it.second shr shift and 255 } / pool.size
         return Color(channel(16), channel(8), channel(0))
     }
+
+    /**
+     * Up to four of the cover's own colours, the one covering most of it first, each made bright enough to glow on the
+     * dark player. A cover with no real colour in it gives back its [tint].
+     */
+    internal fun paletteOf(image: BufferedImage, tint: Color): List<Color> {
+        val hsb = FloatArray(3)
+        val hues = HashMap<Int, MutableList<Int>>()
+        for (y in 0 until image.height) for (x in 0 until image.width) {
+            val rgb = image.getRGB(x, y)
+            java.awt.Color.RGBtoHSB(rgb shr 16 and 255, rgb shr 8 and 255, rgb and 255, hsb)
+            if (hsb[1] > 0.25f && hsb[2] > 0.2f) hues.getOrPut((hsb[0] * 12).toInt() % 12) { mutableListOf() } += rgb
+        }
+        val enough = image.width * image.height / 40 // a speck of colour isn't the cover's colour
+        return hues.values.filter { it.size >= enough }.sortedByDescending { it.size }.take(4).map { pixels ->
+            fun channel(shift: Int) = pixels.sumOf { it shr shift and 255 } / pixels.size
+            java.awt.Color.RGBtoHSB(channel(16), channel(8), channel(0), hsb)
+            Color(java.awt.Color.HSBtoRGB(hsb[0], hsb[1].coerceAtMost(0.85f), hsb[2].coerceAtLeast(0.8f)))
+        }.ifEmpty { listOf(tint) }
+    }
+}
+
+/**
+ * Pictures people choose for their playlists. Each one is copied in, cut square and shrunk, so moving or deleting the
+ * original can't break the cover, and a huge photo can't slow Kiku down.
+ */
+object Covers {
+    private val folder get() = File(Folders.data, "covers")
+
+    /** Only a plain name, as Kiku makes them, so an edited settings file can't point anywhere else on the PC. */
+    fun file(name: String): File? = name.takeIf { it.isNotEmpty() && File(it).name == it }?.let { File(folder, it) }
+
+    /** The new cover's name, or null if [source] isn't a picture Kiku can read. */
+    fun import(source: File): String? = runCatching {
+        if (source.length() > 50L shl 20) return null
+        val image = ImageIO.read(source) ?: return null
+        val side = minOf(image.width, image.height)
+        val square = ArtStore.scaled(image.getSubimage((image.width - side) / 2, (image.height - side) / 2, side, side), 600)
+        val flat = BufferedImage(square.width, square.height, BufferedImage.TYPE_INT_RGB) // JPEG has no transparency
+        flat.createGraphics().apply {
+            drawImage(square, 0, 0, null)
+            dispose()
+        }
+        val name = "${UUID.randomUUID()}.jpg"
+        folder.mkdirs()
+        check(ImageIO.write(flat, "jpg", File(folder, name)))
+        name
+    }.getOrNull()
+
+    fun delete(name: String) {
+        file(name)?.delete()
+    }
 }
 
 @Composable
 fun rememberArt(song: Song?, size: Int): Art? {
     val art by produceState(song?.let { ArtStore.cached(it.path, size) }, song?.path) {
         value = song?.let { ArtStore.load(it.path, size) }
+    }
+    return art
+}
+
+/** The picture chosen for a playlist, if there is one. */
+@Composable
+fun rememberCover(playlist: Playlist?, size: Int): Art? {
+    val file = playlist?.cover?.let(Covers::file)
+    val art by produceState(file?.let { ArtStore.cached(it.path, size) }, file?.path) {
+        value = file?.let { ArtStore.loadPicture(it, size) }
     }
     return art
 }

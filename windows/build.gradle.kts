@@ -33,7 +33,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Kiku"
-            packageVersion = "1.3.1"
+            packageVersion = "1.4.0"
             description = "Kiku music player"
             vendor = "hannya-man"
             copyright = "Copyright (c) 2026 hannya-man. MIT License."

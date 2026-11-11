@@ -1,5 +1,18 @@
 package com.kiku.player
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEvent
 import org.junit.Test
 import java.io.File
 import kotlin.math.PI
@@ -86,17 +99,20 @@ class KikuTest {
         Store.sort = SortOrder.Genre
         Store.eq = listOf(1f, 2f, 3f, 4f, 5f)
         Store.folders = listOf("D:\\Songs")
-        Store.playlists = listOf(Playlist("p1", "Road Trip", listOf("C:\\Music\\a.mp3")))
+        Store.playlists = listOf(Playlist("p1", "Road Trip", listOf("C:\\Music\\a.mp3"), "Songs for the drive", "cover.jpg"))
+        Store.toldAboutTray = true
         Store.save()
         Store.name = ""
         Store.playlists = emptyList()
+        Store.toldAboutTray = false
         Store.load()
         assertEquals("Tester", Store.name)
         assertTrue(Store.termsAccepted)
         assertEquals(SortOrder.Genre, Store.sort)
         assertEquals(listOf(1f, 2f, 3f, 4f, 5f), Store.eq)
         assertEquals(listOf("D:\\Songs"), Store.folders)
-        assertEquals(listOf(Playlist("p1", "Road Trip", listOf("C:\\Music\\a.mp3"))), Store.playlists)
+        assertEquals(listOf(Playlist("p1", "Road Trip", listOf("C:\\Music\\a.mp3"), "Songs for the drive", "cover.jpg")), Store.playlists)
+        assertTrue(Store.toldAboutTray)
     }
 
     @Test
@@ -133,5 +149,99 @@ class KikuTest {
         }
         val r = ArtStore.vibrantColor(red)
         assertTrue(r.red > 0.7f && r.green < 0.3f, "the red patch wins over the dark background: $r")
+    }
+
+    private fun picture(width: Int, height: Int, rgb: (Int, Int) -> Int) =
+        java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB).apply {
+            for (x in 0 until width) for (y in 0 until height) setRGB(x, y, rgb(x, y))
+        }
+
+    @Test
+    fun theVisualizerTakesTheCoversOwnColours() {
+        val palette = ArtStore.paletteOf(picture(16, 16) { x, _ -> if (x < 10) 0xC02020 else 0x2040C0 }, Color.Gray)
+        assertEquals(2, palette.size, "red and blue: $palette")
+        assertTrue(palette[0].red > 0.6f && palette[0].blue < 0.4f, "the red covering most of it comes first: ${palette[0]}")
+        assertTrue(palette[1].blue > 0.6f && palette[1].red < 0.4f, "then the blue: ${palette[1]}")
+        assertEquals(listOf(Color.Gray), ArtStore.paletteOf(picture(16, 16) { _, _ -> 0x777777 }, Color.Gray), "a grey cover keeps its tint")
+    }
+
+    @Test
+    fun aChosenPictureIsCopiedInSquareAndANonPictureIsRefused() {
+        val wide = File.createTempFile("kiku-wide", ".png").apply { deleteOnExit() }
+        javax.imageio.ImageIO.write(picture(2000, 1200) { x, _ -> if (x < 1000) 0xFF0000 else 0x0000FF }, "png", wide)
+        val name = Covers.import(wide)!!
+        val copied = javax.imageio.ImageIO.read(Covers.file(name)!!)
+        assertEquals(600 to 600, copied.width to copied.height, "cut square from the middle and shrunk")
+        Covers.delete(name)
+        assertFalse(Covers.file(name)!!.exists())
+        val text = File.createTempFile("kiku-notes", ".png").apply { writeText("not a picture"); deleteOnExit() }
+        assertEquals(null, Covers.import(text))
+        assertEquals(null, Covers.file("..\\..\\Windows\\win.ini"), "only Kiku's own plain names")
+    }
+
+    @Test
+    fun aSharedPlaylistReadsAsAListOfItsSongs() {
+        val playlist = Playlist("p", "Road Trip", emptyList(), "Songs for the drive")
+        val text = shareText(playlist, listOf(song("Blinding Lights", "The Weeknd", ms = 200_000), song("Levitating", "Dua Lipa", ms = 203_000)))
+        assertEquals("Road Trip\nSongs for the drive\n2 songs · 7 min\n\n1. Blinding Lights – The Weeknd\n2. Levitating – Dua Lipa", text.replace("\r\n", "\n"))
+    }
+
+    private fun shared(path: String, user: String) = SearchResult(user, path, 5_000_000, 320, 200, 44_100, 16, true, 1_000_000, 0)
+
+    @Test
+    fun theBestMatchComesFirstEvenWhenARemixIsSharedMore() {
+        val remix = "Music\\The Weeknd - Blinding Lights (Chromatics Remix).mp3"
+        val results = listOf(shared(remix, "a"), shared(remix, "b"), shared(remix, "c"), shared("Music\\The Weeknd - Blinding Lights.mp3", "d"))
+        val songs = groupSongs(results)
+        assertEquals("Blinding Lights (Chromatics Remix)", rankSongs(songs, "the weeknd blinding lights", ResultOrder.MostShared).first().title)
+        assertEquals(
+            listOf("Blinding Lights", "Blinding Lights (Chromatics Remix)"),
+            rankSongs(songs, "the weeknd blinding lights", ResultOrder.BestMatch).map { it.title },
+        )
+        assertEquals("Blinding Lights (Chromatics Remix)", rankSongs(songs, "blinding lights remix", ResultOrder.BestMatch).first().title, "asked for")
+    }
+
+    // The conversion the window itself uses for every key, so the test sees exactly what the app sees.
+    private val fromWindows = Class.forName("androidx.compose.ui.input.key.KeyEvent_desktopKt").getMethod("toComposeEvent", java.awt.event.KeyEvent::class.java)
+
+    /** What a key press sends: down, the typed character, up. The window's shortcuts only see what the screen leaves. */
+    private fun space(source: java.awt.Component): List<KeyEvent> {
+        val now = System.currentTimeMillis()
+        return listOf(
+            java.awt.event.KeyEvent(source, java.awt.event.KeyEvent.KEY_PRESSED, now, 0, java.awt.event.KeyEvent.VK_SPACE, ' '),
+            java.awt.event.KeyEvent(source, java.awt.event.KeyEvent.KEY_TYPED, now, 0, java.awt.event.KeyEvent.VK_UNDEFINED, ' '),
+            java.awt.event.KeyEvent(source, java.awt.event.KeyEvent.KEY_RELEASED, now, 0, java.awt.event.KeyEvent.VK_SPACE, ' '),
+        ).map { KeyEvent(fromWindows.invoke(null, it)!!) }
+    }
+
+    @Test
+    fun typingASpaceInATextBoxDoesNotPauseTheMusic() {
+        val source = java.awt.Canvas()
+        var text by mutableStateOf("")
+        val focus = FocusRequester()
+        val typing = ImageComposeScene(400, 100) {
+            BasicTextField(text, { text = it }, Modifier.focusRequester(focus))
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        }
+        repeat(3) { typing.render(it * 16_000_000L) }
+        val reachedShortcuts = space(source).count { !typing.sendKeyEvent(it) && shortcut(it) }
+        typing.render(100_000_000L)
+        assertEquals(" ", text, "the space was typed")
+        assertEquals(0, reachedShortcuts, "and didn't play or pause")
+        typing.close()
+
+        val idle = ImageComposeScene(400, 100) { Box(Modifier.fillMaxSize()) }
+        idle.render(0)
+        assertEquals(1, space(source).count { !idle.sendKeyEvent(it) && shortcut(it) }, "with no text box, space still plays and pauses, once")
+        idle.close()
+    }
+
+    @Test
+    fun onlyOneKikuRunsAndOpeningItAgainBringsItBack() {
+        assertTrue(OneKiku.claim())
+        val asked = java.util.concurrent.CountDownLatch(1)
+        OneKiku.onAnotherLaunch { asked.countDown() }
+        assertFalse(OneKiku.claim(), "a second Kiku stops")
+        assertTrue(asked.await(10, java.util.concurrent.TimeUnit.SECONDS), "and the first one is asked to show itself")
     }
 }

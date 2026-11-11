@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -34,13 +36,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -54,6 +59,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.res.useResource
 import androidx.compose.ui.text.TextStyle
@@ -62,9 +68,13 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.rememberTrayState
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.WinDef
@@ -72,34 +82,123 @@ import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
 import java.awt.Dimension
 import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.FileSystems
+import java.nio.file.StandardOpenOption
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import kotlin.concurrent.thread
 
 fun main() {
     // FFmpeg's DLLs unpack here on first use, instead of into a folder in the person's home.
     System.setProperty("org.bytedeco.javacpp.cachedir", File(System.getenv("LOCALAPPDATA") ?: Folders.data.path, "Kiku/native").path)
+    if (!OneKiku.claim()) return // Kiku is already running, maybe in the tray: that one comes back instead
     Soulseek.attach() // with sharing on, it signs in straight away so people can reach what's shared
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp), position = WindowPosition(Alignment.Center))
+        val icon = remember { BitmapPainter(useResource("kiku.png", ::loadImageBitmap)) }
+        val tray = rememberTrayState()
+        var shown by remember { mutableStateOf(true) }
+        var raise by remember { mutableIntStateOf(0) }
+        fun open() {
+            shown = true
+            raise++
+        }
+        LaunchedEffect(Unit) { OneKiku.onAnotherLaunch(::open) }
+        val song = Player.current
+        Tray(icon, tray, tooltip = song?.let { "${it.title} · ${it.artist}".take(120) } ?: "Kiku", onAction = ::open) {
+            Item("Open Kiku", onClick = ::open)
+            Item(if (Player.isPlaying) "Pause" else "Play", enabled = song != null, onClick = { Player.toggle() })
+            Item("Next", enabled = song != null, onClick = { Player.next() })
+            Item("Previous", enabled = song != null, onClick = { Player.previous() })
+            Separator()
+            Item("Quit Kiku", onClick = ::exitApplication)
+        }
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                if (!isTraySupported) exitApplication() // with no tray icon to come back from, closing quits
+                shown = false // the music keeps going; Quit in the tray icon's menu is what ends Kiku
+                if (isTraySupported && !Store.toldAboutTray) {
+                    tray.sendNotification(Notification("Kiku is still playing", "It's in the tray by the clock. Right-click its icon to quit."))
+                    Store.toldAboutTray = true
+                    Store.save()
+                }
+            },
+            visible = shown,
             state = state,
             title = "Kiku",
-            icon = BitmapPainter(useResource("kiku.png", ::loadImageBitmap)),
+            icon = icon,
             onKeyEvent = ::shortcut,
         ) {
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(1000, 660)
                 darkTitleBar(window.windowHandle)
             }
+            LaunchedEffect(raise) {
+                if (raise == 0) return@LaunchedEffect
+                state.isMinimized = false
+                window.toFront()
+                window.requestFocus()
+            }
             KikuApp()
         }
     }
 }
 
-/** Space plays and pauses, Ctrl+arrows skip, Escape closes the player. Keys a text box uses never get here. */
-private fun shortcut(event: KeyEvent): Boolean {
+/**
+ * One Kiku at a time. Closing the window leaves it in the tray, so opening Kiku again from the Start menu would
+ * otherwise start a second player, and the second sign-in would sign the first one out.
+ */
+object OneKiku {
+    private val request get() = File(Folders.data, "open-request")
+
+    /** True if no other Kiku is running. Otherwise it asks that one to show its window. */
+    fun claim(): Boolean {
+        val lock = runCatching {
+            FileChannel.open(File(Folders.data, "kiku.lock").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock()
+        }.getOrNull()
+        if (lock != null) {
+            // Held until Kiku quits, and Windows lets go if it crashes. A field holding it was stripped from the release
+            // build as unused, after which the lock was collected and released; the hook keeps it in use.
+            Runtime.getRuntime().addShutdownHook(Thread { runCatching { lock.release() } })
+            return true
+        }
+        runCatching { Native.load("user32", User32Extra::class.java).AllowSetForegroundWindow(-1) } // so that Kiku may come to the front
+        runCatching { request.writeText(System.nanoTime().toString()) }
+        return false
+    }
+
+    /** Calls [open] each time another launch asks this Kiku to show itself. Watching has begun by the time it returns. */
+    fun onAnotherLaunch(open: () -> Unit) {
+        val watcher = runCatching { FileSystems.getDefault().newWatchService().also { Folders.data.toPath().register(it, ENTRY_CREATE, ENTRY_MODIFY) } }.getOrNull()
+            ?: return
+        thread(isDaemon = true, name = "Kiku launches") {
+            while (true) {
+                val key = watcher.take()
+                if (key.pollEvents().any { it.context()?.toString() == request.name }) open()
+                key.reset()
+            }
+        }
+    }
+}
+
+internal interface User32Extra : StdCallLibrary {
+    @Suppress("FunctionName")
+    fun AllowSetForegroundWindow(processId: Int): Boolean
+}
+
+/**
+ * Space plays and pauses, Ctrl+arrows skip, Escape closes the player. Space counts when it's typed, not when the key
+ * goes down: a text box takes in the typed space, so typing one there never pauses the music.
+ */
+internal fun shortcut(event: KeyEvent): Boolean {
+    if (event.awtEventOrNull?.id == java.awt.event.KeyEvent.KEY_TYPED) {
+        if (event.utf16CodePoint != ' '.code) return false
+        Player.toggle()
+        return true
+    }
     if (event.type != KeyEventType.KeyDown) return false
     when {
-        event.key == Key.Spacebar -> Player.toggle()
         event.isCtrlPressed && event.key == Key.DirectionRight -> Player.next()
         event.isCtrlPressed && event.key == Key.DirectionLeft -> Player.previous()
         event.key == Key.Escape && AppUi.showPlayer -> AppUi.showPlayer = false
@@ -121,6 +220,12 @@ private fun darkTitleBar(handle: Long) = runCatching {
     dwm.DwmSetWindowAttribute(window, 35, IntByReference(0x000F0D0D).pointer, 4) // caption colour, as 0x00BBGGRR
 }
 
+/** Compose's own scrollbars are black, which can't be seen on Kiku's dark pages. */
+private val KikuScrollbars = ScrollbarStyle(
+    minimalHeight = 40.dp, thickness = 8.dp, shape = RoundedCornerShape(4.dp), hoverDurationMillis = 250,
+    unhoverColor = Color.White.copy(alpha = 0.2f), hoverColor = Color.White.copy(alpha = 0.5f),
+)
+
 @Composable
 fun KikuApp() {
     MaterialTheme(
@@ -129,33 +234,35 @@ fun KikuApp() {
             surfaceContainer = SheetBg, surfaceContainerHigh = SheetBg, onSurface = Color.White,
         ),
     ) {
-        Surface(color = Bg, contentColor = Color.White) {
-            var splashDone by remember { mutableStateOf(false) }
-            var accepted by remember { mutableStateOf(Store.termsAccepted) }
-            var name by remember { mutableStateOf(Store.name) }
-            val step = when {
-                !splashDone -> 0
-                !accepted -> 1
-                name.isBlank() -> 2
-                else -> 3
-            }
-            AnimatedContent(step, transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(400)) }, label = "firstRun") {
-                when (it) {
-                    0 -> LogoSplash { splashDone = true }
-                    1 -> TermsScreen {
-                        Store.termsAccepted = true
-                        Store.save()
-                        accepted = true
-                    }
-                    2 -> NameScreen {
-                        Store.name = it
-                        Store.save()
-                        name = it
-                    }
-                    else -> MainScreen(name) {
-                        Store.name = ""
-                        Store.save()
-                        name = ""
+        CompositionLocalProvider(LocalScrollbarStyle provides KikuScrollbars) {
+            Surface(color = Bg, contentColor = Color.White) {
+                var splashDone by remember { mutableStateOf(false) }
+                var accepted by remember { mutableStateOf(Store.termsAccepted) }
+                var name by remember { mutableStateOf(Store.name) }
+                val step = when {
+                    !splashDone -> 0
+                    !accepted -> 1
+                    name.isBlank() -> 2
+                    else -> 3
+                }
+                AnimatedContent(step, transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(400)) }, label = "firstRun") {
+                    when (it) {
+                        0 -> LogoSplash { splashDone = true }
+                        1 -> TermsScreen {
+                            Store.termsAccepted = true
+                            Store.save()
+                            accepted = true
+                        }
+                        2 -> NameScreen {
+                            Store.name = it
+                            Store.save()
+                            name = it
+                        }
+                        else -> MainScreen(name) {
+                            Store.name = ""
+                            Store.save()
+                            name = ""
+                        }
                     }
                 }
             }

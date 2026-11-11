@@ -37,7 +37,14 @@ class Screenshots {
         while ((MusicLibrary.songs?.size ?: 0) < 4 && System.currentTimeMillis() - started < 30_000) Thread.sleep(100)
         val songs = MusicLibrary.songs.orEmpty()
         check(songs.size >= 4) { "test songs didn't load: ${songs.size}" }
-        val road = UserLibrary.create("Road Trip", songs.map { it.path })
+        val sunset = File(sandbox, "sunset.png")
+        javax.imageio.ImageIO.write(
+            java.awt.image.BufferedImage(900, 700, java.awt.image.BufferedImage.TYPE_INT_RGB).apply {
+                for (x in 0 until 900) for (y in 0 until 700) setRGB(x, y, java.awt.Color.HSBtoRGB(0.02f + y / 7000f, 0.75f, 1f - x / 2000f))
+            },
+            "png", sunset,
+        )
+        val road = UserLibrary.create("Road Trip", songs.map { it.path }, "Windows down, volume up: songs for the long drive home.", Covers.import(sunset)!!)
         UserLibrary.toggleLiked(songs.first { it.title == "Blinding Lights" })
 
         shot(out, "01-terms") { TermsScreen {} }
@@ -60,6 +67,26 @@ class Screenshots {
         AppUi.page = Page.Online
         shot(out, "08-online") { MainScreen("Tester") {} }
         AppUi.page = Page.Library
+        val edited = UserLibrary.playlists.first { it.id == road.id }
+        shot(out, "09-edit-playlist") { PlaylistDialog("Edit details", "Save", edited, songs, {}) { _, _, _ -> } }
+        fun download(path: String, stage: Stage, got: Long = 0, note: String? = null) =
+            Download(SearchResult("listener", path, 8_000_000, 320, 210, 44_100, 16, true, 2_000_000, 0)).apply {
+                this.stage = stage
+                received = got
+                this.note = note
+                if (stage == Stage.Done) saved = File(sandbox, "done.mp3")
+            }
+        Soulseek.downloads.addAll(
+            listOf(
+                download("Music\\The Weeknd - Blinding Lights.mp3", Stage.Downloading, got = 5_200_000),
+                download("Music\\Dua Lipa - Levitating.flac", Stage.Queued, note = "Number 3 in line"),
+                download("Music\\Daft Punk - One More Time.mp3", Stage.Connecting),
+                download("Music\\Adele - Hello.mp3", Stage.Done),
+                download("Music\\Coldplay - Yellow.mp3", Stage.Failed, note = "The uploader is offline. Click to try again."),
+            ),
+        )
+        shot(out, "10-downloads", settle = 4_000) { DownloadsDialog {} }
+        Soulseek.downloads.clear()
     }
 }
 

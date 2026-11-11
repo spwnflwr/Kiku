@@ -29,6 +29,12 @@
 - **Online.** Search other people's shared music by song, artist or album. The same song from many people is one row; open it to see who is sharing each copy and how good and fast it is. Downloads go straight into your library (`Music/Kiku`). If someone refuses, goes quiet or sends something that isn't music, Kiku moves on to the next person with the same song by itself.
 - **Sharing, if you want it.** Off unless you turn it on. Then other people can download the songs Kiku downloaded for you, which makes some of them more willing to send you music in return.
 
+## Installing on Android
+
+Download `Kiku-1.4.apk` from the [latest release](../../releases/latest) and open it. Android first asks you to let your browser or file manager install apps. Kiku isn't on Google Play, so Play Protect may offer to scan it, or warn that it doesn't know the app: scanning is fine, and its More details link offers to install anyway.
+
+From 1.4 on, Kiku is signed with its own key. Earlier APKs were signed with a developer test key, which Play Protect treats as suspicious, and which also means 1.4 can't update them: uninstall Kiku 1.3 first. That deletes its playlists, Liked songs and the Online account it created; songs in `Music/Kiku` and lyrics in `Documents/Kiku` stay.
+
 ## On iPhone
 
 The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with the same features and Apple's real Liquid Glass on iOS 26. It needs iOS 17 or newer. A few things work differently, because iPhones work differently:
@@ -42,11 +48,15 @@ The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with
 
 The Windows version lives in [`windows/`](windows), built with Compose for Desktop in the same design as the Android app. It has your library, playlists and Liked songs, lyrics, the visualizers, the equalizer and loudness boost, and the Online page.
 
+- **It keeps playing when you close it.** Closing the window leaves Kiku in the tray by the clock (Windows may tuck its icon under the arrow of hidden icons). Click the icon to bring Kiku back, or right-click it to play, pause, skip or quit. Opening Kiku again from the Start menu brings back the one that's running, rather than starting a second.
+- **Playlists of your own.** Give a playlist a picture and a description when you make it, or later with the pencil button or by clicking its cover. The share button copies the playlist as a list of songs to paste into any chat.
+- **Downloads at a glance.** The Downloads button on the Online page shows how many songs are on their way, and opens a list of everything downloading or downloaded, with progress, who it's waiting for, and a way to retry or find the file.
+- **Results in a sensible order.** Online results start with the best match for what you typed, so the song itself comes before remixes and live versions. Sort them by how many people share them, quality or speed instead from the dropdown.
 - **Your music folders.** Kiku plays what's in your Music folder and any other folders you add in Settings. It reads FLAC, MP3, AAC and M4A, Ogg, Opus, WAV and more, through FFmpeg.
 - **Deleting can be undone.** Deleting a song moves it to the Recycle Bin.
 - **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
-- **Keys.** Space plays and pauses, Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Double-click a song to play it, and right-click it for more.
-- **Installing.** Run `Kiku-1.3.1.exe`. It installs for your account only, with no administrator rights. The installer isn't signed, so Windows may warn that it's from an unknown publisher: choose More info, then Run anyway.
+- **Keys.** Space plays and pauses (except while you're typing), Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Double-click a song to play it, and right-click it for more.
+- **Installing.** Run `Kiku-1.4.0.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. The installer isn't signed with a paid certificate, so Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 
@@ -86,7 +96,9 @@ You need JDK 17 and the Android SDK (platform 35). The app runs on Android 9 and
 ./gradlew assembleRelease     # app/build/outputs/apk/release/Kiku-release.apk
 ```
 
-The release APK is signed with the debug key so it can be installed directly. Use your own keystore if you publish it to an app store.
+Official APKs are signed with Kiku's own key, which the build reads from a `keystore.properties` file kept off GitHub (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without that file the build signs with your local debug key, so anyone can still make an APK to install. Google Play Protect is wary of debug-signed apps, so sign with your own keystore if you hand your build to other people.
+
+Each version's changes are in the [changelog](CHANGELOG.md), and its installers are on the [releases page](../../releases).
 
 The iPhone version can only be compiled on a Mac, with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
@@ -104,7 +116,7 @@ The Windows version builds with the same JDK 17, on Windows:
 ./gradlew :windows:run                 # try it
 ./gradlew :windows:test                # its tests, including real decoding and playback
 KIKU_STANDIN=1 ./gradlew :windows:test # also Online end to end, against a stand-in network on this PC (needs Python)
-./gradlew :windows:packageReleaseExe   # windows/build/compose/binaries/main-release/exe/Kiku-1.3.1.exe
+./gradlew :windows:packageReleaseExe   # windows/build/compose/binaries/main-release/exe/Kiku-1.4.0.exe
 ```
 
 ## A personal project

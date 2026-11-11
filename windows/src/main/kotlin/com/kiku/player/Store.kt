@@ -42,6 +42,8 @@ object Store {
     /** Encrypted by Windows for this account: see Secrets. */
     var netPass = ""
     var shareOn = false
+    /** Whether Kiku has said once that closing the window leaves it playing in the tray. */
+    var toldAboutTray = false
 
     init {
         load()
@@ -57,11 +59,12 @@ object Store {
         netUser = json.optString("netUser")
         netPass = json.optString("netPass")
         shareOn = json.optBoolean("shareOn")
+        toldAboutTray = json.optBoolean("toldAboutTray")
         playlists = json.optJSONArray("playlists")?.let { array ->
             List(array.length()) { i ->
                 val p = array.getJSONObject(i)
                 val paths = p.getJSONArray("songs")
-                Playlist(p.getString("id"), p.getString("name"), List(paths.length()) { paths.getString(it) })
+                Playlist(p.getString("id"), p.getString("name"), List(paths.length()) { paths.getString(it) }, p.optString("description"), p.optString("cover"))
             }
         }.orEmpty()
     }
@@ -77,7 +80,8 @@ object Store {
             .put("netUser", netUser)
             .put("netPass", netPass)
             .put("shareOn", shareOn)
-            .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)) }))
+            .put("toldAboutTray", toldAboutTray)
+            .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))
         runCatching {
             file.parentFile?.mkdirs()
             val temp = File(file.path + ".new")
@@ -89,7 +93,8 @@ object Store {
 
 // ---------- Playlists and sorting ----------
 
-data class Playlist(val id: String, val name: String, val songPaths: List<String>)
+/** [cover] names a picture the person chose, kept by [Covers]; empty means the songs' own art makes the cover. */
+data class Playlist(val id: String, val name: String, val songPaths: List<String>, val description: String = "", val cover: String = "")
 
 const val LIKED_ID = "liked"
 
@@ -120,12 +125,16 @@ object UserLibrary {
         Store.save()
     }
 
-    fun create(name: String, songPaths: List<String> = emptyList()): Playlist =
-        Playlist(UUID.randomUUID().toString(), name, songPaths).also { changed(playlists + it) }
+    fun create(name: String, songPaths: List<String> = emptyList(), description: String = "", cover: String = ""): Playlist =
+        Playlist(UUID.randomUUID().toString(), name, songPaths, description, cover).also { changed(playlists + it) }
 
-    fun rename(id: String, name: String) = changed(playlists.map { if (it.id == id) it.copy(name = name) else it })
+    fun edit(id: String, name: String, description: String, cover: String) =
+        changed(playlists.map { if (it.id == id) it.copy(name = name, description = description, cover = cover) else it })
 
-    fun delete(id: String) = changed(playlists.filterNot { it.id == id })
+    fun delete(id: String) {
+        playlists.firstOrNull { it.id == id }?.let { Covers.delete(it.cover) }
+        changed(playlists.filterNot { it.id == id })
+    }
 
     fun toggleSong(id: String, path: String) = changed(
         playlists.map { if (it.id != id) it else it.copy(songPaths = if (path in it.songPaths) it.songPaths - path else it.songPaths + path) }
@@ -177,6 +186,15 @@ const val NO_GENRE = "Other"
 fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> = songs.groupBy { it.genre.ifEmpty { NO_GENRE }.lowercase() }.values
     .map { it.first().genre.ifEmpty { NO_GENRE } to it }
     .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == NO_GENRE }.thenBy(collator) { it.first })
+
+/** A playlist as plain text to paste into a message: its name, what it's about, and its songs in order. */
+fun shareText(playlist: Playlist, songs: List<Song>) = buildString {
+    appendLine(playlist.name)
+    if (playlist.description.isNotBlank()) appendLine(playlist.description.trim())
+    appendLine("${songCount(songs.size)} · ${totalLength(songs)}")
+    appendLine()
+    songs.forEachIndexed { i, song -> appendLine("${i + 1}. ${song.title} – ${song.artist}") }
+}.trimEnd()
 
 fun songCount(count: Int) = "$count ${if (count == 1) "song" else "songs"}"
 

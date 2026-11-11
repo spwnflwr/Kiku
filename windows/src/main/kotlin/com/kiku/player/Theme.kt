@@ -38,12 +38,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,6 +75,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -263,6 +270,36 @@ fun SearchField(query: String, placeholder: String, modifier: Modifier = Modifie
         }
         androidx.compose.animation.AnimatedVisibility(query.isNotEmpty(), enter = fadeIn() + scaleIn(initialScale = 0.6f), exit = fadeOut() + scaleOut(targetScale = 0.6f)) {
             Icon(Icons.Rounded.Close, "Clear search", Modifier.size(18.dp).bounceClick { onChange("") }, tint = Subtle)
+        }
+    }
+}
+
+/** An order to sort by, as one small dropdown, so the list starts sooner than under a row of chips. */
+@Composable
+fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.bounceClick { open = true }.height(44.dp).liquidGlass(RoundedCornerShape(14.dp)).padding(start = 12.dp, end = 6.dp)
+                .semantics { contentDescription = "Sort by ${label(selected)}" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label(selected), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Icon(Icons.Rounded.ArrowDropDown, null)
+        }
+        DropdownMenu(open, { open = false }, containerColor = SheetBg, shape = RoundedCornerShape(14.dp)) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(label(option), fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Normal) },
+                    trailingIcon = { if (option == selected) Icon(Icons.Rounded.Check, null, tint = Accent) },
+                    onClick = {
+                        open = false
+                        onPick(option)
+                    },
+                )
+            }
         }
     }
 }

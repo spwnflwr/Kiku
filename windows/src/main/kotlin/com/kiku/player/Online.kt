@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -101,9 +106,12 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
     var query by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf(ResultTab.Songs) }
     var openAlbumKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var order by rememberSaveable { mutableStateOf(ResultOrder.BestMatch) }
+    var showDownloads by remember { mutableStateOf(false) }
     val results = Soulseek.results
-    val songs = remember(results) { groupSongs(results) }
-    val losslessSongs = remember(results) { groupSongs(results.filter { it.lossless }) }
+    val searched = Soulseek.lastQuery
+    val songs = remember(results, order, searched) { rankSongs(groupSongs(results), searched, order) }
+    val losslessSongs = remember(results, order, searched) { rankSongs(groupSongs(results.filter { it.lossless }), searched, order) }
     val albums = remember(results) { groupAlbums(results) }
     val resultsList = rememberLazyListState()
     LaunchedEffect(request) {
@@ -122,71 +130,71 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
         label = "albumPage",
     ) { albumKey ->
         val openAlbum = albums.firstOrNull { it.key == albumKey }
-        LazyColumn(
-            Modifier.fillMaxSize().padding(horizontal = 12.dp),
-            state = if (albumKey == null) resultsList else rememberLazyListState(),
-            contentPadding = PaddingValues(bottom = bottomPadding + 16.dp),
-        ) {
-            item(contentType = "title") {
-                Row(Modifier.padding(start = 12.dp, top = 16.dp, end = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (openAlbum != null) {
-                        IconButton({ openAlbumKey = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                    } else {
-                        Icon(Icons.Rounded.Public, null, Modifier.padding(start = 8.dp, end = 8.dp).size(30.dp), tint = Accent)
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (openAlbum != null) "Album" else "Online", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
-                }
-            }
-            when {
-                Soulseek.account == null -> item(contentType = "signIn") { SignInCard(userName) }
-                openAlbum != null -> {
-                    item(contentType = "albumHeader") { AlbumHeader(openAlbum) }
-                    items(openAlbum.tracks, key = { it.key }, contentType = { "track" }) { TrackRow(it) }
-                }
-                else -> {
-                    item(contentType = "search") {
-                        SearchField(
-                            query, "Any song, artist or album", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
-                            onSubmit = {
-                                tab = ResultTab.Songs
-                                Soulseek.search(query)
-                            },
-                        ) { query = it }
-                    }
-                    item(contentType = "resultsHeader") { SearchHeader(songs.size, albums.size, losslessSongs.size, tab) { tab = it } }
-                    val shownKeys = results.mapTo(HashSet()) { it.key }
-                    val others = Soulseek.downloads.filter { it.result.key !in shownKeys && it.stage != Stage.Done }
-                    if (others.isNotEmpty()) {
-                        item(contentType = "section") { SectionTitle("Downloads") }
-                        items(others, key = { "active:" + it.result.key }, contentType = { "track" }) { TrackRow(it.result) }
-                    }
-                    if (Soulseek.lastQuery.isEmpty() && results.isEmpty() && others.isEmpty()) {
-                        item(contentType = "empty") {
-                            EmptyState("Search for any song, and download it straight into your library.", Icons.Rounded.Public)
+        val list = if (albumKey == null) resultsList else rememberLazyListState()
+        Box(Modifier.fillMaxSize()) {
+            ScrollsToTop(list)
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                state = list,
+                contentPadding = PaddingValues(bottom = bottomPadding + 16.dp),
+            ) {
+                item(contentType = "title") {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 16.dp, end = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (openAlbum != null) {
+                            IconButton({ openAlbumKey = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                        } else {
+                            Icon(Icons.Rounded.Public, null, Modifier.padding(start = 8.dp, end = 8.dp).size(30.dp), tint = Accent)
                         }
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (openAlbum != null) "Album" else "Online", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+                        Spacer(Modifier.weight(1f))
+                        if (Soulseek.account != null) DownloadsButton { showDownloads = true }
                     }
-                    if (tab == ResultTab.Albums && albums.isNotEmpty()) {
-                        items(albums.chunked(4), key = { it.first().key }, contentType = { "albums" }) { row ->
-                            Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                row.forEach { album -> AlbumCard(album, Modifier.weight(1f)) { openAlbumKey = album.key } }
-                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+                when {
+                    Soulseek.account == null -> item(contentType = "signIn") { SignInCard(userName) }
+                    openAlbum != null -> {
+                        item(contentType = "albumHeader") { AlbumHeader(openAlbum) }
+                        items(openAlbum.tracks, key = { it.key }, contentType = { "track" }) { TrackRow(it) }
+                    }
+                    else -> {
+                        item(contentType = "search") {
+                            SearchField(
+                                query, "Any song, artist or album", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
+                                onSubmit = {
+                                    tab = ResultTab.Songs
+                                    Soulseek.search(query)
+                                },
+                            ) { query = it }
+                        }
+                        item(contentType = "resultsHeader") {
+                            SearchHeader(songs.size, albums.size, losslessSongs.size, tab, order, onOrder = { order = it }) { tab = it }
+                        }
+                        if (Soulseek.lastQuery.isEmpty() && results.isEmpty()) {
+                            item(contentType = "empty") {
+                                EmptyState("Search for any song, and download it straight into your library.", Icons.Rounded.Public)
                             }
                         }
-                    } else {
-                        items(if (tab == ResultTab.Lossless) losslessSongs else songs, key = { it.key }, contentType = { "song" }) {
-                            SongCard(it, Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = null))
+                        if (tab == ResultTab.Albums && albums.isNotEmpty()) {
+                            items(albums.chunked(4), key = { it.first().key }, contentType = { "albums" }) { row ->
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    row.forEach { album -> AlbumCard(album, Modifier.weight(1f)) { openAlbumKey = album.key } }
+                                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        } else {
+                            items(if (tab == ResultTab.Lossless) losslessSongs else songs, key = { it.key }, contentType = { "song" }) {
+                                SongCard(it, Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = null))
+                            }
                         }
                     }
                 }
             }
+            VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottomPadding))
+            BackToTop(list, bottomPadding)
         }
     }
-}
-
-@Composable
-private fun SectionTitle(text: String) {
-    Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp))
+    if (showDownloads) DownloadsDialog { showDownloads = false }
 }
 
 /** A starting point for the name: letters from the person's own name and a few digits. They still choose it. */
@@ -254,7 +262,7 @@ private fun SignInCard(userName: String) {
 // ---------- Results header ----------
 
 @Composable
-private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, tab: ResultTab, onTab: (ResultTab) -> Unit) {
+private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, tab: ResultTab, order: ResultOrder, onOrder: (ResultOrder) -> Unit, onTab: (ResultTab) -> Unit) {
     val results = Soulseek.results
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp)) {
         if (Soulseek.lastQuery.isNotEmpty()) {
@@ -282,11 +290,14 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
         }
         if (songCount > 0) {
             Spacer(Modifier.height(12.dp))
-            // Scrolls on a narrow screen, so no chip gets squeezed until its number breaks.
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassChip("Songs", tab == ResultTab.Songs, songCount) { onTab(ResultTab.Songs) }
-                if (albumCount > 0) GlassChip("Albums", tab == ResultTab.Albums, albumCount) { onTab(ResultTab.Albums) }
-                if (losslessCount > 0) GlassChip("Lossless", tab == ResultTab.Lossless, losslessCount) { onTab(ResultTab.Lossless) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Scrolls on a narrow screen, so no chip gets squeezed until its number breaks.
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassChip("Songs", tab == ResultTab.Songs, songCount) { onTab(ResultTab.Songs) }
+                    if (albumCount > 0) GlassChip("Albums", tab == ResultTab.Albums, albumCount) { onTab(ResultTab.Albums) }
+                    if (losslessCount > 0) GlassChip("Lossless", tab == ResultTab.Lossless, losslessCount) { onTab(ResultTab.Lossless) }
+                }
+                if (tab != ResultTab.Albums) SortMenu(order, ResultOrder.entries, { it.label }, onOrder)
             }
             Spacer(Modifier.height(6.dp))
         }
@@ -510,6 +521,122 @@ private fun DownloadNote(result: SearchResult) {
         color = if (download.stage == Stage.Failed) Amber else Subtle,
         modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
     )
+}
+
+/** Opens the downloads panel. While songs are on their way it shows how many, and how far along they are together. */
+@Composable
+private fun DownloadsButton(onClick: () -> Unit) {
+    val going = Soulseek.downloads.filter { it.active }
+    val total = going.sumOf { it.total }
+    val fraction = if (total > 0) going.sumOf { it.received }.toFloat() / total else 0f
+    Row(
+        Modifier.bounceClick(onClick).height(44.dp).liquidGlass(RoundedCornerShape(14.dp)).padding(horizontal = 14.dp)
+            .semantics { contentDescription = if (going.isEmpty()) "Downloads" else "Downloads, ${going.size} on the way" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+            if (going.isNotEmpty()) {
+                CircularProgressIndicator(
+                    progress = { fraction }, modifier = Modifier.fillMaxSize(),
+                    color = Accent, strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = 0.14f),
+                )
+            }
+            Icon(Icons.Rounded.Download, null, Modifier.size(if (going.isEmpty()) 22.dp else 15.dp))
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("Downloads", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        if (going.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "${going.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+                modifier = Modifier.clip(CircleShape).background(Accent).padding(horizontal = 7.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+/** Every song downloading or downloaded since Kiku opened, newest first, with what each one is waiting for. */
+@Composable
+internal fun DownloadsDialog(onClose: () -> Unit) {
+    val downloads = Soulseek.downloads
+    val going = downloads.count { it.active }
+    val done = downloads.count { it.stage == Stage.Done }
+    Dialog(onDismissRequest = onClose) {
+        Column(Modifier.width(660.dp).heightIn(max = 700.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).padding(vertical = 22.dp)) {
+            Row(Modifier.padding(start = 24.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        listOfNotNull(
+                            "$going on the way".takeIf { going > 0 },
+                            "${songCount(done)} in your library".takeIf { done > 0 },
+                        ).joinToString("  ·  ").ifEmpty { "Nothing yet" },
+                        fontSize = 13.sp, color = Subtle,
+                    )
+                }
+                TextButton(onClose) { Text("Done", color = Accent, fontWeight = FontWeight.Bold) }
+            }
+            Spacer(Modifier.height(10.dp))
+            if (downloads.isEmpty()) {
+                EmptyState("Songs you download show up here, with how far along each one is.", Icons.Rounded.Download)
+            } else {
+                val list = rememberLazyListState()
+                Box {
+                    LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                        items(downloads.toList(), contentType = { "download" }) { DownloadRow(it) }
+                    }
+                    Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadRow(download: Download) {
+    val result = download.result
+    val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
+    val status = when (download.stage) {
+        Stage.Connecting -> download.note ?: "Asking ${result.uploader}…"
+        Stage.Queued -> download.note?.let { "$it at ${result.uploader}" } ?: "Waiting for ${result.uploader} to send it"
+        Stage.Downloading -> "%.1f of %.1f MB  ·  %d%%".format(download.received / 1_048_576f, download.total / 1_048_576f, (fraction * 100).toInt())
+        Stage.Done -> "In your library"
+        Stage.Failed -> download.note ?: "Couldn't download this one. Click to try again."
+    }
+    Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Cover("${result.artist} ${result.title}", "song", result.title, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(result.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${result.artist.ifEmpty { "Unknown artist" }}  ·  ${result.format}", fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    status, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = when (download.stage) {
+                        Stage.Done -> Accent
+                        Stage.Failed -> Amber
+                        else -> Color.White.copy(alpha = 0.75f)
+                    },
+                )
+            }
+            val saved = download.saved
+            if (download.stage == Stage.Done && saved != null) {
+                IconButton({ runCatching { ProcessBuilder("explorer.exe", "/select,", saved.path).start() } }) {
+                    Icon(Icons.Rounded.FolderOpen, "Show in folder", tint = Subtle)
+                }
+            } else {
+                DownloadControl(result)
+            }
+        }
+        if (download.stage == Stage.Downloading) {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(4.dp).clip(CircleShape),
+                color = Accent, trackColor = Color.White.copy(alpha = 0.1f), drawStopIndicator = {},
+            )
+        }
+    }
 }
 
 // ---------- Cover art ----------
