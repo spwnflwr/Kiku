@@ -1,0 +1,793 @@
+package com.kiku.player
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.PointerMatcher
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.onClick
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+import kotlinx.coroutines.delay
+import java.time.LocalTime
+import javax.swing.JFileChooser
+
+sealed interface Page {
+    data object Library : Page
+    data object Playlists : Page
+    data class Playlist(val id: String) : Page
+    data class Genre(val name: String) : Page
+}
+
+/** What's open, shared by everything that can change it. */
+object AppUi {
+    var page by mutableStateOf<Page>(Page.Library)
+    var showPlayer by mutableStateOf(false)
+    var notice by mutableStateOf<String?>(null)
+    var songToDelete by mutableStateOf<Song?>(null)
+    var songToFile by mutableStateOf<Song?>(null)
+    var showSettings by mutableStateOf(false)
+
+    fun open(next: Page) {
+        page = next
+        showPlayer = false
+    }
+}
+
+private val BarHeight = 92.dp
+
+@Composable
+fun MainScreen(name: String, onRename: () -> Unit) {
+    val songs = MusicLibrary.songs
+    val current = Player.current
+    val art = rememberArt(current, 512)
+    val artColor by animateColorAsState(art?.color ?: DefaultArtColor, tween(900), label = "artColor")
+    val glass = remember { HazeState() }
+    LaunchedEffect(Unit) { MusicLibrary.reload() }
+    LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) }
+    LaunchedEffect(current?.path) { current?.let { fetchLyrics(it) } } // saved even if the lyrics never open
+    LaunchedEffect(Player.problem) { Player.problem?.let { AppUi.notice = it } }
+    LaunchedEffect(AppUi.notice) {
+        if (AppUi.notice != null) {
+            delay(2600)
+            AppUi.notice = null
+            Player.problem = null
+        }
+    }
+    val bottom = if (current != null) BarHeight + 12.dp else 12.dp
+
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().haze(glass)) {
+            AppBackground(artColor)
+            Row(Modifier.fillMaxSize()) {
+                Sidebar(Modifier.padding(start = 12.dp, top = 12.dp, bottom = bottom))
+                AnimatedContent(AppUi.page, Modifier.weight(1f).fillMaxHeight(), transitionSpec = { pageTransition(forward = true) }, label = "page") { page ->
+                    when (page) {
+                        Page.Library -> LibraryPage(songs, name, bottom)
+                        Page.Playlists -> PlaylistsPage(songs.orEmpty(), bottom)
+                        is Page.Playlist -> PlaylistPage(page.id, songs.orEmpty(), bottom)
+                        is Page.Genre -> GenrePage(page.name, songs.orEmpty(), bottom)
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(
+            current != null && !AppUi.showPlayer,
+            Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+        ) {
+            current?.let { PlayerBar(it, art, artColor, glass) }
+        }
+        AnimatedVisibility(
+            AppUi.showPlayer && current != null,
+            enter = slideInVertically(tween(550, easing = PageEasing)) { it },
+            exit = slideOutVertically(tween(350)) { it },
+        ) {
+            current?.let { NowPlayingScreen(it, art, artColor) }
+        }
+        AnimatedVisibility(AppUi.notice != null, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 8.dp), enter = fadeIn(), exit = fadeOut()) {
+            Row(
+                Modifier.liquidGlass(RoundedCornerShape(14.dp), tint = Color(0xF21B1B20)).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp), tint = Accent)
+                Spacer(Modifier.width(8.dp))
+                Text(AppUi.notice.orEmpty(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+    AppUi.songToDelete?.let { DeleteDialog(it) }
+    AppUi.songToFile?.let { AddToPlaylistDialog(it) }
+    if (AppUi.showSettings) SettingsDialog(name, onRename)
+}
+
+// ---------- Sidebar ----------
+
+@Composable
+private fun Sidebar(modifier: Modifier) {
+    val page = AppUi.page
+    Column(modifier.width(232.dp).fillMaxHeight().liquidGlass(RoundedCornerShape(22.dp)).padding(12.dp)) {
+        Row(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            LogoMark(Modifier.width(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Text("Kiku", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+        }
+        NavItem(Icons.Rounded.LibraryMusic, "Library", page == Page.Library) { AppUi.open(Page.Library) }
+        NavItem(Icons.AutoMirrored.Rounded.QueueMusic, "Playlists", page == Page.Playlists) { AppUi.open(Page.Playlists) }
+        NavItem(Icons.Rounded.Favorite, "Liked songs", page == Page.Playlist(LIKED_ID)) { AppUi.open(Page.Playlist(LIKED_ID)) }
+        Text("YOUR PLAYLISTS", fontSize = 11.sp, letterSpacing = 1.2.sp, color = Subtle, modifier = Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp))
+        LazyColumn(Modifier.weight(1f)) {
+            items(UserLibrary.playlists.filter { it.id != LIKED_ID }, key = { it.id }) { playlist ->
+                NavItem(Icons.AutoMirrored.Rounded.QueueMusic, playlist.name, page == Page.Playlist(playlist.id), small = true) {
+                    AppUi.open(Page.Playlist(playlist.id))
+                }
+            }
+        }
+        NavItem(Icons.Rounded.Settings, "Settings", false) { AppUi.showSettings = true }
+    }
+}
+
+@Composable
+private fun NavItem(icon: ImageVector, label: String, selected: Boolean, small: Boolean = false, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Accent.copy(alpha = 0.16f) else if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+            .hoverable(hover).pointerHoverIcon(PointerIcon.Hand)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = if (small) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(if (small) 18.dp else 22.dp), tint = if (selected) Accent else Color.White.copy(alpha = 0.8f))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label, fontSize = if (small) 14.sp else 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Accent else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+// ---------- Pages ----------
+
+@Composable
+private fun LibraryPage(songs: List<Song>?, name: String, bottom: Dp) {
+    val greeting = remember {
+        when (LocalTime.now().hour) {
+            in 5..11 -> "Good morning"
+            in 12..17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
+    SongListPage(
+        songs.orEmpty(), songs == null, null, bottom,
+        emptyText = "No music found yet.\nKiku looks in your Music folder. You can add more folders in Settings.",
+    ) {
+        item {
+            Column(Modifier.padding(start = 28.dp, top = 30.dp, bottom = 8.dp)) {
+                Text("$greeting, $name", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (songs == null) "Looking through your music…" else "${songCount(songs.size)} on this PC", color = Subtle, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsPage(all: List<Song>, bottom: Dp) {
+    var creating by remember { mutableStateOf(false) }
+    val genres = remember(all) { genreGroups(all).takeIf { it.size > 1 }.orEmpty() }
+    val list = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 30.dp, bottom = bottom)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Playlists", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp, modifier = Modifier.weight(1f))
+                    PillButton("New playlist", Icons.Rounded.Add, Accent, Color.Black) { creating = true }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+            val playlists = UserLibrary.playlists
+            if (playlists.isEmpty()) {
+                item { EmptyState("Make a playlist, or like a song with the heart in the player.", Icons.AutoMirrored.Rounded.QueueMusic) }
+            }
+            cardGrid(playlists.map { Triple(it.name, songsIn(it, all), Page.Playlist(it.id)) })
+            if (genres.isNotEmpty()) {
+                item { Text("By genre", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp, bottom = 12.dp)) }
+                cardGrid(genres.map { (genre, songs) -> Triple(genre, songs, Page.Genre(genre)) })
+            }
+        }
+        VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
+    }
+    if (creating) NameDialog("New playlist", "", "Create", onDismiss = { creating = false }) {
+        creating = false
+        AppUi.open(Page.Playlist(UserLibrary.create(it).id))
+    }
+}
+
+/** Covers in rows of four, like an album shelf. */
+private fun LazyListScope.cardGrid(cards: List<Triple<String, List<Song>, Page>>) {
+    items(cards.chunked(4)) { row ->
+        Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            row.forEach { (name, songs, page) -> CollectionCard(name, songs, Modifier.weight(1f)) { AppUi.open(page) } }
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, onOpen: () -> Unit) {
+    Column(modifier.bounceClick(onOpen).liquidGlass(RoundedCornerShape(20.dp)).padding(12.dp)) {
+        PlaylistCover(songs, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)))
+        Spacer(Modifier.height(10.dp))
+        Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(songCount(songs.size), fontSize = 13.sp, color = Subtle)
+    }
+}
+
+/** A square cover: four songs' art as a mosaic once there are enough, otherwise the first song's. */
+@Composable
+fun PlaylistCover(songs: List<Song>, modifier: Modifier) {
+    Box(modifier.aspectRatio(1f)) {
+        if (songs.size >= 4) {
+            Column(Modifier.fillMaxSize()) {
+                for (rowStart in listOf(0, 2)) {
+                    Row(Modifier.weight(1f)) {
+                        for (i in rowStart..rowStart + 1) ArtImage(rememberArt(songs[i], 200), Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+            }
+        } else {
+            ArtImage(rememberArt(songs.firstOrNull(), 400), Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
+    val playlist = UserLibrary.playlists.firstOrNull { it.id == id } ?: Playlist(LIKED_ID, "Liked songs", emptyList()).takeIf { id == LIKED_ID }
+    if (playlist == null) {
+        LaunchedEffect(Unit) { AppUi.open(Page.Playlists) } // deleted while open
+        return
+    }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    val songs = songsIn(playlist, all)
+    SongListPage(
+        songs, false, playlist, bottom,
+        emptyText = if (id == LIKED_ID) "Songs you like show up here.\nTap the heart in the player to like one." else "This playlist is empty.\nAdd some songs to fill it.",
+    ) {
+        item {
+            CollectionHeader(if (id == LIKED_ID) "PLAYLIST" else "PLAYLIST", playlist.name, songs) {
+                PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(songs, 0) }
+                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(songs, 0, shuffled = true) }
+                if (id != LIKED_ID) {
+                    GlassPill("Add songs", Icons.Rounded.Add) { picking = true }
+                    RoundButton(Icons.Rounded.Edit, "Rename playlist", 44) { renaming = true }
+                    RoundButton(Icons.Rounded.Delete, "Delete playlist", 44) { deleting = true }
+                }
+            }
+        }
+    }
+    if (renaming) NameDialog("Rename playlist", playlist.name, "Save", onDismiss = { renaming = false }) {
+        renaming = false
+        UserLibrary.rename(id, it)
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            containerColor = SheetBg,
+            title = { Text("Delete this playlist?", fontWeight = FontWeight.Bold) },
+            text = { Text("“${playlist.name}” will be deleted. The songs stay on your PC.") },
+            confirmButton = {
+                TextButton({
+                    deleting = false
+                    UserLibrary.delete(id)
+                    AppUi.open(Page.Playlists)
+                }) { Text("Delete", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton({ deleting = false }) { Text("Keep it") } },
+        )
+    }
+    if (picking) SongPickerDialog(playlist, all) { picking = false }
+}
+
+@Composable
+private fun GenrePage(genre: String, all: List<Song>, bottom: Dp) {
+    val songs = all.filter { it.genre.ifEmpty { NO_GENRE }.equals(genre, ignoreCase = true) }
+    SongListPage(songs, false, null, bottom, emptyText = "No songs left in this genre.") {
+        item {
+            CollectionHeader("GENRE", genre, songs) {
+                PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(songs, 0) }
+                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(songs, 0, shuffled = true) }
+            }
+        }
+    }
+}
+
+/** The top of an open playlist or genre: a big cover tinted by its first song, and how long it all lasts. */
+@Composable
+private fun CollectionHeader(kind: String, title: String, songs: List<Song>, actions: @Composable () -> Unit) {
+    val tint = rememberArt(songs.firstOrNull(), 200)?.color ?: DefaultArtColor
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.45f), Color.Transparent)))) {
+        Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 36.dp, bottom = 18.dp), verticalAlignment = Alignment.Bottom) {
+            PlaylistCover(songs, Modifier.size(200.dp).shadow(24.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)))
+            Spacer(Modifier.width(26.dp))
+            Column {
+                Text(kind, fontSize = 12.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.8f))
+                Text(title, fontSize = 46.sp, lineHeight = 52.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (songs.isEmpty()) "No songs yet" else "${songCount(songs.size)} · ${totalLength(songs)}", fontSize = 14.sp, color = Color.White.copy(alpha = 0.75f))
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+            }
+        }
+    }
+}
+
+// ---------- Song lists ----------
+
+/** A searchable, sortable list of songs, under whatever [header] the page puts on top. */
+@Composable
+private fun SongListPage(
+    songs: List<Song>,
+    loading: Boolean,
+    playlist: Playlist?,
+    bottom: Dp,
+    emptyText: String,
+    header: LazyListScope.() -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<String?>(null) }
+    val order = UserLibrary.sortOrder
+    val search = query.trim()
+    val shown = remember(songs, search, order, playlist) {
+        val matching = songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }
+        if (playlist != null && order == SortOrder.TitleAz && search.isEmpty()) matching else sortSongs(matching, order)
+    }
+    val byDate = order == SortOrder.Newest || order == SortOrder.Oldest
+    val grouped = order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1
+    val list = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
+            header()
+            item {
+                Row(Modifier.padding(horizontal = 28.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (playlist == null) {
+                        PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { if (shown.isNotEmpty()) Player.play(shown, 0) }
+                        Spacer(Modifier.width(10.dp))
+                        GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true) }
+                        Spacer(Modifier.width(14.dp))
+                    }
+                    SearchField(query, "Search songs, artists, albums", Modifier.width(320.dp)) { query = it }
+                    Spacer(Modifier.weight(1f))
+                }
+                LazyRow(Modifier.padding(bottom = 8.dp), contentPadding = PaddingValues(horizontal = 28.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SortOrder.entries) { GlassChip(it.label, it == order) { UserLibrary.sortBy(it) } }
+                }
+                Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 6.dp, bottom = 6.dp)) {
+                    Text("#", fontSize = 12.sp, color = Subtle, modifier = Modifier.width(36.dp))
+                    Spacer(Modifier.width(58.dp)) // the cover and its gap, as in each row
+                    Text("TITLE", fontSize = 12.sp, letterSpacing = 1.sp, color = Subtle, modifier = Modifier.weight(2f))
+                    Text("ALBUM", fontSize = 12.sp, letterSpacing = 1.sp, color = Subtle, modifier = Modifier.weight(1.3f))
+                    Text(if (byDate) "ADDED" else "LENGTH", fontSize = 12.sp, letterSpacing = 1.sp, color = Subtle, textAlign = TextAlign.End, modifier = Modifier.width(110.dp))
+                    Spacer(Modifier.width(48.dp))
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 28.dp), color = Color.White.copy(alpha = 0.08f))
+            }
+            when {
+                loading -> Unit
+                shown.isEmpty() -> item { EmptyState(if (search.isNotEmpty()) "Nothing matches “$query”" else emptyText, Icons.Rounded.LibraryMusic) }
+                else -> itemsIndexed(shown, key = { _, s -> s.path }) { i, song ->
+                    Column(Modifier.animateItem()) {
+                        if (grouped && (i == 0 || !shown[i - 1].genre.equals(song.genre, ignoreCase = true))) {
+                            Text(song.genre.ifEmpty { NO_GENRE }, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 4.dp))
+                        }
+                        SongRow(
+                            song, i + 1, if (byDate) formatDate(song.dateAdded) else formatTime(song.durationMs), playlist,
+                            selected = selected == song.path,
+                            onSelect = { selected = song.path },
+                        ) { Player.play(shown, i) }
+                    }
+                }
+            }
+        }
+        VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
+    }
+}
+
+// A paused song's row still shows which one it is, without looking like a glitch.
+private val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?, selected: Boolean, onSelect: () -> Unit, onPlay: () -> Unit) {
+    val isCurrent = Player.current?.path == song.path
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    var menu by remember { mutableStateOf(false) }
+    val art = rememberArt(song, 120)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.1f) else if (hovered) Color.White.copy(alpha = 0.05f) else Color.Transparent)
+            .hoverable(hover)
+            .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary)) { menu = true }
+            .combinedClickable(onClick = onSelect, onDoubleClick = onPlay)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(36.dp), contentAlignment = Alignment.CenterStart) {
+            when {
+                hovered -> Icon(Icons.Rounded.PlayArrow, "Play ${song.title}", Modifier.size(22.dp).bounceClick(onPlay))
+                isCurrent -> SpectrumBars(Modifier.size(16.dp), bars = 4, brush = SolidColor(Accent), rest = { RestBars[it] })
+                else -> Text("$number", fontSize = 14.sp, color = Subtle)
+            }
+        }
+        ArtImage(art, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), live = isCurrent)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(2f)) {
+            Text(song.title, color = if (isCurrent) Accent else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.artist, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(song.album, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.3f).padding(end = 12.dp))
+        Text(detail, color = Subtle, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.width(110.dp))
+        Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
+            Icon(Icons.Rounded.MoreHoriz, "More options for ${song.title}", Modifier.size(22.dp).bounceClick { menu = true }, tint = if (hovered || menu) Color.White else Subtle)
+            SongMenu(song, playlist, menu, onPlay) { menu = false }
+        }
+    }
+}
+
+@Composable
+private fun SongMenu(song: Song, playlist: Playlist?, open: Boolean, onPlay: () -> Unit, onClose: () -> Unit) {
+    DropdownMenu(open, onClose, containerColor = SheetBg, shape = RoundedCornerShape(14.dp)) {
+        MenuItem(Icons.Rounded.PlayArrow, "Play", onClose = onClose, action = onPlay)
+        val liked = UserLibrary.isLiked(song)
+        MenuItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Remove from Liked songs" else "Like", onClose = onClose) {
+            UserLibrary.toggleLiked(song)
+        }
+        MenuItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist…", onClose = onClose) { AppUi.songToFile = song }
+        if (playlist != null) {
+            MenuItem(Icons.Rounded.RemoveCircleOutline, "Remove from this playlist", onClose = onClose) {
+                UserLibrary.toggleSong(playlist.id, song.path)
+                AppUi.notice = "Removed from ${playlist.name}"
+            }
+        }
+        MenuItem(Icons.Rounded.FolderOpen, "Show in folder", onClose = onClose) {
+            runCatching { ProcessBuilder("explorer.exe", "/select,", song.path).start() }
+        }
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+        MenuItem(Icons.Rounded.Delete, "Delete from this PC", Danger, onClose) { AppUi.songToDelete = song }
+    }
+}
+
+@Composable
+private fun MenuItem(icon: ImageVector, label: String, tint: Color = Color.White, onClose: () -> Unit, action: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, color = tint) },
+        leadingIcon = { Icon(icon, null, tint = tint) },
+        onClick = {
+            onClose()
+            action()
+        },
+    )
+}
+
+// ---------- Dialogs ----------
+
+@Composable
+private fun DeleteDialog(song: Song) {
+    val art = rememberArt(song, 240)
+    Dialog(onDismissRequest = { AppUi.songToDelete = null }) {
+        Column(
+            Modifier.width(400.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg)
+                .background(Brush.verticalGradient(listOf((art?.color ?: DefaultArtColor).copy(alpha = 0.3f), Color.Transparent)))
+                .padding(26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            ArtImage(art, Modifier.size(110.dp).shadow(18.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)))
+            Spacer(Modifier.height(16.dp))
+            Text("Delete this song?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "“${song.title}” will be moved to the Recycle Bin, so you can still get it back from there.",
+                color = Subtle, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPill("Keep it", Icons.Rounded.RemoveCircleOutline, Modifier.weight(1f)) { AppUi.songToDelete = null }
+                PillButton("Delete", Icons.Rounded.Delete, Danger, Color.White, Modifier.weight(1f)) {
+                    AppUi.songToDelete = null
+                    AppUi.notice = if (MusicLibrary.delete(song)) "Moved “${song.title}” to the Recycle Bin" else "Couldn't delete this song"
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddToPlaylistDialog(song: Song) {
+    var creating by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = { AppUi.songToFile = null }) {
+        Column(Modifier.width(360.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).padding(vertical = 18.dp)) {
+            Text("Add to playlist", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 22.dp, bottom = 8.dp))
+            MenuLine(Icons.Rounded.Add, "New playlist", Accent) { creating = true }
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(UserLibrary.playlists.filter { it.id != LIKED_ID }, key = { it.id }) { playlist ->
+                    val added = song.path in playlist.songPaths
+                    MenuLine(if (added) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.QueueMusic, playlist.name, if (added) Accent else Color.White) {
+                        UserLibrary.toggleSong(playlist.id, song.path)
+                    }
+                }
+            }
+        }
+    }
+    if (creating) NameDialog("New playlist", "", "Create", onDismiss = { creating = false }) {
+        creating = false
+        UserLibrary.create(it, listOf(song.path))
+        AppUi.songToFile = null
+        AppUi.notice = "Added to $it"
+    }
+}
+
+@Composable
+private fun MenuLine(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Row(
+        Modifier.fillMaxWidth().background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+            .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint)
+        Spacer(Modifier.width(16.dp))
+        Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SheetBg,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            Box(Modifier.fillMaxWidth().height(48.dp).liquidGlass(RoundedCornerShape(12.dp)).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+                if (name.isEmpty()) Text("Playlist name", color = Subtle)
+                BasicTextField(name, { name = it.take(60) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Accent), modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton({ if (name.isNotBlank()) onDone(name.trim()) }) { Text(confirm, color = Accent, fontWeight = FontWeight.Bold) } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun SongPickerDialog(playlist: Playlist, all: List<Song>, onClose: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val current = UserLibrary.playlists.firstOrNull { it.id == playlist.id } ?: playlist
+    val shown = remember(all, query) {
+        sortSongs(all.filter { s -> query.isBlank() || listOf(s.title, s.artist, s.album).any { it.contains(query.trim(), ignoreCase = true) } }, SortOrder.TitleAz)
+    }
+    Dialog(onDismissRequest = onClose) {
+        Column(Modifier.width(520.dp).heightIn(max = 640.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).padding(vertical = 18.dp)) {
+            Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Add songs to ${playlist.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(onClose) { Text("Done", color = Accent, fontWeight = FontWeight.Bold) }
+            }
+            SearchField(query, "Find a song", Modifier.padding(horizontal = 22.dp, vertical = 10.dp).fillMaxWidth()) { query = it }
+            LazyColumn {
+                items(shown, key = { it.path }) { song ->
+                    val added = song.path in current.songPaths
+                    Row(
+                        Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand).clickable { UserLibrary.toggleSong(playlist.id, song.path) }
+                            .padding(horizontal = 22.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ArtImage(rememberArt(song, 120), Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(song.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artist, fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(if (added) Icons.Rounded.CheckCircle else Icons.Rounded.Add, if (added) "In this playlist" else "Add to this playlist", tint = if (added) Accent else Subtle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDialog(name: String, onRename: () -> Unit) {
+    var folders by remember { mutableStateOf(Store.folders) }
+    var reading by remember { mutableStateOf(false) }
+    var about by remember { mutableStateOf(false) }
+    fun close() {
+        AppUi.showSettings = false
+    }
+    Dialog(onDismissRequest = ::close) {
+        Column(Modifier.width(520.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).padding(vertical = 18.dp)) {
+            Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 22.dp, bottom = 8.dp))
+            MenuLine(Icons.Rounded.Person, "Your name: $name") {
+                close()
+                onRename()
+            }
+            Text("MUSIC FOLDERS", fontSize = 11.sp, letterSpacing = 1.2.sp, color = Subtle, modifier = Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp))
+            Text(Folders.music.path, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+            folders.forEach { folder ->
+                Row(Modifier.padding(horizontal = 22.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(folder, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton({
+                        folders = folders - folder
+                        Store.folders = folders
+                        Store.save()
+                        MusicLibrary.reload()
+                    }) { Text("Remove", color = Danger) }
+                }
+            }
+            MenuLine(Icons.Rounded.Add, "Add a music folder", Accent) {
+                val chooser = JFileChooser(Folders.music).apply {
+                    fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                    dialogTitle = "Choose a folder with music in it"
+                }
+                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                    val path = chooser.selectedFile.absolutePath
+                    if (path !in folders) {
+                        folders = folders + path
+                        Store.folders = folders
+                        Store.save()
+                        MusicLibrary.reload()
+                    }
+                }
+            }
+            MenuLine(Icons.Rounded.Refresh, "Look for new music now") {
+                MusicLibrary.reload()
+                AppUi.notice = "Looking for new music"
+            }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.08f))
+            MenuLine(Icons.Rounded.Category, "Terms and privacy") { reading = true }
+            MenuLine(Icons.Rounded.Info, "About Kiku") { about = true }
+        }
+    }
+    if (reading) TermsDialog { reading = false }
+    if (about) {
+        AlertDialog(
+            onDismissRequest = { about = false },
+            containerColor = SheetBg,
+            icon = { LogoMark(Modifier.width(48.dp)) },
+            title = { Text("Kiku", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Made by hannya-man\n\n" +
+                        "A personal project: free, open source under the MIT License, and offered as is, with no warranty.\n\n" +
+                        "Lyrics come from LRCLIB and are saved in Documents\\Kiku\\Lyrics.\n\n" +
+                        "Plays audio with FFmpeg, used under the LGPL 2.1.",
+                    textAlign = TextAlign.Center,
+                )
+            },
+            confirmButton = { TextButton({ about = false }) { Text("Close") } },
+        )
+    }
+}
+
+/** The same documents as in the repository, so what people read in the app can't drift from what's published. */
+@Composable
+fun TermsDialog(onClose: () -> Unit) {
+    val lines = remember {
+        listOf("TERMS.md", "PRIVACY.md").flatMap { name ->
+            Thread.currentThread().contextClassLoader.getResourceAsStream(name)?.bufferedReader()?.use { it.readLines() }.orEmpty()
+        }
+    }
+    Dialog(onDismissRequest = onClose) {
+        Box(Modifier.width(640.dp).heightIn(max = 720.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg)) {
+            val list = rememberLazyListState()
+            LazyColumn(state = list, contentPadding = PaddingValues(28.dp)) {
+                items(lines) { line ->
+                    when {
+                        line.startsWith("# ") -> Text(line.drop(2), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
+                        line.startsWith("## ") -> Text(line.drop(3), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                        line.startsWith("- ") -> Text("•  " + line.drop(2), color = Subtle, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(bottom = 6.dp))
+                        line.isNotBlank() -> Text(line, color = Subtle, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClose) { Text("Close", color = Accent, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+            VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+        }
+    }
+}

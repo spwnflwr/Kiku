@@ -1,0 +1,273 @@
+package com.kiku.player
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeChild
+
+val Bg = Color(0xFF0D0D0F) // the logo's panel colour
+val Accent = Color(0xFF1ED760)
+val Subtle = Color(0xFFA7A7AD)
+val Danger = Color(0xFFE5484D)
+val SheetBg = Color(0xFF1A1A20)
+
+fun Color.darken(f: Float) = lerp(this, Color.Black, f)
+
+private val Rim = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.55f),
+    0.4f to Color.White.copy(alpha = 0.08f),
+    0.7f to Color.White.copy(alpha = 0.05f),
+    1f to Color.White.copy(alpha = 0.3f),
+)
+private val Sheen = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.16f),
+    0.45f to Color.Transparent,
+    0.85f to Color.Transparent,
+    1f to Color.White.copy(alpha = 0.06f),
+)
+
+/**
+ * Liquid glass: a see-through surface with a bright rim and a soft sheen along its top, so it reads as curved glass
+ * catching the light. Given a [state] it also blurs what's behind it.
+ */
+fun Modifier.liquidGlass(shape: Shape, state: HazeState? = null, tint: Color = Color.White.copy(alpha = 0.07f)): Modifier =
+    clip(shape)
+        .then(
+            if (state == null) Modifier.background(tint)
+            else Modifier.hazeChild(state, HazeStyle(backgroundColor = Bg, tints = listOf(HazeTint(tint)), blurRadius = 28.dp, noiseFactor = 0.05f))
+        )
+        .drawBehind { drawRect(Sheen) }
+        .border(1.dp, Rim, shape)
+
+/** Apple-style squish on press instead of a ripple, and the hand pointer a desktop expects. */
+@Composable
+fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val hovered by source.collectIsHoveredAsState()
+    val scale by animateFloatAsState(if (pressed) 0.93f else if (hovered) 1.03f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
+    return this
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .pointerHoverIcon(PointerIcon.Hand)
+        .clickable(interactionSource = source, indication = null, onClick = onClick)
+}
+
+@Composable
+fun PillButton(label: String, icon: ImageVector, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.bounceClick(onClick).height(44.dp).clip(RoundedCornerShape(14.dp)).background(bg).padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = fg)
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    }
+}
+
+@Composable
+fun GlassPill(label: String, icon: ImageVector, modifier: Modifier = Modifier, state: HazeState? = null, onClick: () -> Unit) {
+    Row(
+        modifier.bounceClick(onClick).height(44.dp).liquidGlass(RoundedCornerShape(14.dp), state).padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    }
+}
+
+@Composable
+fun GlassChip(label: String, selected: Boolean, count: Int? = null, onClick: () -> Unit) {
+    val on by animateFloatAsState(if (selected) 1f else 0f, tween(220), label = "chip")
+    Row(
+        Modifier.bounceClick(onClick).height(36.dp)
+            .liquidGlass(RoundedCornerShape(12.dp))
+            .drawBehind { drawRect(Accent.copy(alpha = on)) }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = lerp(Color.White, Color.Black, on), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        if (count != null) {
+            Spacer(Modifier.width(6.dp))
+            Text("$count", color = lerp(Subtle, Color.Black.copy(alpha = 0.6f), on), fontSize = 12.sp)
+        }
+    }
+}
+
+/** A round glass button with an icon, for the player's controls. */
+@Composable
+fun RoundButton(icon: ImageVector, label: String, size: Int = 40, tint: Color = Color.White, glass: HazeState? = null, onClick: () -> Unit) {
+    Box(
+        Modifier.size(size.dp).bounceClick(onClick).liquidGlass(RoundedCornerShape(50), glass),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, Modifier.size((size * 0.55f).dp), tint = tint) }
+}
+
+@Composable
+fun PlayPauseIcon(isPlaying: Boolean, modifier: Modifier = Modifier, tint: Color = Color.White) {
+    AnimatedContent(
+        isPlaying,
+        transitionSpec = { (scaleIn(initialScale = 0.6f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.6f) + fadeOut()) },
+        label = "playPause",
+    ) { playing ->
+        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", modifier, tint = tint)
+    }
+}
+
+/** The cover, or when a song has none: a live visualizer if it's the song playing ([live]), otherwise a music note. */
+@Composable
+fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
+    Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
+        when {
+            a != null -> Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            live -> SpectrumArt(Modifier.fillMaxSize())
+            else -> Box(
+                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B3552), Color(0xFF17161C)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.fillMaxSize(0.42f))
+            }
+        }
+    }
+}
+
+val PageEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+
+/** How one page hands over to the next: a quick fade, and a small slide that shows which way you went. */
+fun pageTransition(forward: Boolean): ContentTransform {
+    val way = if (forward) 1 else -1
+    return (fadeIn(tween(220, delayMillis = 90)) + slideInHorizontally(tween(360, easing = PageEasing)) { way * it / 12 }) togetherWith
+        (fadeOut(tween(90)) + slideOutHorizontally(tween(360, easing = PageEasing)) { -way * it / 12 })
+}
+
+/** When the song changes, its name slides and fades across instead of snapping. */
+@Composable
+fun SongChange(song: Song, modifier: Modifier = Modifier, content: @Composable (Song) -> Unit) {
+    AnimatedContent(
+        song,
+        modifier,
+        transitionSpec = {
+            (fadeIn(tween(300, delayMillis = 80)) + slideInVertically(tween(380, easing = PageEasing)) { it / 3 }) togetherWith
+                (fadeOut(tween(140)) + slideOutVertically(tween(260)) { -it / 3 })
+        },
+        contentAlignment = Alignment.CenterStart,
+        label = "songChange",
+        contentKey = { it.path },
+    ) { content(it) }
+}
+
+@Composable
+fun SearchField(query: String, placeholder: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+    Row(
+        modifier.height(44.dp).liquidGlass(RoundedCornerShape(14.dp)).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Search, null, tint = Subtle, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f)) {
+            if (query.isEmpty()) Text(placeholder, color = Subtle, fontSize = 14.sp)
+            BasicTextField(
+                query, onChange,
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                cursorBrush = SolidColor(Accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Icon(Icons.Rounded.Close, "Clear search", Modifier.size(18.dp).bounceClick { onChange("") }, tint = Subtle)
+        }
+    }
+}
+
+@Composable
+fun EmptyState(message: String, icon: ImageVector) {
+    Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = Subtle, modifier = Modifier.size(56.dp))
+        Spacer(Modifier.height(16.dp))
+        Text(message, color = Subtle, textAlign = TextAlign.Center, fontSize = 15.sp)
+    }
+}
+
+/** The colour of what's playing washes down from the top, and swells with the bass. */
+@Composable
+fun AppBackground(color: Color) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to color.darken(0.35f), 0.55f to Bg)))
+    Canvas(Modifier.fillMaxSize()) {
+        val beat = Spectrum.bass()
+        if (beat > 0.02f) {
+            val hub = androidx.compose.ui.geometry.Offset(size.width / 2, 0f)
+            val radius = size.width * (0.5f + 0.3f * beat)
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.5f * beat), Color.Transparent), hub, radius), radius, hub)
+        }
+    }
+}

@@ -5,6 +5,7 @@ local.properties
 *.iml
 .kotlin/
 *.apk
+/Kiku-*.exe
 
 # Signing material must never be committed.
 *.jks

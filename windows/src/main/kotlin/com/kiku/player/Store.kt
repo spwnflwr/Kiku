@@ -1,0 +1,183 @@
+package com.kiku.player
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.sun.jna.platform.win32.KnownFolders
+import com.sun.jna.platform.win32.Shell32Util
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.text.Collator
+import java.text.DateFormat
+import java.util.Date
+import java.util.UUID
+
+/** Windows' own folders, wherever the person moved them (OneDrive often takes Music and Documents). */
+object Folders {
+    private fun known(id: com.sun.jna.platform.win32.Guid.GUID, fallback: String) =
+        runCatching { File(Shell32Util.getKnownFolderPath(id)) }.getOrNull() ?: File(System.getProperty("user.home"), fallback)
+
+    // The kiku.* properties let tests and screenshots use folders of their own, never the person's.
+    val music: File by lazy { System.getProperty("kiku.music")?.let(::File) ?: known(KnownFolders.FOLDERID_Music, "Music") }
+    val documents: File by lazy { System.getProperty("kiku.documents")?.let(::File) ?: known(KnownFolders.FOLDERID_Documents, "Documents") }
+    /** Kiku's own settings, which never leave this PC. */
+    val data: File by lazy {
+        (System.getProperty("kiku.data")?.let(::File) ?: File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Kiku")).apply { mkdirs() }
+    }
+}
+
+/** Settings and everything the person organises, kept as one small JSON file. A test can point it elsewhere. */
+object Store {
+    var file = File(Folders.data, "kiku.json")
+    var name = ""
+    var termsAccepted = false
+    var sort = SortOrder.TitleAz
+    var eq = emptyList<Float>()
+    var folders = emptyList<String>()
+    var playlists = emptyList<Playlist>()
+
+    init {
+        load()
+    }
+
+    fun load() {
+        val json = runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() }
+        name = json.optString("name")
+        termsAccepted = json.optBoolean("termsAccepted")
+        sort = SortOrder.entries.firstOrNull { it.name == json.optString("sort") } ?: SortOrder.TitleAz
+        eq = json.optJSONArray("eq")?.let { array -> List(array.length()) { array.getDouble(it).toFloat() } }.orEmpty()
+        folders = json.optJSONArray("folders")?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
+        playlists = json.optJSONArray("playlists")?.let { array ->
+            List(array.length()) { i ->
+                val p = array.getJSONObject(i)
+                val paths = p.getJSONArray("songs")
+                Playlist(p.getString("id"), p.getString("name"), List(paths.length()) { paths.getString(it) })
+            }
+        }.orEmpty()
+    }
+
+    /** Written to a new file then swapped in, so a crash mid-save can't lose the playlists. */
+    fun save() {
+        val json = JSONObject()
+            .put("name", name)
+            .put("termsAccepted", termsAccepted)
+            .put("sort", sort.name)
+            .put("eq", JSONArray(eq.map { it.toDouble() }))
+            .put("folders", JSONArray(folders))
+            .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)) }))
+        runCatching {
+            file.parentFile?.mkdirs()
+            val temp = File(file.path + ".new")
+            temp.writeText(json.toString(1))
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }
+    }
+}
+
+// ---------- Playlists and sorting ----------
+
+data class Playlist(val id: String, val name: String, val songPaths: List<String>)
+
+const val LIKED_ID = "liked"
+
+enum class SortOrder(val label: String) {
+    TitleAz("A–Z"),
+    TitleZa("Z–A"),
+    Artist("Artist"),
+    Album("Album"),
+    Genre("Genre"),
+    Newest("Newest"),
+    Oldest("Oldest"),
+}
+
+/** What the person has organised. The music files themselves are never changed. */
+object UserLibrary {
+    var playlists by mutableStateOf(Store.playlists); private set
+    var sortOrder by mutableStateOf(Store.sort); private set
+
+    private fun changed(next: List<Playlist>) {
+        playlists = next
+        Store.playlists = next
+        Store.save()
+    }
+
+    fun sortBy(order: SortOrder) {
+        sortOrder = order
+        Store.sort = order
+        Store.save()
+    }
+
+    fun create(name: String, songPaths: List<String> = emptyList()): Playlist =
+        Playlist(UUID.randomUUID().toString(), name, songPaths).also { changed(playlists + it) }
+
+    fun rename(id: String, name: String) = changed(playlists.map { if (it.id == id) it.copy(name = name) else it })
+
+    fun delete(id: String) = changed(playlists.filterNot { it.id == id })
+
+    fun toggleSong(id: String, path: String) = changed(
+        playlists.map { if (it.id != id) it else it.copy(songPaths = if (path in it.songPaths) it.songPaths - path else it.songPaths + path) }
+    )
+
+    fun addSongs(id: String, paths: List<String>) = changed(
+        playlists.map { if (it.id != id) it else it.copy(songPaths = it.songPaths + paths.filterNot { p -> p in it.songPaths }) }
+    )
+
+    fun isLiked(song: Song) = playlists.firstOrNull { it.id == LIKED_ID }?.let { song.path in it.songPaths } == true
+
+    /** Liked songs is an ordinary playlist that appears with the first like, always first. */
+    fun toggleLiked(song: Song) {
+        if (playlists.none { it.id == LIKED_ID }) changed(listOf(Playlist(LIKED_ID, "Liked songs", emptyList())) + playlists)
+        toggleSong(LIKED_ID, song.path)
+    }
+
+    /** A deleted file takes its playlist entries with it, so a new file at that path starts clean. */
+    fun forget(song: Song) = changed(playlists.map { it.copy(songPaths = it.songPaths - song.path) })
+}
+
+fun songsIn(playlist: Playlist, all: List<Song>): List<Song> {
+    val byPath = all.associateBy { it.path }
+    return playlist.songPaths.mapNotNull { byPath[it] } // a file removed outside Kiku simply stops showing
+}
+
+// Ignores case and accents, and sorts letters the way the PC's language does.
+private val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+
+/** Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random. */
+fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
+    val byTitle = compareBy<Song, String>(collator) { it.title }
+    return songs.sortedWith(
+        when (order) {
+            SortOrder.TitleAz -> byTitle
+            SortOrder.TitleZa -> compareByDescending<Song, String>(collator) { it.title }
+            SortOrder.Artist -> compareBy<Song> { it.artist == UNKNOWN_ARTIST }.thenBy(collator) { it.artist }.thenBy(collator) { it.album }.then(byTitle)
+            SortOrder.Album -> compareBy<Song> { it.album.isEmpty() }.thenBy(collator) { it.album }.then(byTitle)
+            SortOrder.Genre -> compareBy<Song> { it.genre.isEmpty() }.thenBy(collator) { it.genre }.thenBy(collator) { it.artist }.then(byTitle)
+            SortOrder.Newest -> compareByDescending<Song> { it.dateAdded }.then(byTitle)
+            SortOrder.Oldest -> compareBy<Song> { it.dateAdded }.then(byTitle)
+        }
+    )
+}
+
+const val NO_GENRE = "Other"
+
+/** Each genre and its songs, whatever the capitalisation, with the songs nobody knows about last. */
+fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> = songs.groupBy { it.genre.ifEmpty { NO_GENRE }.lowercase() }.values
+    .map { it.first().genre.ifEmpty { NO_GENRE } to it }
+    .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == NO_GENRE }.thenBy(collator) { it.first })
+
+fun songCount(count: Int) = "$count ${if (count == 1) "song" else "songs"}"
+
+fun totalLength(songs: List<Song>): String {
+    val minutes = (songs.sumOf { it.durationMs } + 30_000) / 60_000
+    return if (minutes < 60) "$minutes min" else "${minutes / 60} hr ${minutes % 60} min"
+}
+
+fun formatTime(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return "%d:%02d".format(s / 60, s % 60)
+}
+
+fun formatDate(epochSeconds: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(epochSeconds * 1000))

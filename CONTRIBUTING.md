@@ -30,6 +30,8 @@ Two things are worth knowing about the build types:
 
 The iPhone version is a separate SwiftUI app in [`ios/`](ios), with no code shared with Android. Compiling it needs a Mac, or the [iOS workflow](.github/workflows/ios.yml), which runs on every change to it. A feature or fix in one should usually be made in the other too, and both have matching unit tests.
 
+The Windows version is a Compose for Desktop module in [`windows/`](windows), in the same Gradle build. It follows the Android app's design but has its own code: FFmpeg does the decoding and Java's sound output plays it. `./gradlew :windows:test` runs its tests on Windows, and setting `KIKU_SHOTS` and `KIKU_SHOTS_MUSIC` makes its `Screenshots` test draw each screen to a PNG without opening a window.
+
 ## Ground rules for changes
 
 ### Privacy

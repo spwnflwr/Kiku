@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Kiku"
 include(":app")
+include(":windows")

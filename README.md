@@ -8,7 +8,7 @@
 <h1 align="center">Kiku</h1>
 
 <p align="center">
-  A beautiful music player for Android and iPhone, for the music on your own phone.<br>
+  A beautiful music player for Android, iPhone and Windows, for the music you own.<br>
   Kiku (聞く) means "to listen" in Japanese.
 </p>
 
@@ -37,6 +37,15 @@ The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with
 - **It isn't on the App Store.** Apple doesn't allow peer-to-peer music downloaders there, so it has to be installed by hand. Download `Kiku-unsigned.ipa` from the latest [iOS build](../../actions/workflows/ios.yml) (you need to be signed in to GitHub), then sideload it with a tool such as [Sideloadly](https://sideloadly.io) or [AltStore](https://altstore.io), using your own Apple ID. With a free Apple ID the install stops opening after 7 days and has to be refreshed; a paid developer account lasts a year.
 - **Downloads and sharing pause in the background.** iOS suspends apps that leave the screen unless music is playing. Tap a paused download to resume it from where it stopped.
 - **Ogg and Opus files can't be played,** so Online doesn't offer them.
+
+## On Windows
+
+The Windows version lives in [`windows/`](windows), built with Compose for Desktop in the same design as the Android app. This first version is the player: your library, playlists and Liked songs, lyrics, the visualizers, the equalizer and loudness boost. The Online page isn't there yet.
+
+- **Your music folders.** Kiku plays what's in your Music folder and any other folders you add in Settings. It reads FLAC, MP3, AAC and M4A, Ogg, Opus, WAV and more, through FFmpeg.
+- **Deleting can be undone.** Deleting a song moves it to the Recycle Bin.
+- **Keys.** Space plays and pauses, Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Double-click a song to play it, and right-click it for more.
+- **Installing.** Run `Kiku-1.3.0.exe`. It installs for your account only, with no administrator rights. The installer isn't signed, so Windows may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 
@@ -88,10 +97,18 @@ open Kiku.xcodeproj
 
 Without a Mac, the [iOS workflow](.github/workflows/ios.yml) compiles it on GitHub's machines, runs the tests, tours the app on a simulated iPhone saving a screenshot of each screen, and produces an unsigned `.ipa`.
 
+The Windows version builds with the same JDK 17, on Windows:
+
+```sh
+./gradlew :windows:run                 # try it
+./gradlew :windows:test                # its tests, including real decoding and playback
+./gradlew :windows:packageReleaseExe   # windows/build/compose/binaries/main-release/exe/Kiku-1.3.0.exe
+```
+
 ## A personal project
 
 Kiku is a free, open-source project made by one person, for the love of music. Nothing is sold, there are no ads, and there's no company or server behind it. It comes with no warranty: the [terms of use](docs/legal/TERMS.md), which Kiku shows when it's first opened, explain what that means and what you're responsible for. They're plain language, not legal advice.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Windows app includes [FFmpeg](https://ffmpeg.org), used as separate libraries under the LGPL 2.1.

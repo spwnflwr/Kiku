@@ -10,6 +10,7 @@ Kiku has no servers, no accounts with its maker, no analytics, no tracking and n
 - Your playlists, liked songs, song edits and settings.
 - Lyrics, saved as text files you can read and edit.
 - Your password for the Online page, encrypted with a key held by your device's secure storage. It isn't included in app backups.
+- On Windows, Kiku's settings and the details it has read from your songs, in its own folder in your user profile (AppData).
 
 ## What leaves your device
 
@@ -42,7 +43,7 @@ If you leave Music of the Day off, nothing about where you are is used at all.
 
 ## Permissions
 
-- Your audio files, on Android: to build your library. iPhones don't give apps this access, so songs there come from Kiku's own folder.
+- Your audio files, on Android: to build your library. iPhones don't give apps this access, so songs there come from Kiku's own folder. On Windows, Kiku reads your Music folder and any folders you add, and never changes the files in them.
 - Location: only as described above.
 - Your network status, on Android: so that sharing only runs on connections without data charges.
 
