@@ -152,15 +152,16 @@ struct SongListPage<Header: View, Footer: View>: View {
         let list = shown
         List {
             header()
-            SearchField(query: $query, placeholder: "Songs, artists, albums")
-                .plainRow(top: 12, bottom: 12)
+            HStack(spacing: 10) {
+                SearchField(query: $query, placeholder: "Songs, artists, albums")
+                SortMenu(order: order)
+            }
+            .plainRow(top: 12, bottom: 12)
             HStack(spacing: 10) {
                 PillButton(label: "Play", icon: "play.fill") { if !list.isEmpty { playOrOpen(list, 0) } }
                 GlassPill(label: "Shuffle", icon: "shuffle") { Player.shared.play(list, shuffled: true) }
             }
             .plainRow(top: 4, bottom: 4)
-            SortChips(order: order)
-                .plainRow(top: 12, bottom: 6, horizontal: 0)
             if order == .genre && GenreSorter.shared.remaining > 0 {
                 Text("Finding genres online, \(GenreSorter.shared.remaining) left…")
                     .font(.system(size: 13))
@@ -207,28 +208,32 @@ extension SongListPage where Footer == EmptyView {
     }
 }
 
-private struct SortChips: View {
+/// The sort order as one small dropdown beside the search, so the songs start sooner.
+private struct SortMenu: View {
     let order: SongOrder
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(SongOrder.allCases) { option in
-                        GlassChip(label: option.label, selected: option == order) {
-                            withAnimation { UserLibrary.shared.sort(by: option) }
-                        }
-                        .id(option)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 1)
+        Menu {
+            Picker("Sort by", selection: Binding(get: { order }, set: { next in withAnimation { UserLibrary.shared.sort(by: next) } })) {
+                ForEach(SongOrder.allCases) { Text($0.label).tag($0) }
             }
-            .onChange(of: order) { _, new in
-                withAnimation { proxy.scrollTo(new, anchor: .center) } // keeps the chosen one in view
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 13, weight: .semibold))
+                Text(order.label).font(.system(size: 14, weight: .semibold))
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
             }
-            .onAppear { proxy.scrollTo(order, anchor: .center) }
+            .lineLimit(1)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: 50)
+            .liquidGlass(cornerRadius: 18)
+            .fixedSize()
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain) // in a list row, only the pill itself opens it, never a tap on the search beside it
+        .accessibilityLabel("Sort by \(order.label)")
+        .accessibilityIdentifier("sort-menu")
     }
 }
 

@@ -30,6 +30,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.log10
 
+private val OUTPUT_ERRORS = setOf(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
+
 /** Owns the player so music keeps going with the screen off, with lock-screen and notification controls. */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -40,6 +42,11 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) })
         // Every audio buffer also passes through Spectrum, which powers the visualizers.
         val renderers = object : DefaultRenderersFactory(this) {
+            init {
+                setEnableDecoderFallback(true) // a decoder that won't start makes way for another one on the phone
+            }
+
+
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
@@ -60,13 +67,24 @@ class PlaybackService : MediaSessionService() {
         // A corrupt or unsupported file shouldn't freeze the player: move on, but give up if nothing in the queue plays.
         player.addListener(object : Player.Listener {
             private var failures = 0
+            private var outputRetries = 0
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) failures = 0
+                if (isPlaying) {
+                    failures = 0
+                    outputRetries = 0
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(this@PlaybackService, "Couldn't play this song", Toast.LENGTH_SHORT).show()
+                // The sound output can fail for a moment (another app takes it, the speakers change). That's no fault of
+                // the song, so it gets another go from where it was, instead of every song being skipped in turn.
+                if (error.errorCode in OUTPUT_ERRORS && outputRetries++ < 3) {
+                    player.prepare()
+                    return
+                }
+                val title = player.currentMediaItem?.mediaMetadata?.title
+                Toast.makeText(this@PlaybackService, if (title != null) "Couldn't play “$title”" else "Couldn't play this song", Toast.LENGTH_SHORT).show()
                 if (++failures < player.mediaItemCount && player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.prepare()

@@ -297,6 +297,14 @@ final class KikuTests: XCTestCase {
 
     // MARK: Other sources and sharing
 
+    func testTextSavedWithTheWrongEncodingReadsRight() {
+        XCTAssertEqual(fixMojibake("CANâ€™T SEE"), "CAN’T SEE")
+        XCTAssertEqual(fixMojibake("CafÃ© del Mar"), "Café del Mar")
+        XCTAssertEqual(fixMojibake("Beyoncé"), "Beyoncé") // already right: left alone
+        XCTAssertEqual(fixMojibake("中村レコード"), "中村レコード")
+        XCTAssertEqual(fixMojibake("Plain"), "Plain")
+    }
+
     func testSearchesLeaveOutWhatFileNamesRarelyHave() {
         XCTAssertEqual(networkQuery("Ashe - Stop The Wedding!"), "ashe stop wedding")
         XCTAssertEqual(networkQuery("Calvin Harris – Summer (feat. Someone) [Remastered 2014]"), "calvin harris summer")

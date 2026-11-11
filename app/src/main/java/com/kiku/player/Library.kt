@@ -63,6 +63,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -75,6 +78,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -130,6 +135,9 @@ import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.CharBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.time.LocalTime
 
 val Bg = Color(0xFF0D0D0F) // the logo's panel colour
@@ -160,6 +168,25 @@ data class Song(
     val lossless get() = "flac" in mimeType || "wav" in mimeType
 }
 
+private val windows1252: Charset = Charset.forName("windows-1252")
+
+/**
+ * Some taggers save UTF-8 text but label it Latin-1, so "Can’t" arrives as "Canâ€™t". If the text turns back into
+ * valid UTF-8 bytes, that's what it was meant to be; real accented names like "Beyoncé" don't, and stay as they are.
+ */
+internal fun fixMojibake(text: String): String {
+    if (text.all { it.code < 0x80 }) return text
+    val encoder = windows1252.newEncoder()
+    if (!encoder.canEncode(text)) return text
+    return runCatching {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(encoder.encode(CharBuffer.wrap(text)))
+            .toString()
+    }.getOrDefault(text)
+}
+
 fun loadSongs(context: Context): List<Song> {
     val projection = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.MIME_TYPE, Media.DATA, Media.DATE_ADDED)
     val genres = loadGenres(context)
@@ -171,9 +198,9 @@ fun loadSongs(context: Context): List<Song> {
                 UserLibrary.withEdits(
                     Song(
                         id = c.getLong(0),
-                        title = c.getString(1) ?: "Unknown",
-                        artist = c.getString(2)?.takeUnless { it == MediaStore.UNKNOWN_STRING } ?: UNKNOWN_ARTIST,
-                        album = c.getString(3).orEmpty(),
+                        title = fixMojibake(c.getString(1) ?: "Unknown"),
+                        artist = c.getString(2)?.takeUnless { it == MediaStore.UNKNOWN_STRING }?.let(::fixMojibake) ?: UNKNOWN_ARTIST,
+                        album = fixMojibake(c.getString(3).orEmpty()),
                         durationMs = c.getLong(4),
                         mimeType = c.getString(5).orEmpty(),
                         path = c.getString(6).orEmpty(),
@@ -330,10 +357,10 @@ fun GlassChip(label: String, selected: Boolean, count: Int? = null, onClick: () 
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = lerp(Color.White, Color.Black, on), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Text(label, color = lerp(Color.White, Color.Black, on), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, softWrap = false)
         if (count != null) {
             Spacer(Modifier.width(6.dp))
-            Text("$count", color = lerp(Subtle, Color.Black.copy(alpha = 0.6f), on), fontSize = 13.sp)
+            Text("$count", color = lerp(Subtle, Color.Black.copy(alpha = 0.6f), on), fontSize = 13.sp, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -360,10 +387,16 @@ fun formatTime(ms: Long): String {
 }
 
 @Composable
-fun SearchField(query: String, placeholder: String, onChange: (String) -> Unit, onSubmit: () -> Unit = {}) {
+fun SearchField(
+    query: String,
+    placeholder: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
+    onSubmit: () -> Unit = {},
+) {
     val focus = LocalFocusManager.current
     Row(
-        Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth().height(50.dp)
+        modifier.height(50.dp)
             .liquidGlass(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -484,14 +517,19 @@ internal fun SongListPage(
     val grouped = remember(shown, order) { order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1 }
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
         header()
-        item(contentType = "search") { SearchField(query, "Songs, artists, albums", { query = it }) }
+        item(contentType = "search") {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                SearchField(query, "Songs, artists, albums", { query = it }, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                SortMenu(order)
+            }
+        }
         item(contentType = "play") {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black, Modifier.weight(1f)) { if (shown.isNotEmpty()) actions.play(shown, 0) }
                 GlassPill("Shuffle", Icons.Rounded.Shuffle, Modifier.weight(1f)) { actions.shuffle(shown) }
             }
         }
-        item(contentType = "sort") { SortChips(order) }
         if (order == SortOrder.Genre && GenreSorter.remaining > 0) {
             item(contentType = "note") {
                 Text("Finding genres online, ${GenreSorter.remaining} left…", color = Subtle, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 4.dp))
@@ -535,17 +573,33 @@ internal fun SongListPage(
     }
 }
 
+/** The sort order as one small dropdown beside the search, so the songs start sooner. */
 @Composable
-private fun SortChips(order: SortOrder) {
-    val row = rememberLazyListState()
-    LaunchedEffect(order) { row.animateScrollToItem((order.ordinal - 1).coerceAtLeast(0)) } // keeps the chosen one in view
-    LazyRow(
-        Modifier.padding(top = 12.dp, bottom = 6.dp),
-        state = row,
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(SortOrder.entries) { GlassChip(it.label, it == order) { UserLibrary.sortBy(it) } }
+private fun SortMenu(order: SortOrder) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.bounceClick { open = true }.height(50.dp).liquidGlass(RoundedCornerShape(18.dp)).padding(start = 12.dp, end = 6.dp)
+                .semantics { contentDescription = "Sort by ${order.label}" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(order.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Icon(Icons.Rounded.ArrowDropDown, null)
+        }
+        DropdownMenu(open, { open = false }, containerColor = SheetBg, shape = RoundedCornerShape(16.dp)) {
+            SortOrder.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label, fontWeight = if (option == order) FontWeight.Bold else FontWeight.Normal) },
+                    trailingIcon = { if (option == order) Icon(Icons.Rounded.Check, null, tint = Accent) },
+                    onClick = {
+                        open = false
+                        UserLibrary.sortBy(option)
+                    },
+                )
+            }
+        }
     }
 }
 

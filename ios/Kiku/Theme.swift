@@ -263,9 +263,12 @@ struct GlassChip: View {
                 if let count {
                     Text("\(count)")
                         .font(.system(size: 13))
+                        .monospacedDigit()
                         .foregroundStyle(selected ? Color.black.opacity(0.6) : Color.kikuSubtle)
                 }
             }
+            .lineLimit(1)
+            .fixedSize() // a narrow screen scrolls the row rather than squeezing a chip until its number breaks
             .foregroundStyle(selected ? Color.black : Color.white)
             .padding(.horizontal, 14)
             .frame(height: 40)

@@ -212,10 +212,13 @@ private struct SearchHeader: View {
                 ProgressView().progressViewStyle(.linear).tint(Color.kikuGreen).padding(.top, 4)
             }
             if songCount > 0 {
-                HStack(spacing: 8) {
-                    GlassChip(label: "Songs", selected: tab == .songs, count: songCount) { tab = .songs }
-                    if albumCount > 0 { GlassChip(label: "Albums", selected: tab == .albums, count: albumCount) { tab = .albums } }
-                    if losslessCount > 0 { GlassChip(label: "Lossless", selected: tab == .lossless, count: losslessCount) { tab = .lossless } }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        GlassChip(label: "Songs", selected: tab == .songs, count: songCount) { tab = .songs }
+                        if albumCount > 0 { GlassChip(label: "Albums", selected: tab == .albums, count: albumCount) { tab = .albums } }
+                        if losslessCount > 0 { GlassChip(label: "Lossless", selected: tab == .lossless, count: losslessCount) { tab = .lossless } }
+                    }
+                    .padding(.vertical, 1)
                 }
                 .padding(.top, 8)
             }

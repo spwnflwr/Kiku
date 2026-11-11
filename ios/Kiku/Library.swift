@@ -67,6 +67,15 @@ struct Tags: Codable {
     var modified: Double = 0
 }
 
+/// Some taggers save UTF-8 text but label it Latin-1, so "Can’t" arrives as "Canâ€™t". If the text turns back into
+/// valid UTF-8 bytes, that's what it was meant to be; real accented names like "Beyoncé" don't, and stay as they are.
+func fixMojibake(_ text: String) -> String {
+    guard text.unicodeScalars.contains(where: { $0.value >= 0x80 }),
+          let bytes = text.data(using: .windowsCP1252, allowLossyConversion: false),
+          let fixed = String(data: bytes, encoding: .utf8) else { return text }
+    return fixed
+}
+
 /// Untagged files often carry the names in their file name, like "03 - The Weeknd - Blinding Lights".
 func nameFromFile(_ stem: String) -> (artist: String?, title: String) {
     let clean = stem.removing(pattern: #"^\d{1,3}[ ._-]+"#).trimmed
@@ -246,13 +255,13 @@ private func readTags(_ url: URL) async -> Tags {
         let loaded = found.map { item -> Song in
             let stem = (item.path as NSString).lastPathComponent.beforeLast(".")
             let fromName = nameFromFile(stem)
-            let tagTitle = item.tags.title.flatMap { $0.isEmpty ? nil : $0 }
-            let tagArtist = item.tags.artist.flatMap { $0.isEmpty ? nil : $0 }
+            let tagTitle = item.tags.title.flatMap { $0.isEmpty ? nil : fixMojibake($0) }
+            let tagArtist = item.tags.artist.flatMap { $0.isEmpty ? nil : fixMojibake($0) }
             return UserLibrary.shared.withEdits(Song(
                 id: item.path,
                 title: tagTitle ?? fromName.title,
                 artist: tagArtist ?? (tagTitle == nil ? fromName.artist : nil) ?? unknownArtist,
-                album: item.tags.album ?? "",
+                album: item.tags.album.map(fixMojibake) ?? "",
                 durationMs: item.tags.durationMs,
                 genre: item.tags.genre ?? GenreSorter.shared.foundFor(item.path),
                 dateAdded: item.added

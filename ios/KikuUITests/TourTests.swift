@@ -81,6 +81,13 @@ final class TourTests: XCTestCase {
         pause(2)
         snap("03-library-by-genre")
 
+        // Sorting is one dropdown beside the search
+        tap(app.buttons["sort-menu"], "the sort menu")
+        pause(1)
+        snap("03b-sort-menu")
+        tap(app.buttons["Genre"].firstMatch, "Genre, in the sort menu")
+        pause(1)
+
         // Music of the Day
         tap(app.buttons["Turn on"], "Turn on")
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow While Using App"]

@@ -337,6 +337,15 @@ class KikuTest {
     }
 
     @Test
+    fun textSavedWithTheWrongEncodingReadsRight() {
+        assertEquals("CAN’T SEE", fixMojibake("CANâ€™T SEE"))
+        assertEquals("Café del Mar", fixMojibake("CafÃ© del Mar"))
+        assertEquals("Beyoncé", fixMojibake("Beyoncé")) // already right: left alone
+        assertEquals("中村レコード", fixMojibake("中村レコード"))
+        assertEquals("Plain", fixMojibake("Plain"))
+    }
+
+    @Test
     fun searchesLeaveOutWhatFileNamesRarelyHave() {
         assertEquals("ashe stop wedding", networkQuery("Ashe - Stop The Wedding!"))
         assertEquals("calvin harris summer", networkQuery("Calvin Harris – Summer (feat. Someone) [Remastered 2014]"))
