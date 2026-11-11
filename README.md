@@ -46,7 +46,7 @@ The Windows version lives in [`windows/`](windows), built with Compose for Deskt
 - **Deleting can be undone.** Deleting a song moves it to the Recycle Bin.
 - **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
 - **Keys.** Space plays and pauses, Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Double-click a song to play it, and right-click it for more.
-- **Installing.** Run `Kiku-1.3.0.exe`. It installs for your account only, with no administrator rights. The installer isn't signed, so Windows may warn that it's from an unknown publisher: choose More info, then Run anyway.
+- **Installing.** Run `Kiku-1.3.1.exe`. It installs for your account only, with no administrator rights. The installer isn't signed, so Windows may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 
@@ -104,7 +104,7 @@ The Windows version builds with the same JDK 17, on Windows:
 ./gradlew :windows:run                 # try it
 ./gradlew :windows:test                # its tests, including real decoding and playback
 KIKU_STANDIN=1 ./gradlew :windows:test # also Online end to end, against a stand-in network on this PC (needs Python)
-./gradlew :windows:packageReleaseExe   # windows/build/compose/binaries/main-release/exe/Kiku-1.3.0.exe
+./gradlew :windows:packageReleaseExe   # windows/build/compose/binaries/main-release/exe/Kiku-1.3.1.exe
 ```
 
 ## A personal project
