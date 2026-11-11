@@ -337,6 +337,19 @@ class KikuTest {
     }
 
     @Test
+    fun searchesLeaveOutWhatFileNamesRarelyHave() {
+        assertEquals("ashe stop wedding", networkQuery("Ashe - Stop The Wedding!"))
+        assertEquals("calvin harris summer", networkQuery("Calvin Harris – Summer (feat. Someone) [Remastered 2014]"))
+        assertEquals("dua lipa levitating", networkQuery("Dua Lipa Levitating ft. DaBaby"))
+        assertEquals("simon garfunkel boxer", networkQuery("Simon & Garfunkel - The Boxer"))
+        assertEquals("don stop me now", networkQuery("Don't Stop Me Now"))
+        assertEquals("left behind", networkQuery("Left Behind")) // "ft" only counts as a word of its own
+        assertEquals("愛", networkQuery(" 愛 ")) // nothing would be left, so it goes as typed
+        assertEquals("stop wedding", fewerWords("ashe stop wedding"))
+        assertNull(fewerWords("levitating"))
+    }
+
+    @Test
     fun anotherSourceIsTheSameSongTheSameKindOfFileFirst() {
         val flac = file("a", "Music\\The Weeknd - Starboy.flac")
         val mp3 = file("b", "Music\\The Weeknd - Starboy.mp3")

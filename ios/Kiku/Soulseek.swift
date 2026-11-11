@@ -327,6 +327,8 @@ enum NetLink {
     private(set) var searching = false
     private(set) var lastQuery = ""
     private(set) var results = [SearchResult]()
+    /// What Kiku searched for as well, when nothing had every word.
+    private(set) var alsoTried: String?
     private(set) var downloads = [Download]()
     /// The person's choice. Off until they turn it on, and it only runs on a connection without data charges.
     private(set) var sharing = false
@@ -381,6 +383,7 @@ enum NetLink {
     @ObservationIgnored private var incoming = [String: SearchResult]()
     @ObservationIgnored private var incomingChanged = false
     @ObservationIgnored private var searchToken = 0
+    @ObservationIgnored private var retryToken = 0
     @ObservationIgnored private var searchUntil = Date.distantPast
     @ObservationIgnored private var workerDownloads = [Download]()
     @ObservationIgnored private var lastSearchAt = Date.distantPast
@@ -852,13 +855,16 @@ enum NetLink {
         locked {
             lastUsed = now
             searchToken = token
+            retryToken = 0
             incoming.removeAll()
             incomingChanged = false
-            searchUntil = now.addingTimeInterval(30)
+            searchUntil = now.addingTimeInterval(45) // some people's apps take a while to answer
         }
         results = []
         lastQuery = text
+        alsoTried = nil
         searching = true
+        let words = networkQuery(text)
         background { [self] in
             guard connect() else {
                 ui { self.searching = false }
@@ -866,12 +872,25 @@ enum NetLink {
             }
             send(message(codeFileSearch) {
                 $0.u32(token)
-                $0.str(text)
+                $0.str(words)
             })
+            var retried = false
             // Answers trickle in from many peers: refresh in batches so the list doesn't thrash.
             while locked({ searchToken == token && Date() < searchUntil }) {
                 Thread.sleep(forTimeInterval: 0.4)
                 publishResults()
+                if !retried && locked({ incoming.isEmpty }) && Date().timeIntervalSince(now) > 15 {
+                    retried = true
+                    if let fewer = fewerWords(words) {
+                        let second = Int.random(in: 1...Int(Int32.max))
+                        locked { retryToken = second }
+                        ui { self.alsoTried = fewer }
+                        send(message(codeFileSearch) {
+                            $0.u32(second)
+                            $0.str(fewer)
+                        })
+                    }
+                }
             }
             if locked({ searchToken == token }) {
                 publishResults()
@@ -883,7 +902,7 @@ enum NetLink {
     private func addResults(_ compressed: [UInt8], user: String) throws {
         let response = try parseSearchResponse(compressed, user: user)
         locked {
-            guard response.token == searchToken else { return }
+            guard response.token == searchToken || (retryToken != 0 && response.token == retryToken) else { return }
             for result in response.results {
                 if incoming.count >= maxResults { return }
                 // The network publishes phrases that must not appear in search results.

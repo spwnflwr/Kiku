@@ -47,6 +47,22 @@ func normalized(_ text: String) -> String {
     text.lowercased().replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression).trimmed
 }
 
+private let fillerWords: Set<String> = ["the", "and", "an", "of"]
+
+/// What a search sends. People's apps only answer when every word is in a file's path, so the extras file names rarely
+/// carry (brackets, "feat.", punctuation, "the" and "and", which can be "&") only lose results.
+func networkQuery(_ text: String) -> String {
+    let cleaned = text.removing(pattern: #"\s*[(\[{].*?[)\]}]"#).removing(pattern: #"(?i)\b(feat|ft|featuring)\b.*"#)
+    let words = normalized(cleaned).split(separator: " ").map(String.init).filter { $0.count > 1 && !fillerWords.contains($0) }
+    return words.isEmpty ? text.trimmed : words.joined(separator: " ")
+}
+
+/// The second try when nothing has every word: without the first one, usually the artist, whose spelling varies most.
+func fewerWords(_ query: String) -> String? {
+    let rest = query.split(separator: " ").dropFirst().joined(separator: " ")
+    return rest.isEmpty ? nil : rest
+}
+
 /// Tags and remote names can't be trusted not to contain path separators.
 func cleanFileName(_ name: String) -> String {
     name.replacingOccurrences(of: #"[\\/:*?"<>|\p{Cc}]"#, with: "_", options: .regularExpression).trimmed

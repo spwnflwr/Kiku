@@ -272,6 +272,7 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
             else -> null
         }
         status?.let { Text(it, color = Subtle, fontSize = 13.sp) }
+        Soulseek.alsoTried?.let { Text("Nothing had every word, so Kiku also looked for “$it”.", color = Subtle, fontSize = 13.sp) }
         if (Soulseek.searching) {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(

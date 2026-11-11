@@ -205,6 +205,9 @@ private struct SearchHeader: View {
             if let status {
                 Text(status).font(.system(size: 13)).foregroundStyle(Color.kikuSubtle)
             }
+            if let fewer = net.alsoTried {
+                Text("Nothing had every word, so Kiku also looked for “\(fewer)”.").font(.system(size: 13)).foregroundStyle(Color.kikuSubtle)
+            }
             if net.searching {
                 ProgressView().progressViewStyle(.linear).tint(Color.kikuGreen).padding(.top, 4)
             }

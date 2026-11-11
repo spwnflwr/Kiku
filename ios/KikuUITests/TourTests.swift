@@ -261,8 +261,8 @@ final class TourTests: XCTestCase {
         tap(tab("Online"), "Online tab", timeout: 20)
         let searchAgain = app.textFields["search-field"]
         XCTAssertTrue(searchAgain.waitForExistence(timeout: 10), "still signed in after a restart")
-        type("levitating\n", into: searchAgain)
-        pause(5)
+        type("nobody levitating\n", into: searchAgain)
+        XCTAssertTrue(app.staticTexts["Levitating"].waitForExistence(timeout: 35), "a second try with fewer words finds it")
         snap("25-after-restart")
     }
 }

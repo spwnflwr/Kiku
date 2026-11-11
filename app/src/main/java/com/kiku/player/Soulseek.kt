@@ -114,6 +114,8 @@ private val LOSSLESS_EXTENSIONS = setOf("flac", "wav")
 private val TRACK_NUMBER = Regex("""^\d{1,3}[ ._-]+""")
 private val BRACKETS = Regex("""\s*[(\[{].*?[)\]}]""")
 private val NOT_A_WORD = Regex("""[^\p{L}\p{N}]+""")
+private val FEATURING = Regex("""(?i)\b(feat|ft|featuring)\b.*""")
+private val FILLER_WORDS = setOf("the", "and", "an", "of")
 private val SHARE_ROOTS = setOf(
     "music", "mp3", "mp3s", "flac", "audio", "downloads", "download", "soulseek", "share", "shared", "complete",
     "albums", "singles", "various artists", "va",
@@ -386,6 +388,19 @@ internal fun isPublicAddress(ip: InetAddress) =
 
 internal fun normalized(text: String) = text.lowercase().replace(NOT_A_WORD, " ").trim()
 
+/**
+ * What a search sends. People's apps only answer when every word is in a file's path, so the extras file names rarely
+ * carry (brackets, "feat.", punctuation, "the" and "and", which can be "&") only lose results.
+ */
+internal fun networkQuery(text: String) = normalized(text.replace(BRACKETS, " ").replace(FEATURING, " "))
+    .split(' ')
+    .filter { it.length > 1 && it !in FILLER_WORDS }
+    .joinToString(" ")
+    .ifEmpty { text.trim() }
+
+/** The second try when nothing has every word: without the first one, usually the artist, whose spelling varies most. */
+internal fun fewerWords(query: String) = query.split(' ').drop(1).joinToString(" ").ifEmpty { null }
+
 /** A safe local name for a remote path, or null if it isn't audio. Peers choose these names: never trust their folders. */
 internal fun safeAudioFileName(remotePath: String): String? {
     val name = cleanFileName(readable(remotePath).substringAfterLast('\\').substringAfterLast('/')).trimStart('.')
@@ -481,6 +496,8 @@ object Soulseek {
     var searching by mutableStateOf(false); private set
     var lastQuery by mutableStateOf(""); private set
     var results by mutableStateOf<List<SearchResult>>(emptyList()); private set
+    /** What Kiku searched for as well, when nothing had every word. */
+    var alsoTried by mutableStateOf<String?>(null); private set
     val downloads = mutableStateListOf<Download>()
     /** Goes up whenever a finished download reaches the music library. */
     var libraryVersion by mutableIntStateOf(0); private set
@@ -506,6 +523,7 @@ object Soulseek {
     private val incoming = ConcurrentHashMap<String, SearchResult>()
     @Volatile private var incomingChanged = false
     @Volatile private var searchToken = 0
+    @Volatile private var retryToken = 0
     @Volatile private var searchUntil = 0L
     private var lastSearchAt = 0L
     private val reconnecting = AtomicBoolean(false)
@@ -910,11 +928,14 @@ object Soulseek {
         lastUsed = now
         val token = Random.nextInt(1, Int.MAX_VALUE)
         searchToken = token
+        retryToken = 0
         incoming.clear()
         results = emptyList()
         lastQuery = text
+        alsoTried = null
         searching = true
-        searchUntil = now + 30_000_000_000L
+        searchUntil = now + 45_000_000_000L // some people's apps take a while to answer
+        val words = networkQuery(text)
         thread(isDaemon = true) {
             if (!connect()) {
                 searching = false
@@ -922,12 +943,25 @@ object Soulseek {
             }
             send(message(CODE_FILE_SEARCH) {
                 u32(token)
-                str(text)
+                str(words)
             })
+            var retried = false
             // Answers trickle in from many peers: refresh in batches so the list doesn't thrash.
             while (searchToken == token && System.nanoTime() < searchUntil) {
                 Thread.sleep(400)
                 publishResults()
+                if (!retried && incoming.isEmpty() && System.nanoTime() - now > 15_000_000_000L) {
+                    retried = true
+                    fewerWords(words)?.let { fewer ->
+                        val second = Random.nextInt(1, Int.MAX_VALUE)
+                        retryToken = second
+                        alsoTried = fewer
+                        send(message(CODE_FILE_SEARCH) {
+                            u32(second)
+                            str(fewer)
+                        })
+                    }
+                }
             }
             if (searchToken == token) {
                 publishResults()
@@ -938,7 +972,7 @@ object Soulseek {
 
     private fun addResults(compressed: ByteArray, user: String) {
         val response = parseSearchResponse(compressed, user)
-        if (response.token != searchToken) return
+        if (response.token != searchToken && (retryToken == 0 || response.token != retryToken)) return
         for (result in response.results) {
             if (incoming.size >= MAX_RESULTS) return
             // The network publishes phrases that must not appear in search results.

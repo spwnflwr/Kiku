@@ -297,6 +297,18 @@ final class KikuTests: XCTestCase {
 
     // MARK: Other sources and sharing
 
+    func testSearchesLeaveOutWhatFileNamesRarelyHave() {
+        XCTAssertEqual(networkQuery("Ashe - Stop The Wedding!"), "ashe stop wedding")
+        XCTAssertEqual(networkQuery("Calvin Harris – Summer (feat. Someone) [Remastered 2014]"), "calvin harris summer")
+        XCTAssertEqual(networkQuery("Dua Lipa Levitating ft. DaBaby"), "dua lipa levitating")
+        XCTAssertEqual(networkQuery("Simon & Garfunkel - The Boxer"), "simon garfunkel boxer")
+        XCTAssertEqual(networkQuery("Don't Stop Me Now"), "don stop me now")
+        XCTAssertEqual(networkQuery("Left Behind"), "left behind") // "ft" only counts as a word of its own
+        XCTAssertEqual(networkQuery(" 愛 "), "愛") // nothing would be left, so it goes as typed
+        XCTAssertEqual(fewerWords("ashe stop wedding"), "stop wedding")
+        XCTAssertNil(fewerWords("levitating"))
+    }
+
     func testAnotherSourceIsTheSameSongTheSameKindOfFileFirst() {
         let flac = file("a", "Music\\The Weeknd - Starboy.flac")
         let mp3 = file("b", "Music\\The Weeknd - Starboy.mp3")
