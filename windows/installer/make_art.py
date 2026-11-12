@@ -1,4 +1,5 @@
-"""Draws the installer's background in Kiku's black and white: background.bmp. Run from this folder with python -I."""
+"""Draws the pictures Windows' standard installer dialogs need, with Kiku's mark. The screens themselves come from
+MakeArt.java. Run from this folder with python -I."""
 import struct
 
 # The mark's bars on the 1024 grid of docs/logo.svg, as in make_icon.py: centre lines, 52 wide.
@@ -36,19 +37,6 @@ def mix(a, b, t):
     return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
 
-rows = []
-for py in range(HEIGHT):
-    row = bytearray()
-    for px in range(WIDTH):
-        # A soft light from the top left, fading into Kiku's black.
-        distance = (((px - 90) / 760) ** 2 + ((py - 40) / 520) ** 2) ** 0.5
-        light = max(0.0, 1.0 - distance)
-        color = mix(BG, GLOW, light * light * (3 - 2 * light))
-        color = mix(color, (255, 255, 255), 0.05 * coverage(px, py, *WATERMARK))
-        color = mix(color, (255, 255, 255), coverage(px, py, *MARK))
-        row += bytes(round(c) for c in reversed(color))  # BMP stores blue, green, red
-    rows.append(bytes(row))
-
 def bmp(name, width, rows):
     """A 24-bit BMP: rows bottom first, each padded to four bytes."""
     pad = b"\0" * (-width * 3 % 4)
@@ -57,9 +45,6 @@ def bmp(name, width, rows):
     info = struct.pack("<IiiHHIIiiII", 40, width, len(rows), 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
     open(name, "wb").write(header + info + pixels)
     print(name, width, "x", len(rows))
-
-
-bmp("background.bmp", WIDTH, rows)
 
 
 def picture(width, height, shade):

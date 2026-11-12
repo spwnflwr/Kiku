@@ -91,7 +91,14 @@
 
     <!-- Kiku's screens, and "Open Kiku" at the end. -->
     <UIRef Id="KikuUI"/>
-    <Binary Id="KikuBackground" SourceFile="$(var.KikuArtDir)\background.bmp"/>
+    <!-- One picture per screen, drawn by MakeArt.java with the words in it, so every PC shows the same type. -->
+    <Binary Id="KikuWelcome" SourceFile="$(var.KikuArtDir)\welcome.bmp"/>
+    <Binary Id="KikuFolder" SourceFile="$(var.KikuArtDir)\folder.bmp"/>
+    <Binary Id="KikuInstalling" SourceFile="$(var.KikuArtDir)\installing.bmp"/>
+    <Binary Id="KikuRemoving" SourceFile="$(var.KikuArtDir)\removing.bmp"/>
+    <Binary Id="KikuReady" SourceFile="$(var.KikuArtDir)\ready.bmp"/>
+    <Binary Id="KikuRemoved" SourceFile="$(var.KikuArtDir)\removed.bmp"/>
+    <Binary Id="KikuAlready" SourceFile="$(var.KikuArtDir)\already.bmp"/>
     <!-- Pictures for Windows' standard folder browser, cancel and error dialogs, which otherwise come with WiX's own wizard. -->
     <Binary Id="WixUI_Bmp_Banner" SourceFile="$(var.KikuArtDir)\banner.bmp"/>
     <Binary Id="WixUI_Bmp_Dialog" SourceFile="$(var.KikuArtDir)\side.bmp"/>
@@ -120,21 +127,20 @@
   </Product>
 
   <!--
-    Three screens on Kiku's black background: Install, Installing, and Ready. Words sit straight on the picture in
-    white and grey; Windows' own buttons stay as they are. Nothing on them changes while it's showing, because text
-    drawn over a picture can't be redrawn cleanly.
+    Kiku's screens, laid out like a Mac installer: the icon, the name and one line in the middle (all part of each
+    screen's picture), and Windows' own buttons centred beneath. Choosing a folder is its own screen, because a dialog
+    can't open a second copy of itself (MSI error 2856).
   -->
   <Fragment>
     <UI Id="KikuUI">
-      <TextStyle Id="KikuDisplay" FaceName="Segoe UI" Size="28" Bold="yes" Red="255" Green="255" Blue="255" />
-      <TextStyle Id="KikuLead" FaceName="Segoe UI" Size="12" Red="228" Green="228" Blue="232" />
-      <TextStyle Id="KikuSmall" FaceName="Segoe UI" Size="9" Red="160" Green="160" Blue="168" />
       <!-- The names Windows' standard error and browse dialogs expect. -->
       <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
       <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
       <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
       <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
       <Property Id="WixUI_Mode" Value="Kiku" />
+      <!-- The folder screen edits INSTALLDIR through this, as WiX's own folder screen does. -->
+      <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
 
       <DialogRef Id="BrowseDlg" />
       <DialogRef Id="CancelDlg" />
@@ -145,70 +151,78 @@
       <DialogRef Id="UserExit" />
 
       <Dialog Id="KikuWelcomeDlg" Width="370" Height="250" Title="[ProductName]">
-        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuBackground" />
-        <Control Id="Title" Type="Text" X="22" Y="76" Width="230" Height="36" Transparent="yes" NoPrefix="yes" Text="{\KikuDisplay}Kiku" />
-        <Control Id="Lead" Type="Text" X="24" Y="114" Width="220" Height="34" Transparent="yes" NoPrefix="yes" Text="{\KikuLead}A music player for the music you own." />
-        <Control Id="Where" Type="Text" X="24" Y="184" Width="230" Height="24" Transparent="yes" NoPrefix="yes" Text="{\KikuSmall}Installs just for you, in [INSTALLDIR]" />
-        <Control Id="Change" Type="PushButton" X="24" Y="220" Width="80" Height="17" Text="Change folder…">
-          <Publish Property="_BrowseProperty" Value="INSTALLDIR" Order="1">1</Publish>
-          <Publish Event="SpawnDialog" Value="BrowseDlg" Order="2">1</Publish>
-          <Publish Event="NewDialog" Value="KikuWelcomeDlg" Order="3">1</Publish>
-        </Control>
-        <Control Id="Cancel" Type="PushButton" X="226" Y="220" Width="60" Height="17" Cancel="yes" Text="Cancel">
+        <Control Id="Picture" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuWelcome" />
+        <Control Id="Cancel" Type="PushButton" X="105" Y="192" Width="76" Height="20" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
         </Control>
-        <Control Id="Install" Type="PushButton" X="292" Y="220" Width="60" Height="17" Default="yes" Text="Install">
+        <Control Id="Install" Type="PushButton" X="189" Y="192" Width="76" Height="20" Default="yes" Text="Install">
           <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Change" Type="PushButton" X="135" Y="220" Width="100" Height="17" Text="Choose folder…">
+          <Publish Event="NewDialog" Value="KikuFolderDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="KikuFolderDlg" Width="370" Height="250" Title="[ProductName]">
+        <Control Id="Picture" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuFolder" />
+        <Control Id="Folder" Type="PathEdit" X="55" Y="166" Width="196" Height="18" Property="WIXUI_INSTALLDIR" Indirect="yes" />
+        <Control Id="Browse" Type="PushButton" X="255" Y="166" Width="60" Height="18" Text="Browse…">
+          <Publish Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]" Order="1">1</Publish>
+          <Publish Event="SpawnDialog" Value="BrowseDlg" Order="2">1</Publish>
+        </Control>
+        <Control Id="Done" Type="PushButton" X="147" Y="200" Width="76" Height="20" Default="yes" Cancel="yes" Text="Done">
+          <Publish Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]" Order="1">1</Publish>
+          <Publish Event="NewDialog" Value="KikuWelcomeDlg" Order="2">1</Publish>
         </Control>
       </Dialog>
 
       <Dialog Id="KikuAlreadyDlg" Width="370" Height="250" Title="[ProductName]">
-        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuBackground" />
-        <Control Id="Title" Type="Text" X="22" Y="76" Width="230" Height="36" Transparent="yes" NoPrefix="yes" Text="{\KikuDisplay}Kiku" />
-        <Control Id="Lead" Type="Text" X="24" Y="114" Width="220" Height="34" Transparent="yes" NoPrefix="yes" Text="{\KikuLead}Kiku [ProductVersion] is already on this PC." />
-        <Control Id="Remove" Type="PushButton" X="24" Y="220" Width="80" Height="17" Text="Remove Kiku">
+        <Control Id="Picture" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuAlready" />
+        <Control Id="Remove" Type="PushButton" X="105" Y="192" Width="76" Height="20" Text="Remove Kiku">
           <Publish Event="Remove" Value="All" Order="1">1</Publish>
           <Publish Event="EndDialog" Value="Return" Order="2">1</Publish>
         </Control>
-        <Control Id="Close" Type="PushButton" X="292" Y="220" Width="60" Height="17" Default="yes" Cancel="yes" Text="Close">
+        <Control Id="Close" Type="PushButton" X="189" Y="192" Width="76" Height="20" Default="yes" Cancel="yes" Text="Close">
           <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
       </Dialog>
 
       <Dialog Id="KikuProgressDlg" Width="370" Height="250" Title="[ProductName]" Modeless="yes">
-        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuBackground" />
-        <Control Id="Title" Type="Text" X="22" Y="76" Width="230" Height="36" Transparent="yes" NoPrefix="yes" Text="{\KikuDisplay}Kiku" />
-        <Control Id="Installing" Type="Text" X="24" Y="114" Width="220" Height="34" Transparent="yes" NoPrefix="yes" Text="{\KikuLead}Installing…">
+        <Control Id="Installing" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuInstalling">
           <Condition Action="hide">REMOVE="ALL"</Condition>
         </Control>
-        <Control Id="Removing" Type="Text" X="24" Y="114" Width="220" Height="34" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="{\KikuLead}Removing…">
+        <Control Id="Removing" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Hidden="yes" Text="KikuRemoving">
           <Condition Action="show">REMOVE="ALL"</Condition>
         </Control>
-        <Control Id="Bar" Type="ProgressBar" X="24" Y="196" Width="328" Height="6" ProgressBlocks="no" Text="Progress">
+        <Control Id="Bar" Type="ProgressBar" X="95" Y="170" Width="180" Height="5" ProgressBlocks="no" Text="Progress">
           <Subscribe Event="SetProgress" Attribute="Progress" />
         </Control>
-        <Control Id="Cancel" Type="PushButton" X="292" Y="220" Width="60" Height="17" Default="yes" Cancel="yes" Text="Cancel">
+        <Control Id="Cancel" Type="PushButton" X="147" Y="192" Width="76" Height="20" Default="yes" Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
         </Control>
       </Dialog>
 
       <Dialog Id="KikuDoneDlg" Width="370" Height="250" Title="[ProductName]">
-        <Control Id="Background" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuBackground" />
-        <Control Id="Title" Type="Text" X="22" Y="76" Width="230" Height="36" Transparent="yes" NoPrefix="yes" Text="{\KikuDisplay}Kiku" />
-        <Control Id="Ready" Type="Text" X="24" Y="114" Width="220" Height="34" Transparent="yes" NoPrefix="yes" Text="{\KikuLead}Ready when you are.">
+        <Control Id="Ready" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Text="KikuReady">
           <Condition Action="hide">REMOVE="ALL"</Condition>
         </Control>
-        <Control Id="Removed" Type="Text" X="24" Y="114" Width="220" Height="48" Transparent="yes" NoPrefix="yes" Hidden="yes" Text="{\KikuLead}Kiku has been removed. Your music and playlists are still on this PC.">
+        <Control Id="Removed" Type="Bitmap" X="0" Y="0" Width="370" Height="250" TabSkip="no" Disabled="yes" Hidden="yes" Text="KikuRemoved">
           <Condition Action="show">REMOVE="ALL"</Condition>
         </Control>
-        <Control Id="Close" Type="PushButton" X="226" Y="220" Width="60" Height="17" Cancel="yes" Text="Close">
+        <Control Id="Close" Type="PushButton" X="105" Y="192" Width="76" Height="20" Cancel="yes" Text="Close">
+          <Condition Action="hide">REMOVE="ALL"</Condition>
           <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
-        <Control Id="Open" Type="PushButton" X="292" Y="220" Width="60" Height="17" Default="yes" Text="Open Kiku">
+        <Control Id="Open" Type="PushButton" X="189" Y="192" Width="76" Height="20" Default="yes" Text="Open Kiku">
           <Condition Action="hide">REMOVE="ALL"</Condition>
           <Publish Event="DoAction" Value="KikuSetLaunchTarget" Order="1">1</Publish>
           <Publish Event="DoAction" Value="KikuLaunch" Order="2">1</Publish>
           <Publish Event="EndDialog" Value="Return" Order="3">1</Publish>
+        </Control>
+        <!-- After removing there's nothing to open, so one Close sits in the middle. -->
+        <Control Id="CloseAlone" Type="PushButton" X="147" Y="192" Width="76" Height="20" Hidden="yes" Text="Close">
+          <Condition Action="show">REMOVE="ALL"</Condition>
+          <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
       </Dialog>
 

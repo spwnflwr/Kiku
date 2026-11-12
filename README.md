@@ -60,7 +60,7 @@ The Windows version lives in [`windows/`](windows), built with Compose for Deskt
 - **Leaving no trace.** Uninstalling leaves Kiku's settings and playlists in your AppData folder, in case you come back. Erase Kiku's data, in Settings, deletes them; your music, downloads and lyrics stay.
 - **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
 - **Keys.** Space plays and pauses (except while you're typing), Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Tab moves between buttons, with a white ring showing where you are. Double-click a song to play it, and right-click it for more.
-- **Installing.** Run `Kiku-1.5.0.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
+- **Installing.** Run `Kiku-1.5.1.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 
@@ -120,10 +120,10 @@ The Windows version builds with the same JDK 17, on Windows:
 ./gradlew :windows:run                 # try it
 ./gradlew :windows:test                # its tests, including real decoding and playback
 KIKU_STANDIN=1 ./gradlew :windows:test # also Online end to end, against a stand-in network on this PC (needs Python)
-./gradlew :windows:packageInstaller   # windows/build/installer/Kiku-1.5.0.exe, with Kiku's own installer screens
+./gradlew :windows:packageInstaller   # windows/build/installer/Kiku-1.5.1.exe, with Kiku's own installer screens
 ```
 
-The installer's screens are [`windows/installer/main.wxs`](windows/installer/main.wxs), and their pictures are drawn by `make_art.py` beside it. The [Windows workflow](.github/workflows/windows.yml) builds the installer on GitHub's machines, and signs it through [SignPath](https://signpath.org) once the project has been accepted there, which is what stops SmartScreen warning.
+The installer's screens are [`windows/installer/main.wxs`](windows/installer/main.wxs), and their pictures are drawn by `MakeArt.java` beside it (`java MakeArt.java`), with the words in them so every PC shows the same type. `make_art.py` draws the few pictures Windows' standard folder and error dialogs need. The [Windows workflow](.github/workflows/windows.yml) builds the installer on GitHub's machines, and signs it through [SignPath](https://signpath.org) once the project has been accepted there, which is what stops SmartScreen warning.
 
 ## A personal project
 

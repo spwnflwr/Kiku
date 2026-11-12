@@ -2,6 +2,10 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.5.1 (12 November 2026)
+
+**Windows**: the installer is redrawn like a Mac's: Kiku's icon, name and one line in the middle of each screen, with the buttons centred beneath. Choose folder opens its own screen, which fixes error 2856 when changing where Kiku goes.
+
 ## 1.5 (12 November 2026)
 
 **Windows**
