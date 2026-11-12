@@ -145,7 +145,11 @@ final class TourTests: XCTestCase {
         tap(app.buttons["Sound"], "Sound")
         pause(2)
         snap("15-sound")
+        // A drag mustn't carry the sheet away (it used to, taking the sliders with it): only Done closes it.
         app.swipeDown(velocity: .fast)
+        pause(1)
+        XCTAssertTrue(app.buttons["Done"].exists, "a drag leaves the sound sheet where it is")
+        tap(app.buttons["Done"], "Done, on the sound sheet")
         pause(1)
         tap(app.buttons["Close player"], "Close player")
         pause(1)
@@ -201,6 +205,11 @@ final class TourTests: XCTestCase {
         tap(tab("Online"), "Online tab")
         XCTAssertTrue(app.buttons["In your library"].waitForExistence(timeout: 30), "the download finishes")
         snap("19-downloaded")
+        tap(app.buttons["Downloads"], "Downloads")
+        pause(2)
+        snap("19a-downloads-list")
+        tap(app.buttons["Done"], "Done, on the downloads list")
+        pause(1)
 
         // A fake that passes a first look is caught by actually decoding it, and someone else's real copy comes instead.
         tap(app.buttons["Clear search"], "Clear search")
