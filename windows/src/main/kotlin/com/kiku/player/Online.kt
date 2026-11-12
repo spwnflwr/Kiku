@@ -82,6 +82,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -175,6 +179,9 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
                                 EmptyState("Search for any song, and download it straight into your library.", Icons.Rounded.Public)
                             }
                         }
+                        if (Soulseek.searching && results.isEmpty()) {
+                            items(4, contentType = { "skeleton" }) { SkeletonCard() }
+                        }
                         if (tab == ResultTab.Albums && albums.isNotEmpty()) {
                             items(albums.chunked(4), key = { it.first().key }, contentType = { "albums" }) { row ->
                                 Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -195,6 +202,23 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
         }
     }
     if (showDownloads) DownloadsDialog { showDownloads = false }
+}
+
+/** A result card's shape while people are still answering. */
+@Composable
+private fun SkeletonCard() {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Skeleton(Modifier.size(58.dp), RoundedCornerShape(14.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Skeleton(Modifier.fillMaxWidth(0.5f).height(14.dp))
+            Spacer(Modifier.height(7.dp))
+            Skeleton(Modifier.fillMaxWidth(0.3f).height(11.dp))
+            Spacer(Modifier.height(7.dp))
+            Skeleton(Modifier.fillMaxWidth(0.2f).height(10.dp))
+        }
+        Skeleton(Modifier.size(38.dp), CircleShape)
+    }
 }
 
 /** A starting point for the name: letters from the person's own name and a few digits. They still choose it. */
@@ -647,10 +671,23 @@ private val covers = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true
 }
 private val noCover = ConcurrentHashMap.newKeySet<String>()
 private val coverLookups = Semaphore(3) // it allows about 20 lookups a minute: only what's on screen, a few at a time
+// The same song can be on screen twice at once (a result and its download): both wait for the one lookup.
+private val lookingUp = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+private val lookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 private suspend fun loadCover(term: String, entity: String): ImageBitmap? {
     val key = "$entity:$term"
     if (term.isBlank() || key in noCover) return null
+    synchronized(covers) { covers[key] }?.let { return it }
+    val lookup = lookingUp.computeIfAbsent(key) { lookupScope.async { fetchCover(term, entity, key) } }
+    return try {
+        lookup.await()
+    } finally {
+        lookingUp.remove(key, lookup)
+    }
+}
+
+private suspend fun fetchCover(term: String, entity: String, key: String): ImageBitmap? {
     synchronized(covers) { covers[key] }?.let { return it }
     return coverLookups.withPermit {
         withContext(Dispatchers.IO) {

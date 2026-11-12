@@ -459,4 +459,26 @@ class KikuTest {
         assertEquals(listOf(readyLossless, readyLossy, busyLossless), listOf(busyLossless, readyLossy, readyLossless).sortedWith(BEST_FIRST))
         assertFalse(readyLossy.extension == "flac")
     }
+
+    @Test
+    fun theBestMatchComesFirstEvenWhenARemixIsSharedMore() {
+        val remix = "Music\\The Weeknd - Blinding Lights (Chromatics Remix).mp3"
+        val songs = groupSongs(listOf(file("a", remix), file("b", remix), file("c", remix), file("d", "Music\\The Weeknd - Blinding Lights.mp3")))
+        assertEquals("Blinding Lights (Chromatics Remix)", rankSongs(songs, "the weeknd blinding lights", ResultOrder.MostShared).first().title)
+        assertEquals(
+            listOf("Blinding Lights", "Blinding Lights (Chromatics Remix)"),
+            rankSongs(songs, "the weeknd blinding lights", ResultOrder.BestMatch).map { it.title },
+        )
+        assertEquals("Blinding Lights (Chromatics Remix)", rankSongs(songs, "blinding lights remix", ResultOrder.BestMatch).first().title) // asked for
+    }
+
+    @Test
+    fun aSharedPlaylistReadsAsAListOfItsSongs() {
+        val songs = listOf(
+            Song(1, "Blinding Lights", "The Weeknd", "", 200_000, "audio/mpeg", "/a", 0),
+            Song(2, "Levitating", "Dua Lipa", "", 203_000, "audio/mpeg", "/b", 0),
+        )
+        val text = shareText(Playlist("p", "Road Trip", emptyList(), "Songs for the drive"), songs)
+        assertEquals("Road Trip\nSongs for the drive\n2 songs · 7 min\n\n1. Blinding Lights – The Weeknd\n2. Levitating – Dua Lipa", text.replace("\r\n", "\n"))
+    }
 }

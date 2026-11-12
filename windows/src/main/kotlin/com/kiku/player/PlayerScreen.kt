@@ -51,6 +51,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
@@ -79,6 +82,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -97,9 +101,16 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,7 +126,7 @@ import kotlin.math.roundToInt
 
 /** Where the song is, updated every frame for whoever draws it. */
 @Composable
-private fun rememberPosition(): State<Long> = produceState(Player.positionMs) {
+internal fun rememberPosition(): State<Long> = produceState(Player.positionMs) {
     while (true) withFrameNanos { value = Player.positionMs }
 }
 
@@ -148,6 +159,8 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
                 SeekBar(position, Player.durationMs, compact = true)
             }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                VolumeControl()
+                Spacer(Modifier.width(4.dp))
                 IconLabel(Icons.Rounded.Equalizer, "Sound") { showSound = true }
                 Spacer(Modifier.width(6.dp))
                 IconLabel(Icons.Rounded.KeyboardArrowUp, "Open the player") { AppUi.showPlayer = true }
@@ -158,7 +171,7 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
 }
 
 @Composable
-private fun IconLabel(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+internal fun IconLabel(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
     Icon(icon, label, Modifier.size(40.dp).clip(CircleShape).bounceClick(onClick).padding(8.dp), tint = tint)
 }
 
@@ -225,7 +238,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                             PlayerView.Visual -> VisualizerStage(art, color, Player.isPlaying, Modifier.size(side))
                             PlayerView.Cover -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
                                 val scale by animateFloatAsState(if (Player.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
-                                Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
+                                if (!Motion.calm) Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
                                     val beat = Spectrum.bass()
                                     if (beat > 0.02f) {
                                         val radius = size.minDimension * (0.62f + 0.14f * beat)
@@ -236,7 +249,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                                     art,
                                     Modifier.fillMaxSize(0.9f)
                                         .graphicsLayer {
-                                            val pulse = scale * (1f + Spectrum.bass() * 0.025f) // the cover breathes with the beat
+                                            val pulse = scale * (1f + if (Motion.calm) 0f else Spectrum.bass() * 0.025f) // the cover breathes with the beat
                                             scaleX = pulse
                                             scaleY = pulse
                                         }
@@ -265,7 +278,11 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                 Row(
                     Modifier.align(Alignment.Center).liquidGlass(RoundedCornerShape(44.dp), glass).padding(horizontal = 18.dp, vertical = 8.dp),
                 ) { Controls(compact = false) }
-                GlassPill("Sound", Icons.Rounded.Equalizer, Modifier.align(Alignment.CenterEnd), glass) { showSound = true }
+                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                    VolumeControl()
+                    Spacer(Modifier.width(10.dp))
+                    GlassPill("Sound", Icons.Rounded.Equalizer, state = glass) { showSound = true }
+                }
             }
         }
     }
@@ -301,7 +318,7 @@ private fun TitleText(song: Song) {
  */
 @Composable
 private fun AmbientArt(art: Art?) {
-    val spin by rememberInfiniteTransition(label = "bg").animateFloat(0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin")
+    val spin = if (Motion.calm) 0f else rememberInfiniteTransition(label = "bg").animateFloat(0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin").value
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f
         Crossfade(art, Modifier.fillMaxSize(), animationSpec = tween(900), label = "ambient") { a ->
@@ -317,9 +334,12 @@ private fun AmbientArt(art: Art?) {
 
 // ---------- Sliders ----------
 
-/** A thin slider that thickens under the pointer. [onDrag] reports the live position (null when let go), [onCommit] the final one. */
+/**
+ * A thin slider that thickens under the pointer, filling with [active] while it's used. [onDrag] reports the live
+ * position (null when let go), [onCommit] the final one.
+ */
 @Composable
-private fun ThinSlider(fraction: Float, onDrag: (Float?) -> Unit, onCommit: (Float) -> Unit) {
+internal fun ThinSlider(fraction: Float, label: String, onDrag: (Float?) -> Unit, onCommit: (Float) -> Unit, active: Color = Accent) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     var dragging by remember { mutableStateOf(false) }
@@ -328,6 +348,14 @@ private fun ThinSlider(fraction: Float, onDrag: (Float?) -> Unit, onCommit: (Flo
     val commit by rememberUpdatedState(onCommit)
     Box(
         Modifier.fillMaxWidth().height(22.dp).hoverable(hover).pointerHoverIcon(PointerIcon.Hand)
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                setProgress { value ->
+                    commit(value.coerceIn(0f, 1f))
+                    true
+                }
+            }
             .pointerInput(Unit) { detectTapGestures { commit((it.x / size.width).coerceIn(0f, 1f)) } }
             .pointerInput(Unit) {
                 var last = 0f
@@ -355,12 +383,37 @@ private fun ThinSlider(fraction: Float, onDrag: (Float?) -> Unit, onCommit: (Flo
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(Modifier.fillMaxWidth().height(thickness).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)))
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(thickness).clip(CircleShape).background(if (dragging || hovered) Accent else Color.White))
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(thickness).clip(CircleShape).background(if (dragging || hovered) active else Color.White))
+    }
+}
+
+/** Kiku's own volume: the speaker mutes and unmutes, and the mouse wheel works anywhere over it. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun VolumeControl(modifier: Modifier = Modifier, active: Color = Accent, wide: Boolean = false) {
+    val level = Eq.volume
+    Row(
+        modifier.onPointerEvent(PointerEventType.Scroll) { event ->
+            Eq.changeVolume(level - event.changes.first().scrollDelta.y * 0.05f, remember = true)
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconLabel(
+            when {
+                level == 0f -> Icons.AutoMirrored.Rounded.VolumeOff
+                level < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
+                else -> Icons.AutoMirrored.Rounded.VolumeUp
+            },
+            if (level == 0f) "Unmute" else "Mute",
+        ) { Eq.toggleMute() }
+        Box(if (wide) Modifier.weight(1f) else Modifier.width(96.dp)) {
+            ThinSlider(level, "Volume", onDrag = { it?.let { f -> Eq.changeVolume(f, remember = false) } }, onCommit = { Eq.changeVolume(it, remember = true) }, active = active)
+        }
     }
 }
 
 @Composable
-private fun SeekBar(position: State<Long>, duration: Long, compact: Boolean) {
+internal fun SeekBar(position: State<Long>, duration: Long, compact: Boolean, active: Color = Accent) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val fraction = dragFraction ?: if (duration > 0) (position.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val now = (fraction * duration).toLong()
@@ -368,13 +421,13 @@ private fun SeekBar(position: State<Long>, duration: Long, compact: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(formatTime(now), fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f), modifier = Modifier.width(40.dp), textAlign = TextAlign.End)
             Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                ThinSlider(fraction, onDrag = { dragFraction = it }, onCommit = { Player.seek((it * duration).toLong()) })
+                ThinSlider(fraction, "Song position", onDrag = { dragFraction = it }, onCommit = { Player.seek((it * duration).toLong()) }, active = active)
             }
             Text(formatTime(duration), fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f), modifier = Modifier.width(40.dp))
         }
     } else {
         Column {
-            ThinSlider(fraction, onDrag = { dragFraction = it }, onCommit = { Player.seek((it * duration).toLong()) })
+            ThinSlider(fraction, "Song position", onDrag = { dragFraction = it }, onCommit = { Player.seek((it * duration).toLong()) }, active = active)
             Row {
                 Text(formatTime(now), fontSize = 12.sp, color = Color.White.copy(alpha = 0.6f))
                 Spacer(Modifier.weight(1f))
@@ -423,7 +476,7 @@ private fun SoundDialog(onClose: () -> Unit) {
                 Text("${Eq.boost}%", fontSize = 14.sp, color = if (Eq.boost > 100) Accent else Color.White.copy(alpha = 0.7f))
             }
             val range = Eq.MAX_BOOST - 100f
-            ThinSlider((Eq.boost - 100) / range, onDrag = { it?.let { f -> Eq.changeBoost(100 + (f * range).roundToInt()) } }, onCommit = { Eq.changeBoost(100 + (it * range).roundToInt()) })
+            ThinSlider((Eq.boost - 100) / range, "Loudness boost", onDrag = { it?.let { f -> Eq.changeBoost(100 + (f * range).roundToInt()) } }, onCommit = { Eq.changeBoost(100 + (it * range).roundToInt()) })
             Text(
                 "Going above 100% can distort the sound, and long listening at high volume can damage your hearing. It goes back to 100% each time Kiku starts.",
                 fontSize = 12.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.6f),

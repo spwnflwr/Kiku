@@ -4,7 +4,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,6 +27,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +70,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -91,6 +101,8 @@ val Bg = Color(0xFF0D0D0F) // the logo's panel colour
 val Accent = Color(0xFF1ED760)
 val Subtle = Color(0xFFA7A7AD)
 val Danger = Color(0xFFE5484D)
+/** Red for words on Kiku's dark cards, where [Danger] is too dark to read easily. */
+val DangerText = Color(0xFFFF6B6B)
 val SheetBg = Color(0xFF1A1A20)
 
 fun Color.darken(f: Float) = lerp(this, Color.Black, f)
@@ -121,15 +133,32 @@ fun Modifier.liquidGlass(shape: Shape, state: HazeState? = null, tint: Color = C
         .drawBehind { drawRect(Sheen) }
         .border(1.dp, Rim, shape)
 
-/** Apple-style squish on press instead of a ripple, and the hand pointer a desktop expects. */
+/**
+ * Apple-style squish on press instead of a ripple, and the hand pointer a desktop expects. Reached with Tab, it shows
+ * a white ring, so people using the keyboard can see where they are.
+ */
 @Composable
 fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val hovered by source.collectIsHoveredAsState()
+    val focused by source.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (pressed) 0.93f else if (hovered) 1.03f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
+        .drawWithContent {
+            drawContent()
+            if (focused) {
+                val inset = 1.dp.toPx()
+                drawRoundRect(
+                    Color.White,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - 2 * inset, size.height - 2 * inset),
+                    cornerRadius = CornerRadius(minOf(size.minDimension / 2, 14.dp.toPx())),
+                    style = Stroke(2.dp.toPx()),
+                )
+            }
+        }
         .pointerHoverIcon(PointerIcon.Hand)
         .clickable(interactionSource = source, indication = null, onClick = onClick)
 }
@@ -204,7 +233,7 @@ fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
     Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
         when {
             a != null -> Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            live -> SpectrumArt(Modifier.fillMaxSize())
+            live -> SpectrumArt(Modifier.fillMaxSize(), still = Motion.calm)
             else -> Box(
                 Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B3552), Color(0xFF17161C)))),
                 contentAlignment = Alignment.Center,
@@ -304,6 +333,15 @@ fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, onPick: (T
     }
 }
 
+/** A grey stand-in, shaped like what's loading, that pulses gently (or sits still when Windows asks for fewer animations). */
+@Composable
+fun Skeleton(modifier: Modifier, shape: Shape = RoundedCornerShape(6.dp)) {
+    val alpha = if (Motion.calm) 0.08f else {
+        rememberInfiniteTransition(label = "skeleton").animateFloat(0.05f, 0.13f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "pulse").value
+    }
+    Box(modifier.clip(shape).background(Color.White.copy(alpha = alpha)))
+}
+
 @Composable
 fun EmptyState(message: String, icon: ImageVector) {
     Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -317,7 +355,7 @@ fun EmptyState(message: String, icon: ImageVector) {
 @Composable
 fun AppBackground(color: Color) {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to color.darken(0.35f), 0.55f to Bg)))
-    Canvas(Modifier.fillMaxSize()) {
+    if (!Motion.calm) Canvas(Modifier.fillMaxSize()) {
         val beat = Spectrum.bass()
         if (beat > 0.02f) {
             val hub = androidx.compose.ui.geometry.Offset(size.width / 2, 0f)

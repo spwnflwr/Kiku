@@ -68,19 +68,16 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.Notification
-import androidx.compose.ui.window.Tray
-import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import androidx.compose.ui.window.rememberTrayState
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
 import java.awt.Dimension
+import java.awt.TrayIcon
 import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.file.FileSystems
@@ -97,7 +94,6 @@ fun main() {
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp), position = WindowPosition(Alignment.Center))
         val icon = remember { BitmapPainter(useResource("kiku.png", ::loadImageBitmap)) }
-        val tray = rememberTrayState()
         var shown by remember { mutableStateOf(true) }
         var raise by remember { mutableIntStateOf(0) }
         fun open() {
@@ -105,23 +101,19 @@ fun main() {
             raise++
         }
         LaunchedEffect(Unit) { OneKiku.onAnotherLaunch(::open) }
-        val song = Player.current
-        Tray(icon, tray, tooltip = song?.let { "${it.title} · ${it.artist}".take(120) } ?: "Kiku", onAction = ::open) {
-            Item("Open Kiku", onClick = ::open)
-            Item(if (Player.isPlaying) "Pause" else "Play", enabled = song != null, onClick = { Player.toggle() })
-            Item("Next", enabled = song != null, onClick = { Player.next() })
-            Item("Previous", enabled = song != null, onClick = { Player.previous() })
-            Separator()
-            Item("Quit Kiku", onClick = ::exitApplication)
-        }
+        val tray = rememberKikuTrayIcon(::open)
+        TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
         Window(
             onCloseRequest = {
-                if (!isTraySupported) exitApplication() // with no tray icon to come back from, closing quits
-                shown = false // the music keeps going; Quit in the tray icon's menu is what ends Kiku
-                if (isTraySupported && !Store.toldAboutTray) {
-                    tray.sendNotification(Notification("Kiku is still playing", "It's in the tray by the clock. Right-click its icon to quit."))
-                    Store.toldAboutTray = true
-                    Store.save()
+                if (tray == null || !Store.closeToTray) {
+                    exitApplication() // with no tray to come back from, or if the person chose so, closing quits
+                } else {
+                    shown = false // the music keeps going; Quit in the tray panel is what ends Kiku
+                    if (!Store.toldAboutTray) {
+                        tray.displayMessage("Kiku is still playing", "It's in the tray by the clock. Click its icon for the controls, or to quit.", TrayIcon.MessageType.INFO)
+                        Store.toldAboutTray = true
+                        Store.save()
+                    }
                 }
             },
             visible = shown,
@@ -133,6 +125,7 @@ fun main() {
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(1000, 660)
                 darkTitleBar(window.windowHandle)
+                AppUi.windowHandle = window.windowHandle
             }
             LaunchedEffect(raise) {
                 if (raise == 0) return@LaunchedEffect
@@ -185,6 +178,24 @@ object OneKiku {
 internal interface User32Extra : StdCallLibrary {
     @Suppress("FunctionName")
     fun AllowSetForegroundWindow(processId: Int): Boolean
+
+    @Suppress("FunctionName")
+    fun SystemParametersInfoW(action: Int, param: Int, value: IntByReference, winIni: Int): Boolean
+}
+
+/**
+ * Whether Windows has "Animation effects" turned off, which people do on slow PCs and when motion bothers them. Kiku
+ * then stops what moves on its own every frame: the glow behind the pages, the bars in the player bar, the turning
+ * background. The visualizer still moves, since showing it is a choice.
+ */
+object Motion {
+    // shortcut: read once when Kiku starts; watch WM_SETTINGCHANGE if people expect it to follow the setting live.
+    val calm: Boolean by lazy {
+        runCatching {
+            val on = IntByReference(1)
+            Native.load("user32", User32Extra::class.java).SystemParametersInfoW(0x1042, 0, on, 0) && on.value == 0 // SPI_GETCLIENTAREAANIMATION
+        }.getOrDefault(false)
+    }
 }
 
 /**

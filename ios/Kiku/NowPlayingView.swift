@@ -1,3 +1,4 @@
+import MediaPlayer
 import SwiftUI
 import UIKit
 
@@ -33,6 +34,7 @@ struct NowPlayingView: View {
                     .animation(.easeInOut(duration: 0.3), value: mode)
                 SeekBar().padding(.top, 14)
                 TransportControls().padding(.top, 10)
+                VolumeRow().padding(.top, 6)
                 pills.padding(.vertical, 12)
             }
             .padding(.horizontal, 24)
@@ -114,7 +116,7 @@ struct NowPlayingView: View {
                 GeometryReader { geometry in
                     let side = min(geometry.size.width, geometry.size.height)
                     BreathingCover(song: song, side: side)
-                        .background { BeatGlow(color: color).frame(width: side * 1.6, height: side * 1.6) }
+                        .background { if !calmMotion { BeatGlow(color: color).frame(width: side * 1.6, height: side * 1.6) } }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .gesture(closeGesture)
@@ -173,9 +175,31 @@ private struct AmbientBackground: View {
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.9), value: art == nil)
         .onAppear {
+            guard !calmMotion else { return }
             withAnimation(.linear(duration: 50).repeatForever(autoreverses: false)) { turned = true }
         }
     }
+}
+
+/// The phone's own volume, as in Apple Music's player. It's iOS's own slider, so the volume buttons move it too.
+private struct VolumeRow: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill").font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.7))
+            SystemVolume().frame(height: 34)
+            Image(systemName: "speaker.wave.3.fill").font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.7))
+        }
+    }
+}
+
+private struct SystemVolume: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.tintColor = .white
+        return view
+    }
+
+    func updateUIView(_ view: MPVolumeView, context: Context) {}
 }
 
 /// A soft glow behind the cover that swells with the bass.
@@ -217,7 +241,7 @@ private struct BreathingCover: View {
 
     private func beatScale() -> CGFloat {
         Spectrum.shared.advance()
-        return 1 + CGFloat(Spectrum.shared.bass()) * 0.025
+        return calmMotion ? 1 : 1 + CGFloat(Spectrum.shared.bass()) * 0.025
     }
 }
 
@@ -370,12 +394,21 @@ private struct TransportControls: View {
 
 // MARK: - Sound
 
-/// Equalizer and loudness boost, with the live spectrum moving behind the band sliders.
+/// Equalizer and loudness boost, with the live spectrum moving behind the band sliders. The sheet can't be dragged:
+/// while it was still sliding open, it took drags meant for a slider, moving the whole sheet instead. Done closes it.
 private struct SoundSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
         let eq = Eq.shared
         VStack(alignment: .leading, spacing: 0) {
-            Text("Equalizer").font(.system(size: 22, weight: .bold))
+            HStack {
+                Text("Equalizer").font(.system(size: 22, weight: .bold))
+                Spacer(minLength: 0)
+                Button("Done") { dismiss() }
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Color.kikuGreen)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(Eq.presets.indices, id: \.self) { index in
@@ -414,8 +447,9 @@ private struct SoundSheet: View {
             Spacer(minLength: 0)
         }
         .padding(24)
-        .presentationDetents([.height(440), .large])
-        .presentationDragIndicator(.visible)
+        .presentationDetents([.height(500)])
+        .presentationDragIndicator(.hidden)
+        .interactiveDismissDisabled()
         .glassSheet()
     }
 

@@ -252,14 +252,17 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
     }
 }
 
-/** Equalizer bars rising from the bottom edge. Silence draws nothing, unless [rest] gives a bar a height to sit at. */
+/**
+ * Equalizer bars rising from the bottom edge. Silence draws nothing, unless [rest] gives a bar a height to sit at.
+ * [still] bars stay at that height instead of following the music.
+ */
 @Composable
-fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Float = { 0f }) {
+fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Float = { 0f }, still: Boolean = Motion.calm) {
     Canvas(modifier) {
         val slot = size.width / bars
         val width = slot * 0.62f
         for (i in 0 until bars) {
-            val height = size.height * max(rest(i), Spectrum.band(i, bars))
+            val height = size.height * if (still) rest(i) else max(rest(i), Spectrum.band(i, bars))
             if (height < width) continue // anything shorter would just be a dot
             drawRoundRect(
                 brush,
@@ -275,9 +278,14 @@ private val ringBrush = Brush.sweepGradient(listOf(Accent, Color(0xFF4FC3F7), Co
 
 /** Stands in for missing cover art: [center] ringed by the live spectrum, bass at the top, treble at the bottom. */
 @Composable
-fun SpectrumArt(modifier: Modifier = Modifier, center: @Composable BoxScope.() -> Unit = { LogoMark(Modifier.fillMaxWidth(0.3f)) }) {
+fun SpectrumArt(
+    modifier: Modifier = Modifier,
+    brush: Brush = ringBrush,
+    still: Boolean = false,
+    center: @Composable BoxScope.() -> Unit = { LogoMark(Modifier.fillMaxWidth(0.3f)) },
+) {
     Box(modifier.background(Brush.radialGradient(listOf(Color(0xFF2A2440), Bg))), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
+        if (!still) Canvas(Modifier.fillMaxSize()) {
             val side = size.minDimension
             val small = side < 200.dp.toPx()
             val spokes = if (small) 12 else SPECTRUM_BANDS
@@ -293,7 +301,7 @@ fun SpectrumArt(modifier: Modifier = Modifier, center: @Composable BoxScope.() -
                 val y = -cos(angle).toFloat()
                 for (mirror in floatArrayOf(-1f, 1f)) {
                     drawLine(
-                        ringBrush,
+                        brush,
                         start = this.center + Offset(mirror * x * ring, y * ring),
                         end = this.center + Offset(mirror * x * (ring + length), y * (ring + length)),
                         strokeWidth = stroke,
@@ -312,7 +320,7 @@ private enum class VisualStyle(val label: String) { Ring("Ring"), Bars("Bars"), 
 @Composable
 fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifier = Modifier) {
     var style by rememberSaveable { mutableStateOf(VisualStyle.Ring) }
-    val tint = lerp(color, Color.White, 0.4f)
+    val colors = art?.palette?.takeIf { it.size > 1 } ?: listOf(color, lerp(color, Color.White, 0.4f), Color.White)
     Box(
         modifier.clip(RoundedCornerShape(24.dp)).clickable(interactionSource = null, indication = null, onClickLabel = "Change visualizer") {
             style = VisualStyle.entries[(style.ordinal + 1) % VisualStyle.entries.size]
@@ -321,11 +329,11 @@ fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifie
     ) {
         Crossfade(style, Modifier.fillMaxSize(), animationSpec = tween(450), label = "visualStyle") { current ->
             when (current) {
-                VisualStyle.Ring -> SpectrumArt(Modifier.fillMaxSize()) {
+                VisualStyle.Ring -> SpectrumArt(Modifier.fillMaxSize(), if (art != null) Brush.sweepGradient(colors + colors.first()) else ringBrush) {
                     if (art != null) SpinningCover(art, playing) else LogoMark(Modifier.fillMaxWidth(0.3f))
                 }
-                VisualStyle.Bars -> MirrorBars(tint, Modifier.fillMaxSize())
-                VisualStyle.Waves -> Waves(color, tint, Modifier.fillMaxSize())
+                VisualStyle.Bars -> MirrorBars(colors, Modifier.fillMaxSize())
+                VisualStyle.Waves -> Waves(colors, Modifier.fillMaxSize())
             }
         }
         Text(
@@ -350,12 +358,12 @@ private fun SpinningCover(art: Art, playing: Boolean) {
 }
 
 @Composable
-private fun MirrorBars(tint: Color, modifier: Modifier) {
+private fun MirrorBars(colors: List<Color>, modifier: Modifier) {
+    val brush = remember(colors) { Brush.verticalGradient(colors + colors.reversed().drop(1)) } // the same colours out from the middle both ways
     Canvas(modifier) {
         val bars = 36
         val slot = size.width / bars
         val width = slot * 0.6f
-        val brush = Brush.verticalGradient(listOf(tint, Color.White, tint))
         for (i in 0 until bars) {
             val height = size.height * 0.9f * Spectrum.band(i, bars)
             if (height < width * 2) continue // anything shorter would just be a dot
@@ -371,8 +379,8 @@ private fun MirrorBars(tint: Color, modifier: Modifier) {
 
 /** Three soft layers the music stretches away from the centre line, tapering off at both edges. */
 @Composable
-private fun Waves(color: Color, tint: Color, modifier: Modifier) {
-    val layers = listOf(color, tint, Color.White)
+private fun Waves(colors: List<Color>, modifier: Modifier) {
+    val layers = List(3) { colors[it % colors.size] }
     Canvas(modifier) {
         val points = 24
         val middle = this.center.y

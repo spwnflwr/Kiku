@@ -1,5 +1,14 @@
 package com.kiku.player
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
@@ -105,9 +114,12 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
     var query by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf(ResultTab.Songs) }
     var openAlbumKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var order by rememberSaveable { mutableStateOf(ResultOrder.BestMatch) }
+    var showDownloads by remember { mutableStateOf(false) }
     val results = Soulseek.results
-    val songs = remember(results) { groupSongs(results) }
-    val losslessSongs = remember(results) { groupSongs(results.filter { it.lossless }) }
+    val searched = Soulseek.lastQuery
+    val songs = remember(results, order, searched) { rankSongs(groupSongs(results), searched, order) }
+    val losslessSongs = remember(results, order, searched) { rankSongs(groupSongs(results.filter { it.lossless }), searched, order) }
     val albums = remember(results) { groupAlbums(results) }
     val resultsList = rememberLazyListState()
     BackHandler(openAlbumKey != null) { openAlbumKey = null }
@@ -133,7 +145,7 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
             contentPadding = PaddingValues(bottom = bottomPadding + 16.dp),
         ) {
             item(contentType = "title") {
-                Row(Modifier.statusBarsPadding().padding(start = 12.dp, top = 16.dp, end = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, top = 16.dp, end = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (openAlbum != null) {
                         IconButton({ openAlbumKey = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                     } else {
@@ -141,6 +153,11 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
                     }
                     Spacer(Modifier.width(4.dp))
                     Text(if (openAlbum != null) "Album" else "Online", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+                    Spacer(Modifier.weight(1f))
+                    if (Soulseek.account != null) {
+                        val going = Soulseek.downloads.count { it.active }
+                        GlassChip("Downloads", going > 0, going.takeIf { it > 0 }) { showDownloads = true }
+                    }
                 }
             }
             when {
@@ -156,14 +173,13 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
                             Soulseek.search(query)
                         }
                     }
-                    item(contentType = "resultsHeader") { SearchHeader(songs.size, albums.size, losslessSongs.size, tab) { tab = it } }
-                    val shownKeys = results.mapTo(HashSet()) { it.key }
-                    val others = Soulseek.downloads.filter { it.result.key !in shownKeys && it.stage != Stage.Done }
-                    if (others.isNotEmpty()) {
-                        item(contentType = "section") { SectionTitle("Downloads") }
-                        items(others, key = { "active:" + it.result.key }, contentType = { "track" }) { TrackRow(it.result) }
+                    item(contentType = "resultsHeader") {
+                        SearchHeader(songs.size, albums.size, losslessSongs.size, tab, order, onOrder = { order = it }) { tab = it }
                     }
-                    if (Soulseek.lastQuery.isEmpty() && results.isEmpty() && others.isEmpty()) {
+                    if (Soulseek.searching && results.isEmpty()) {
+                        items(4, contentType = { "skeleton" }) { SkeletonCard() }
+                    }
+                    if (Soulseek.lastQuery.isEmpty() && results.isEmpty()) {
                         item(contentType = "empty") {
                             EmptyState("Search for any song, and download it straight into your library.", Icons.Rounded.Public)
                         }
@@ -184,11 +200,88 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
             }
         }
     }
+    if (showDownloads) DownloadsSheet { showDownloads = false }
+}
+
+/** A result card's shape while people are still answering. */
+@Composable
+private fun SkeletonCard() {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Skeleton(Modifier.size(58.dp), RoundedCornerShape(14.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Skeleton(Modifier.fillMaxWidth(0.5f).height(14.dp))
+            Spacer(Modifier.height(7.dp))
+            Skeleton(Modifier.fillMaxWidth(0.3f).height(11.dp))
+        }
+        Skeleton(Modifier.size(38.dp), CircleShape)
+    }
+}
+
+/** Every song downloading or downloaded since Kiku opened, newest first, with what each one is waiting for. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DownloadsSheet(onClose: () -> Unit) {
+    val downloads = Soulseek.downloads
+    val going = downloads.count { it.active }
+    val done = downloads.count { it.stage == Stage.Done }
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = SheetBg, contentColor = Color.White) {
+        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
+            Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                listOfNotNull("$going on the way".takeIf { going > 0 }, "${songCount(done)} in your library".takeIf { done > 0 }).joinToString("  ·  ").ifEmpty { "Nothing yet" },
+                fontSize = 13.sp, color = Subtle,
+            )
+        }
+        if (downloads.isEmpty()) {
+            EmptyState("Songs you download show up here, with how far along each one is.", Icons.Rounded.Download)
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
+        } else {
+            LazyColumn(Modifier.fillMaxHeight(0.85f).navigationBarsPadding()) {
+                items(downloads.toList(), contentType = { "download" }) { DownloadRow(it) }
+            }
+        }
+    }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp))
+private fun DownloadRow(download: Download) {
+    val result = download.result
+    val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
+    val status = when (download.stage) {
+        Stage.Connecting -> download.note ?: "Asking ${result.uploader}…"
+        Stage.Queued -> download.note?.let { "$it at ${result.uploader}" } ?: "Waiting for ${result.uploader} to send it"
+        Stage.Downloading -> "%.1f of %.1f MB  ·  %d%%".format(download.received / 1_048_576f, download.total / 1_048_576f, (fraction * 100).toInt())
+        Stage.Done -> "In your library"
+        Stage.Failed -> download.note ?: "Couldn't download this one. Tap to try again."
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Cover("${result.artist} ${result.title}", "song", result.title, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(result.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${result.artist.ifEmpty { "Unknown artist" }}  ·  ${result.format}", fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    status, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = when (download.stage) {
+                        Stage.Done -> Accent
+                        Stage.Failed -> Amber
+                        else -> Color.White.copy(alpha = 0.75f)
+                    },
+                )
+            }
+            DownloadControl(result)
+        }
+        if (download.stage == Stage.Downloading) {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(4.dp).clip(CircleShape),
+                color = Accent, trackColor = Color.White.copy(alpha = 0.1f), drawStopIndicator = {},
+            )
+        }
+    }
 }
 
 /** A starting point for the name: letters from the person's own name and a few digits. They still choose it. */
@@ -256,7 +349,7 @@ private fun SignInCard(userName: String) {
 // ---------- Results header ----------
 
 @Composable
-private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, tab: ResultTab, onTab: (ResultTab) -> Unit) {
+private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, tab: ResultTab, order: ResultOrder, onOrder: (ResultOrder) -> Unit, onTab: (ResultTab) -> Unit) {
     val results = Soulseek.results
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp)) {
         if (Soulseek.lastQuery.isNotEmpty()) {
@@ -284,11 +377,17 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
         }
         if (songCount > 0) {
             Spacer(Modifier.height(12.dp))
-            // Scrolls on a narrow screen, so no chip gets squeezed until its number breaks.
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassChip("Songs", tab == ResultTab.Songs, songCount) { onTab(ResultTab.Songs) }
-                if (albumCount > 0) GlassChip("Albums", tab == ResultTab.Albums, albumCount) { onTab(ResultTab.Albums) }
-                if (losslessCount > 0) GlassChip("Lossless", tab == ResultTab.Lossless, losslessCount) { onTab(ResultTab.Lossless) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Scrolls on a narrow screen, so no chip gets squeezed until its number breaks.
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassChip("Songs", tab == ResultTab.Songs, songCount) { onTab(ResultTab.Songs) }
+                    if (albumCount > 0) GlassChip("Albums", tab == ResultTab.Albums, albumCount) { onTab(ResultTab.Albums) }
+                    if (losslessCount > 0) GlassChip("Lossless", tab == ResultTab.Lossless, losslessCount) { onTab(ResultTab.Lossless) }
+                }
+                if (tab != ResultTab.Albums) {
+                    Spacer(Modifier.width(8.dp))
+                    SortMenu(order, ResultOrder.entries, { it.label }, onOrder)
+                }
             }
             Spacer(Modifier.height(6.dp))
         }
@@ -520,10 +619,23 @@ private fun DownloadNote(result: SearchResult) {
 private val covers = LruCache<String, ImageBitmap>(120)
 private val noCover = ConcurrentHashMap.newKeySet<String>()
 private val coverLookups = Semaphore(3) // it allows about 20 lookups a minute: only what's on screen, a few at a time
+// The same song can be on screen twice at once (a result and its download): both wait for the one lookup.
+private val lookingUp = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+private val lookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 private suspend fun loadCover(term: String, entity: String): ImageBitmap? {
     val key = "$entity:$term"
     if (term.isBlank() || key in noCover) return null
+    covers.get(key)?.let { return it }
+    val lookup = lookingUp.computeIfAbsent(key) { lookupScope.async { fetchCover(term, entity, key) } }
+    return try {
+        lookup.await()
+    } finally {
+        lookingUp.remove(key, lookup)
+    }
+}
+
+private suspend fun fetchCover(term: String, entity: String, key: String): ImageBitmap? {
     covers.get(key)?.let { return it }
     return coverLookups.withPermit {
         withContext(Dispatchers.IO) {

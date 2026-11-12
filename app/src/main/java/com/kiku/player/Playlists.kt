@@ -1,5 +1,25 @@
 package com.kiku.player
 
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.LruCache
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.palette.graphics.Palette
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
@@ -136,7 +156,83 @@ internal fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
 
 // ---------- What the person has organised ----------
 
-data class Playlist(val id: String, val name: String, val songPaths: List<String>)
+/** [cover] names a picture the person chose, kept by [Covers]; empty means the songs' own art makes the cover. */
+data class Playlist(val id: String, val name: String, val songPaths: List<String>, val description: String = "", val cover: String = "")
+
+/** A playlist as plain text to share: its name, what it's about, and its songs in order. */
+internal fun shareText(playlist: Playlist, songs: List<Song>) = buildString {
+    appendLine(playlist.name)
+    if (playlist.description.isNotBlank()) appendLine(playlist.description.trim())
+    appendLine("${songCount(songs.size)} · ${totalLength(songs)}")
+    appendLine()
+    songs.forEachIndexed { i, song -> appendLine("${i + 1}. ${song.title} – ${song.artist}") }
+}.trimEnd()
+
+/**
+ * Pictures people choose for their playlists, copied into Kiku's private storage, cut square and shrunk, so the
+ * original can go and a huge photo can't slow Kiku down.
+ */
+object Covers {
+    private lateinit var folder: File
+    private val cache = LruCache<String, Art>(12)
+
+    fun attach(context: Context) {
+        folder = File(context.filesDir, "covers")
+    }
+
+    /** Only a plain name, as Kiku makes them. */
+    fun file(name: String): File? = name.takeIf { it.isNotEmpty() && File(it).name == it }?.let { File(folder, it) }
+
+    /** The new cover's name, or null if [uri] isn't a picture Kiku can read. */
+    fun import(context: Context, uri: Uri): String? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 600) sample *= 2
+        val full = context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+            ?: return null
+        val side = minOf(full.width, full.height)
+        // shortcut: the photo's rotation tag is ignored, so a sideways phone photo stays sideways; read EXIF if people mind.
+        val square = Bitmap.createBitmap(full, (full.width - side) / 2, (full.height - side) / 2, side, side)
+        val small = if (side > 600) Bitmap.createScaledBitmap(square, 600, 600, true) else square
+        val name = "${UUID.randomUUID()}.jpg"
+        folder.mkdirs()
+        File(folder, name).outputStream().use { check(small.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
+        name
+    }.getOrNull()
+
+    fun delete(name: String) {
+        file(name)?.delete()
+        synchronized(cache) { cache.snapshot().keys.filter { it.startsWith("$name@") }.forEach { cache.remove(it) } }
+    }
+
+    fun cached(name: String, sizePx: Int): Art? = synchronized(cache) { cache.get("$name@$sizePx") }
+
+    suspend fun load(name: String, sizePx: Int): Art? {
+        cached(name, sizePx)?.let { return it }
+        val file = file(name) ?: return null
+        return withContext(Dispatchers.IO) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= sizePx) sample *= 2
+            val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@withContext null
+            val p = Palette.from(bmp).generate()
+            val color = Color(p.vibrantSwatch?.rgb ?: p.dominantSwatch?.rgb ?: DefaultArtColor.toArgb())
+            Art(bmp, color, paletteOf(p, color))
+        }?.also { synchronized(cache) { cache.put("$name@$sizePx", it) } }
+    }
+}
+
+/** The picture chosen for a playlist, if there is one. */
+@Composable
+internal fun rememberCover(playlist: Playlist?, sizePx: Int): Art? {
+    val name = playlist?.cover.orEmpty()
+    val art by produceState(name.takeIf { it.isNotEmpty() }?.let { Covers.cached(it, sizePx) }, name) {
+        value = name.takeIf { it.isNotEmpty() }?.let { Covers.load(it, sizePx) }
+    }
+    return art
+}
 
 internal const val LIKED_ID = "liked"
 
@@ -157,6 +253,7 @@ object UserLibrary {
 
     fun attach(context: Context) {
         if (prefs != null) return
+        Covers.attach(context)
         val saved = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
         prefs = saved
         sortOrder = SortOrder.entries.firstOrNull { it.name == saved.getString("sort", null) } ?: SortOrder.TitleAz
@@ -164,7 +261,7 @@ object UserLibrary {
         for (i in 0 until list.length()) {
             val playlist = list.getJSONObject(i)
             val paths = playlist.getJSONArray("songs")
-            playlists += Playlist(playlist.getString("id"), playlist.getString("name"), List(paths.length()) { paths.getString(it) })
+            playlists += Playlist(playlist.getString("id"), playlist.getString("name"), List(paths.length()) { paths.getString(it) }, playlist.optString("description"), playlist.optString("cover"))
         }
         val allEdits = JSONObject(saved.getString("edits", "{}").orEmpty())
         for (path in allEdits.keys()) {
@@ -194,12 +291,12 @@ object UserLibrary {
         forgetLyrics(song)
     }
 
-    fun createPlaylist(name: String, songPaths: List<String> = emptyList()) {
-        playlists += Playlist(UUID.randomUUID().toString(), name, songPaths)
+    fun createPlaylist(name: String, songPaths: List<String> = emptyList(), description: String = "", cover: String = "") {
+        playlists += Playlist(UUID.randomUUID().toString(), name, songPaths, description, cover)
         savePlaylists()
     }
 
-    fun renamePlaylist(id: String, name: String) = update(id) { it.copy(name = name) }
+    fun editPlaylist(id: String, name: String, description: String, cover: String) = update(id) { it.copy(name = name, description = description, cover = cover) }
 
     fun toggleSong(id: String, path: String) = update(id) {
         it.copy(songPaths = if (path in it.songPaths) it.songPaths - path else it.songPaths + path)
@@ -214,6 +311,7 @@ object UserLibrary {
     }
 
     fun deletePlaylist(id: String) {
+        playlists.firstOrNull { it.id == id }?.let { Covers.delete(it.cover) }
         playlists.removeAll { it.id == id }
         savePlaylists()
     }
@@ -238,7 +336,7 @@ object UserLibrary {
         val saved = prefs ?: return
         val all = JSONArray()
         for (playlist in playlists) {
-            all.put(JSONObject().put("id", playlist.id).put("name", playlist.name).put("songs", JSONArray(playlist.songPaths)))
+            all.put(JSONObject().put("id", playlist.id).put("name", playlist.name).put("songs", JSONArray(playlist.songPaths)).put("description", playlist.description).put("cover", playlist.cover))
         }
         saved.edit().putString("playlists", all.toString()).apply()
     }
@@ -302,7 +400,7 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
         items(UserLibrary.playlists.chunked(2), key = { it.first().id }, contentType = { "cards" }) { pair ->
             CardRow(Modifier.animateItem(fadeOutSpec = null)) {
                 pair.forEach { playlist ->
-                    CollectionCard(playlist.name, songsIn(playlist, all), Modifier.weight(1f)) { onOpen("p:" + playlist.id) }
+                    CollectionCard(playlist.name, songsIn(playlist, all), Modifier.weight(1f), playlist) { onOpen("p:" + playlist.id) }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
@@ -359,17 +457,19 @@ private fun NewPlaylistRow() {
     var creating by remember { mutableStateOf(false) }
     ActionRow(Icons.Rounded.Add, "New playlist") { creating = true }
     if (creating) {
-        NameDialog("New playlist", "", "Create", onCancel = { creating = false }) {
-            UserLibrary.createPlaylist(it)
+        PlaylistDialog("New playlist", "Create", null, emptyList(), onCancel = { creating = false }) { name, description, cover ->
+            UserLibrary.createPlaylist(name, description = description, cover = cover)
             creating = false
         }
     }
 }
 
-/** A playlist's cover: its first four songs' art as a grid, or the one cover when it has fewer. */
+/** A playlist's cover: the picture chosen for it, or its first four songs' art as a grid, or the one cover when it has fewer. */
 @Composable
-private fun PlaylistCover(songs: List<Song>, modifier: Modifier) {
-    if (songs.size < 4) {
+internal fun PlaylistCover(songs: List<Song>, modifier: Modifier, playlist: Playlist? = null) {
+    if (!playlist?.cover.isNullOrEmpty()) {
+        ArtImage(rememberCover(playlist, 320), modifier)
+    } else if (songs.size < 4) {
         ArtImage(rememberArt(songs.firstOrNull()?.id, 320), modifier)
     } else {
         Column(modifier) {
@@ -383,9 +483,9 @@ private fun PlaylistCover(songs: List<Song>, modifier: Modifier) {
 }
 
 @Composable
-private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, onOpen: () -> Unit) {
+private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, playlist: Playlist? = null, onOpen: () -> Unit) {
     Column(modifier.bounceClick(onOpen).liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp)) {
-        PlaylistCover(songs, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+        PlaylistCover(songs, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)), playlist)
         Spacer(Modifier.height(8.dp))
         Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(songCount(songs.size), fontSize = 12.sp, color = Subtle)
@@ -402,8 +502,8 @@ internal fun totalLength(songs: List<Song>): String {
 
 /** The top of an opened page: a way back, its big cover with its colour washing down the page, its name and how long it runs. */
 @Composable
-private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Unit) {
-    val tint = rememberArt(songs.firstOrNull()?.id, 160)?.color ?: DefaultArtColor
+private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Unit, playlist: Playlist? = null) {
+    val tint = (rememberCover(playlist, 160) ?: rememberArt(songs.firstOrNull()?.id, 160))?.color ?: DefaultArtColor
     Column(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.45f), Color.Transparent)))
             .statusBarsPadding().padding(bottom = 6.dp),
@@ -412,12 +512,19 @@ private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Uni
         PlaylistCover(
             songs,
             Modifier.align(Alignment.CenterHorizontally).size(190.dp).shadow(24.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)),
+            playlist,
         )
         Spacer(Modifier.height(14.dp))
         Text(
             title, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         )
+        playlist?.description?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it, fontSize = 14.sp, lineHeight = 19.sp, color = Color.White.copy(alpha = 0.8f), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp),
+            )
+        }
         Text(
             if (songs.isEmpty()) songCount(0) else "${songCount(songs.size)} · ${totalLength(songs)}",
             fontSize = 13.sp, color = Subtle, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -428,23 +535,28 @@ private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Uni
 /** An open playlist's header, with adding songs, renaming and deleting. Liked songs can only be added to. */
 @Composable
 private fun PlaylistHeader(playlist: Playlist, songs: List<Song>, all: List<Song>, onBack: () -> Unit) {
-    var renaming by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     Column {
-        CollectionHeader(playlist.name, songs, onBack)
+        CollectionHeader(playlist.name, songs, onBack, playlist)
         Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassPill("Add songs", Icons.Rounded.Add, Modifier.weight(1f)) { picking = true }
+            GlassIcon(Icons.Rounded.Share, "Share this playlist") {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText(playlist, songs))
+                context.startActivity(Intent.createChooser(send, "Share ${playlist.name}"))
+            }
             if (playlist.id != LIKED_ID) {
-                GlassIcon(Icons.Rounded.Edit, "Rename playlist") { renaming = true }
+                GlassIcon(Icons.Rounded.Edit, "Edit name, picture and description") { editing = true }
                 GlassIcon(Icons.Rounded.Delete, "Delete playlist") { deleting = true }
             }
         }
     }
-    if (renaming) {
-        NameDialog("Rename playlist", playlist.name, "Save", onCancel = { renaming = false }) {
-            UserLibrary.renamePlaylist(playlist.id, it)
-            renaming = false
+    if (editing) {
+        PlaylistDialog("Edit details", "Save", playlist, songs, onCancel = { editing = false }) { name, description, cover ->
+            UserLibrary.editPlaylist(playlist.id, name, description, cover)
+            editing = false
         }
     }
     if (deleting) {
@@ -540,7 +652,7 @@ internal fun SongMenu(song: Song, openPlaylist: Playlist?, onEdited: (Song) -> U
                         onClose()
                     }
                 }
-                MenuRow(Icons.Rounded.DeleteForever, "Delete from device", Danger) {
+                MenuRow(Icons.Rounded.DeleteForever, "Delete from device", DangerText) {
                     onClose()
                     onDelete()
                 }
@@ -580,8 +692,8 @@ private fun AddToPlaylistSheet(song: Song, onClose: () -> Unit) {
         }
     }
     if (creating) {
-        NameDialog("New playlist", "", "Create", onCancel = { creating = false }) {
-            UserLibrary.createPlaylist(it, listOf(song.path))
+        PlaylistDialog("New playlist", "Create", null, listOf(song), onCancel = { creating = false }) { name, description, cover ->
+            UserLibrary.createPlaylist(name, listOf(song.path), description, cover)
             creating = false
         }
     }
@@ -646,25 +758,96 @@ private fun DetailField(label: String, value: String, onChange: (String) -> Unit
 
 // ---------- Dialogs ----------
 
+/**
+ * A playlist's name, picture and description, for a new playlist or one being edited. A chosen picture is copied in
+ * straight away so it can be shown, and deleted again if it ends up unused.
+ */
 @Composable
-private fun NameDialog(title: String, initial: String, confirm: String, onCancel: () -> Unit, onDone: (String) -> Unit) {
-    var name by rememberSaveable { mutableStateOf(initial) }
+private fun PlaylistDialog(
+    title: String,
+    confirm: String,
+    start: Playlist?,
+    songs: List<Song>,
+    onCancel: () -> Unit,
+    onDone: (name: String, description: String, cover: String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf(start?.name.orEmpty()) }
+    var description by rememberSaveable { mutableStateOf(start?.description.orEmpty()) }
+    var cover by rememberSaveable { mutableStateOf(start?.cover.orEmpty()) }
+    var importing by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    fun useCover(next: String) {
+        if (cover != start?.cover) Covers.delete(cover) // one chosen in this dialog, now replaced
+        cover = next
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            importing = true
+            scope.launch {
+                val copied = withContext(Dispatchers.IO) { Covers.import(context, uri) }
+                importing = false
+                problem = if (copied == null) "Kiku couldn't open that picture." else null
+                copied?.let(::useCover)
+            }
+        }
+    }
+    fun choose() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    fun cancel() {
+        if (cover != start?.cover) Covers.delete(cover)
+        onCancel()
+    }
     AlertDialog(
-        onDismissRequest = onCancel,
+        onDismissRequest = ::cancel,
         containerColor = SheetBg,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
-            OutlinedTextField(
-                name, { name = it.take(60) },
-                placeholder = { Text("Playlist name") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(84.dp).clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = if (cover.isEmpty()) "Choose a picture" else "Change the picture") { choose() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PlaylistCover(songs, Modifier.fillMaxSize(), Playlist("", name, emptyList(), cover = cover))
+                        if (importing) CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 3.dp)
+                        else if (cover.isEmpty()) Icon(Icons.Rounded.AddPhotoAlternate, null, Modifier.size(30.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        TextButton(::choose) { Text(if (cover.isEmpty()) "Choose a picture" else "Change picture") }
+                        if (cover.isNotEmpty()) TextButton({ useCover("") }) { Text("Remove picture", color = DangerText) }
+                    }
+                }
+                OutlinedTextField(
+                    name, { name = it.take(60) },
+                    placeholder = { Text("Playlist name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    description, { description = it.take(300) },
+                    placeholder = { Text("Description (optional)") },
+                    minLines = 2, maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                problem?.let { Text(it, color = DangerText, fontSize = 13.sp) }
+            }
         },
-        confirmButton = { TextButton({ onDone(name.trim()) }, enabled = name.isNotBlank()) { Text(confirm) } },
-        dismissButton = { TextButton(onCancel) { Text("Cancel") } },
+        confirmButton = {
+            TextButton(
+                {
+                    if (start != null && start.cover != cover) Covers.delete(start.cover) // the picture it had before
+                    onDone(name.trim(), description.trim(), cover)
+                },
+                enabled = name.isNotBlank(),
+            ) { Text(confirm) }
+        },
+        dismissButton = { TextButton(::cancel) { Text("Cancel") } },
     )
 }
 
@@ -676,7 +859,7 @@ internal fun ConfirmDialog(title: String, message: String, confirm: String, canc
         icon = { Icon(Icons.Rounded.DeleteForever, null, tint = Danger) },
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = { Text(message, textAlign = TextAlign.Center) },
-        confirmButton = { TextButton(onConfirm) { Text(confirm, color = Danger, fontWeight = FontWeight.Bold) } },
+        confirmButton = { TextButton(onConfirm) { Text(confirm, color = DangerText, fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onCancel) { Text(cancel) } },
     )
 }

@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 private enum Route: Hashable {
@@ -8,7 +9,6 @@ private enum Route: Hashable {
 struct PlaylistsView: View {
     @State private var path = [Route]()
     @State private var creating = false
-    @State private var newName = ""
 
     var body: some View {
         let all = MusicLibrary.shared.songs ?? []
@@ -21,7 +21,7 @@ struct PlaylistsView: View {
                     .plainRow(top: 20, bottom: 10, horizontal: 20)
                 ActionRow(icon: "plus", label: "New playlist") { creating = true }
                     .plainRow(top: 5, bottom: 5)
-                CardRows(items: library.playlists.map { CardItem(name: $0.name, songs: songsIn($0, all: all), route: .playlist($0.id)) }) { path.append($0) }
+                CardRows(items: library.playlists.map { CardItem(name: $0.name, songs: songsIn($0, all: all), route: .playlist($0.id), playlist: $0) }) { path.append($0) }
                 Text("By genre")
                     .font(.system(size: 18, weight: .bold))
                     .plainRow(top: 18, bottom: 6, horizontal: 20)
@@ -54,13 +54,10 @@ struct PlaylistsView: View {
                     GenrePage(genre: name)
                 }
             }
-            .alert("New playlist", isPresented: $creating) {
-                TextField("Playlist name", text: $newName)
-                Button("Create") {
-                    if !newName.trimmed.isEmpty { library.createPlaylist(name: newName.trimmed) }
-                    newName = ""
+            .sheet(isPresented: $creating) {
+                PlaylistDetailsSheet(start: nil, songs: []) { name, description, cover in
+                    library.createPlaylist(name: name, description: description, cover: cover)
                 }
-                Button("Cancel", role: .cancel) { newName = "" }
             }
         }
     }
@@ -102,6 +99,7 @@ private struct CardItem: Identifiable {
     let name: String
     let songs: [Song]
     let route: Route
+    var playlist: Playlist?
     var id: Route { route }
 }
 
@@ -114,7 +112,7 @@ private struct CardRows: View {
         ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { start in
             HStack(alignment: .top, spacing: 10) {
                 ForEach(items[start..<min(start + 2, items.count)]) { item in
-                    CollectionCard(name: item.name, songs: item.songs) { open(item.route) }
+                    CollectionCard(name: item.name, songs: item.songs, playlist: item.playlist) { open(item.route) }
                 }
                 if start + 1 == items.count { Color.clear.frame(maxWidth: .infinity) }
             }
@@ -126,12 +124,13 @@ private struct CardRows: View {
 private struct CollectionCard: View {
     let name: String
     let songs: [Song]
+    var playlist: Playlist?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                PlaylistCover(songs: songs)
+                PlaylistCover(songs: songs, playlist: playlist)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.bottom, 8)
                 Text(name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
@@ -147,15 +146,18 @@ private struct CollectionCard: View {
     }
 }
 
-/// A square cover: four songs' art as a mosaic once there are enough, otherwise the first song's.
+/// A square cover: the picture chosen for the playlist, or four songs' art as a mosaic once there are enough, otherwise the first song's.
 struct PlaylistCover: View {
     let songs: [Song]
+    var playlist: Playlist?
 
     var body: some View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if songs.count >= 4 {
+                if let name = playlist?.cover, !name.isEmpty {
+                    PlaylistPicture(name: name)
+                } else if songs.count >= 4 {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) { tile(0); tile(1) }
                         HStack(spacing: 0) { tile(2); tile(3) }
@@ -172,15 +174,38 @@ struct PlaylistCover: View {
     }
 }
 
-/// The top of an open playlist or genre: a big cover, tinted by its first song, and how long it all lasts.
+/// The picture chosen for a playlist.
+private struct PlaylistPicture: View {
+    let name: String
+    @State private var art: Art?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let art {
+                    Image(uiImage: art.image).resizable().scaledToFill()
+                } else {
+                    LinearGradient(colors: [Color(hex: 0x3B3552), Color(hex: 0x17161C)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            }
+            .clipped()
+            .task(id: name) {
+                guard let url = Covers.url(name) else { return }
+                art = await ArtStore.shared.loadPicture(url, size: 400)
+            }
+    }
+}
+
+/// The top of an open playlist or genre: a big cover, tinted by its picture or first song, its description, and how long it all lasts.
 private struct CollectionHeader: View {
     let title: String
     let songs: [Song]
+    var playlist: Playlist?
     @State private var tint = Color.kikuDefaultArt
 
     var body: some View {
         VStack(spacing: 0) {
-            PlaylistCover(songs: songs)
+            PlaylistCover(songs: songs, playlist: playlist)
                 .frame(width: 190, height: 190)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
@@ -189,6 +214,15 @@ private struct CollectionHeader: View {
                 .tracking(-0.5)
                 .multilineTextAlignment(.center)
                 .padding(.top, 18)
+            if let description = playlist?.description.trimmed, !description.isEmpty {
+                Text(description)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.white.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+            }
             Text(songs.isEmpty ? "No songs yet" : "\(songCount(songs.count)) · \(totalLength(songs))")
                 .font(.system(size: 14))
                 .foregroundStyle(Color.kikuSubtle)
@@ -201,8 +235,11 @@ private struct CollectionHeader: View {
                 .padding(.top, -300) // the wash reaches up under the navigation bar
                 .padding(.horizontal, -20)
         }
-        .task(id: songs.first?.id) {
-            guard let first = songs.first, let art = await ArtStore.shared.load(first, size: 160) else { return }
+        .task(id: "\(playlist?.cover ?? "")|\(songs.first?.id ?? "")") {
+            var art: Art?
+            if let name = playlist?.cover, let url = Covers.url(name) { art = await ArtStore.shared.loadPicture(url, size: 160) }
+            if art == nil, let first = songs.first { art = await ArtStore.shared.load(first, size: 160) }
+            guard let art else { return }
             withAnimation(.easeInOut(duration: 0.6)) { tint = art.color }
         }
     }
@@ -222,12 +259,11 @@ private struct GenrePage: View {
     }
 }
 
-/// An open playlist: its cover and length, adding songs, renaming and deleting. Liked songs can only be added to.
+/// An open playlist: its cover, description and length, adding songs, sharing, editing and deleting. Liked songs can only be added to and shared.
 private struct PlaylistPage: View {
     let playlistID: String
     @Environment(\.dismiss) private var dismiss
-    @State private var renaming = false
-    @State private var newName = ""
+    @State private var editing = false
     @State private var deleting = false
     @State private var picking = false
 
@@ -236,15 +272,22 @@ private struct PlaylistPage: View {
         if let playlist = UserLibrary.shared.playlists.first(where: { $0.id == playlistID }) {
             let songs = songsIn(playlist, all: all)
             SongListPage(songs: songs, loading: false, emptyText: "This playlist is empty.\nTap Add songs to fill it.", playlist: playlist) {
-                CollectionHeader(title: playlist.name, songs: songs)
+                CollectionHeader(title: playlist.name, songs: songs, playlist: playlist)
                     .plainRow(horizontal: 20)
                 HStack(spacing: 10) {
                     GlassPill(label: "Add songs", icon: "plus") { picking = true }
+                    ShareLink(item: shareText(playlist, songs: songs)) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .liquidGlass(cornerRadius: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(BounceStyle())
+                    .accessibilityLabel("Share this playlist")
                     if playlist.id != likedID {
-                        GlassIcon(icon: "pencil", label: "Rename playlist") {
-                            newName = playlist.name
-                            renaming = true
-                        }
+                        GlassIcon(icon: "pencil", label: "Edit name, picture and description") { editing = true }
                         GlassIcon(icon: "trash", label: "Delete playlist") { deleting = true }
                     }
                 }
@@ -252,12 +295,10 @@ private struct PlaylistPage: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $picking) { SongPicker(playlistID: playlist.id, all: all) }
-            .alert("Rename playlist", isPresented: $renaming) {
-                TextField("Playlist name", text: $newName)
-                Button("Save") {
-                    if !newName.trimmed.isEmpty { UserLibrary.shared.renamePlaylist(id: playlist.id, name: newName.trimmed) }
+            .sheet(isPresented: $editing) {
+                PlaylistDetailsSheet(start: playlist, songs: songs) { name, description, cover in
+                    UserLibrary.shared.editPlaylist(id: playlist.id, name: name, description: description, cover: cover)
                 }
-                Button("Cancel", role: .cancel) {}
             }
             .alert("Delete this playlist?", isPresented: $deleting) {
                 Button("Delete", role: .destructive) {
@@ -269,6 +310,111 @@ private struct PlaylistPage: View {
                 Text("“\(playlist.name)” will be deleted. The songs stay on your device.")
             }
         }
+    }
+}
+
+/// A playlist's name, picture and description, for a new playlist or one being edited. A chosen picture is copied in
+/// straight away so it can be shown, and deleted again if it ends up unused.
+struct PlaylistDetailsSheet: View {
+    let start: Playlist?
+    let songs: [Song]
+    let onDone: (String, String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var description: String
+    @State private var cover: String
+    @State private var pick: PhotosPickerItem?
+    @State private var importing = false
+    @State private var problem: String?
+
+    init(start: Playlist?, songs: [Song], onDone: @escaping (String, String, String) -> Void) {
+        self.start = start
+        self.songs = songs
+        self.onDone = onDone
+        _name = State(initialValue: start?.name ?? "")
+        _description = State(initialValue: start?.description ?? "")
+        _cover = State(initialValue: start?.cover ?? "")
+    }
+
+    private func useCover(_ next: String) {
+        if cover != (start?.cover ?? "") { Covers.delete(cover) } // one chosen in this sheet, now replaced
+        cover = next
+    }
+
+    private func cancel() {
+        if cover != (start?.cover ?? "") { Covers.delete(cover) }
+        dismiss()
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    PhotosPicker(selection: $pick, matching: .images) {
+                        ZStack {
+                            PlaylistCover(songs: songs, playlist: Playlist(id: "", name: name, songPaths: [], cover: cover))
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            if importing {
+                                ProgressView().tint(.white)
+                            } else if cover.isEmpty {
+                                Image(systemName: "photo.badge.plus").font(.system(size: 30)).foregroundStyle(.white)
+                            }
+                        }
+                        .frame(width: 160, height: 160)
+                        .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
+                    }
+                    .buttonStyle(BounceStyle())
+                    .accessibilityLabel(cover.isEmpty ? "Choose a picture" : "Change the picture")
+                    if !cover.isEmpty {
+                        Button("Remove picture", role: .destructive) { useCover("") }
+                    }
+                    TextField("Playlist name", text: $name)
+                        .textFieldStyle(.plain)
+                        .padding(14)
+                        .liquidGlass(cornerRadius: 14)
+                        .accessibilityIdentifier("playlist-name")
+                    TextField("Description (optional)", text: $description, axis: .vertical)
+                        .lineLimit(2...5)
+                        .textFieldStyle(.plain)
+                        .padding(14)
+                        .liquidGlass(cornerRadius: 14)
+                    if let problem {
+                        Text(problem).font(.system(size: 13)).foregroundStyle(Color.kikuDanger)
+                    }
+                }
+                .padding(24)
+            }
+            .scrollDismissesKeyboard(.immediately)
+            .navigationTitle(start == nil ? "New playlist" : "Edit details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(start == nil ? "Create" : "Save") {
+                        if let start, start.cover != cover { Covers.delete(start.cover) } // the picture it had before
+                        onDone(name.trimmed, description.trimmed, cover)
+                        dismiss()
+                    }
+                    .disabled(name.trimmed.isEmpty)
+                    .accessibilityIdentifier("playlist-done")
+                }
+            }
+        }
+        .onChange(of: pick) { _, item in
+            guard let item else { return }
+            importing = true
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                let copied = data.flatMap { Covers.importPicture($0) }
+                importing = false
+                problem = copied == nil ? "Kiku couldn't open that picture." : nil
+                if let copied { useCover(copied) }
+                pick = nil
+            }
+        }
+        .interactiveDismissDisabled() // Cancel and Create are the ways out, so a chosen picture never gets left behind
+        .presentationDetents([.large])
+        .glassSheet()
     }
 }
 

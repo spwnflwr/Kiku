@@ -237,6 +237,48 @@ class KikuTest {
     }
 
     @Test
+    fun windowsOwnFolderPickerTakesItsSettings() {
+        // Everything short of showing it, which needs a person: the options and the starting folder go in and come back.
+        val windows = File(System.getenv("WINDIR") ?: "C:\\Windows")
+        var failure: Throwable? = null
+        kotlin.concurrent.thread {
+            failure = runCatching {
+                inComApartment {
+                    FileOpenDialog.use { dialog ->
+                        dialog.options = dialog.options or FileOpenDialog.FOS_PICKFOLDERS
+                        assertTrue(dialog.options and FileOpenDialog.FOS_PICKFOLDERS != 0, "it picks folders")
+                        dialog.folder = windows
+                        assertEquals(windows.canonicalPath.lowercase(), dialog.folder?.canonicalPath?.lowercase(), "and opens where it's told")
+                    }
+                }
+            }.exceptionOrNull()
+        }.join()
+        failure?.let { throw it }
+    }
+
+    @Test
+    fun aBigCoverIsReadAtAboutTheSizeItsShown() {
+        val big = File.createTempFile("kiku-big", ".png").apply { deleteOnExit() }
+        javax.imageio.ImageIO.write(picture(3000, 3000) { x, y -> if ((x / 100 + y / 100) % 2 == 0) 0xE0E0E0 else 0x202020 }, "png", big)
+        val art = kotlinx.coroutines.runBlocking { ArtStore.loadPicture(big, 120) }!!
+        assertEquals(120, minOf(art.image.width, art.image.height))
+        val grey = art.color.red
+        assertTrue(grey in 0.35f..0.75f, "a checkerboard still averages to grey, so no stripes were skipped wholesale: $grey")
+    }
+
+    @Test
+    fun erasingDeletesOnlyKikusOwnFiles() {
+        val folder = java.nio.file.Files.createTempDirectory("kiku-erase").toFile()
+        File(folder, "kiku.json").writeText("{}")
+        File(folder, "covers").mkdirs()
+        File(folder, "covers/a.jpg").writeText("picture")
+        File(folder, "kiku.lock").writeText("")
+        eraseKikuData(folder)
+        assertEquals(listOf("kiku.lock"), folder.list()!!.toList(), "the lock stays until Kiku closes")
+        folder.deleteRecursively()
+    }
+
+    @Test
     fun onlyOneKikuRunsAndOpeningItAgainBringsItBack() {
         assertTrue(OneKiku.claim())
         val asked = java.util.concurrent.CountDownLatch(1)

@@ -100,10 +100,11 @@ final class TourTests: XCTestCase {
         pause(2)
         snap("05-playlists")
         tap(button(startingWith: "New playlist"), "New playlist")
-        let playlistName = app.alerts.textFields.firstMatch
+        let playlistName = app.textFields["playlist-name"]
         if playlistName.waitForExistence(timeout: 5) {
             type("Road Trip", into: playlistName)
-            app.alerts.buttons["Create"].tap()
+            snap("05b-new-playlist")
+            app.buttons["playlist-done"].tap()
         }
         tap(button(startingWith: "Road Trip"), "Road Trip")
         pause(1)
@@ -187,13 +188,13 @@ final class TourTests: XCTestCase {
         let back = app.navigationBars.buttons.firstMatch
         if back.waitForExistence(timeout: 2) { back.tap() }
         tap(button(startingWith: "New playlist"), "New playlist")
-        let dialogField = app.alerts.textFields.firstMatch
+        let dialogField = app.textFields["playlist-name"]
         if dialogField.waitForExistence(timeout: 5) {
             type("Keep", into: dialogField)
             pause(12)
-            XCTAssertTrue(app.alerts.textFields.firstMatch.exists, "a dialog stays open while the library updates")
+            XCTAssertTrue(app.textFields["playlist-name"].exists, "a dialog stays open while the library updates")
             snap("18c-dialog-during-download")
-            tap(app.alerts.buttons["Cancel"], "Cancel")
+            tap(app.buttons["Cancel"], "Cancel")
         } else {
             XCTFail("Not on screen: the New playlist dialog")
         }

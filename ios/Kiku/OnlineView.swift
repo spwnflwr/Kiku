@@ -10,14 +10,16 @@ struct OnlineView: View {
     @AppStorage("name") private var userName = ""
     @State private var query = ""
     @State private var tab = ResultTab.songs
+    @State private var order = ResultOrder.bestMatch
     @State private var openAlbum: AlbumGroup?
+    @State private var showDownloads = false
 
     private var net: Soulseek { .shared }
 
     var body: some View {
         let results = net.results
-        let songs = groupSongs(results)
-        let losslessSongs = groupSongs(results.filter(\.lossless))
+        let songs = rankSongs(groupSongs(results), query: net.lastQuery, order: order)
+        let losslessSongs = rankSongs(groupSongs(results.filter(\.lossless)), query: net.lastQuery, order: order)
         let albums = groupAlbums(results)
         NavigationStack {
             List {
@@ -28,6 +30,12 @@ struct OnlineView: View {
                     Text("Online")
                         .font(.system(size: 30, weight: .bold))
                         .tracking(-0.6)
+                    Spacer(minLength: 0)
+                    if net.account != nil {
+                        let going = net.downloads.filter(\.active).count
+                        GlassChip(label: "Downloads", selected: going > 0, count: going > 0 ? going : nil) { showDownloads = true }
+                            .accessibilityLabel(going > 0 ? "Downloads, \(going) on the way" : "Downloads")
+                    }
                 }
                 .plainRow(top: 20, bottom: 4, horizontal: 20)
                 if net.account == nil {
@@ -38,7 +46,7 @@ struct OnlineView: View {
                         net.search(query)
                     }
                     .plainRow(top: 12, bottom: 12)
-                    SearchHeader(songCount: songs.count, albumCount: albums.count, losslessCount: losslessSongs.count, tab: $tab)
+                    SearchHeader(songCount: songs.count, albumCount: albums.count, losslessCount: losslessSongs.count, tab: $tab, order: $order)
                         .plainRow(bottom: 6, horizontal: 20)
                     resultRows(songs: songs, losslessSongs: losslessSongs, albums: albums)
                 }
@@ -51,6 +59,7 @@ struct OnlineView: View {
             .toolbar(.hidden, for: .navigationBar)
             .toolbar(.hidden, for: .tabBar)
             .navigationDestination(item: $openAlbum) { AlbumPage(album: $0) }
+            .sheet(isPresented: $showDownloads) { DownloadsSheet() }
         }
         .onChange(of: AppUI.shared.onlineSearch) { _, request in
             guard let request else { return }
@@ -64,15 +73,10 @@ struct OnlineView: View {
 
     @ViewBuilder
     private func resultRows(songs: [SongGroup], losslessSongs: [SongGroup], albums: [AlbumGroup]) -> some View {
-        let shownKeys = Set(net.results.map(\.key))
-        let others = net.downloads.filter { !shownKeys.contains($0.result.key) && $0.stage != .done }
-        if !others.isEmpty {
-            Text("Downloads")
-                .font(.system(size: 18, weight: .bold))
-                .plainRow(top: 12, bottom: 4, horizontal: 20)
-            ForEach(others) { TrackRow(result: $0.result).plainRow(top: 3, bottom: 3) }
+        if net.searching && net.results.isEmpty {
+            ForEach(0..<4, id: \.self) { _ in SkeletonCard().plainRow(top: 5, bottom: 5) }
         }
-        if net.lastQuery.isEmpty && net.results.isEmpty && others.isEmpty {
+        if net.lastQuery.isEmpty && net.results.isEmpty {
             EmptyState(message: "Search for any song, and download it straight into your library.", icon: "globe")
                 .plainRow()
         }
@@ -179,6 +183,7 @@ private struct SearchHeader: View {
     let albumCount: Int
     let losslessCount: Int
     @Binding var tab: ResultTab
+    @Binding var order: ResultOrder
 
     private var net: Soulseek { .shared }
 
@@ -212,16 +217,150 @@ private struct SearchHeader: View {
                 ProgressView().progressViewStyle(.linear).tint(Color.kikuGreen).padding(.top, 4)
             }
             if songCount > 0 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        GlassChip(label: "Songs", selected: tab == .songs, count: songCount) { tab = .songs }
-                        if albumCount > 0 { GlassChip(label: "Albums", selected: tab == .albums, count: albumCount) { tab = .albums } }
-                        if losslessCount > 0 { GlassChip(label: "Lossless", selected: tab == .lossless, count: losslessCount) { tab = .lossless } }
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            GlassChip(label: "Songs", selected: tab == .songs, count: songCount) { tab = .songs }
+                            if albumCount > 0 { GlassChip(label: "Albums", selected: tab == .albums, count: albumCount) { tab = .albums } }
+                            if losslessCount > 0 { GlassChip(label: "Lossless", selected: tab == .lossless, count: losslessCount) { tab = .lossless } }
+                        }
+                        .padding(.vertical, 1)
                     }
-                    .padding(.vertical, 1)
+                    if tab != .albums { OrderMenu(order: $order) }
                 }
                 .padding(.top, 8)
             }
+        }
+    }
+}
+
+/// Results in the chosen order, as one small dropdown beside the chips.
+private struct OrderMenu: View {
+    @Binding var order: ResultOrder
+
+    var body: some View {
+        Menu {
+            Picker("Sort by", selection: $order) {
+                ForEach(ResultOrder.allCases) { Text($0.label).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 12, weight: .semibold))
+                Text(order.label).font(.system(size: 14, weight: .semibold))
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .liquidGlass(cornerRadius: 14)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sort by \(order.label)")
+    }
+}
+
+/// A result card's shape while people are still answering.
+private struct SkeletonCard: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Skeleton(cornerRadius: 14).frame(width: 58, height: 58)
+            VStack(alignment: .leading, spacing: 7) {
+                Skeleton().frame(width: 160, height: 14)
+                Skeleton().frame(width: 100, height: 11)
+                Skeleton().frame(width: 70, height: 10)
+            }
+            Spacer(minLength: 0)
+            Skeleton(cornerRadius: 19).frame(width: 38, height: 38)
+        }
+        .padding(10)
+        .liquidGlass(cornerRadius: 22)
+    }
+}
+
+/// Every song downloading or downloaded since Kiku opened, newest first, with what each one is waiting for.
+private struct DownloadsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let downloads = Soulseek.shared.downloads
+        let going = downloads.filter(\.active).count
+        let done = downloads.filter { $0.stage == .done }.count
+        let parts = [going > 0 ? "\(going) on the way" : nil, done > 0 ? "\(songCount(done)) in your library" : nil].compactMap { $0 }
+        NavigationStack {
+            List {
+                Text(parts.isEmpty ? "Nothing yet" : parts.joined(separator: "  ·  "))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.kikuSubtle)
+                    .plainRow(top: 4, bottom: 8, horizontal: 20)
+                if downloads.isEmpty {
+                    EmptyState(message: "Songs you download show up here, with how far along each one is.", icon: "arrow.down.circle")
+                        .plainRow()
+                } else {
+                    ForEach(downloads) { DownloadRow(download: $0).plainRow(top: 4, bottom: 4) }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .navigationTitle("Downloads")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .glassSheet()
+    }
+}
+
+private struct DownloadRow: View {
+    let download: Download
+
+    var body: some View {
+        let result = download.result
+        let fraction = download.total > 0 ? Double(download.received) / Double(download.total) : 0
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                CoverImage(term: "\(result.artist) \(result.title)", entity: "song", seed: result.title)
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(result.title).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                    Text("\(result.artist.isEmpty ? "Unknown artist" : result.artist)  ·  \(result.format)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.kikuSubtle)
+                        .lineLimit(1)
+                    Text(status(result, fraction)).font(.system(size: 12)).foregroundStyle(statusColor).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                DownloadControl(result: result)
+            }
+            if download.stage == .downloading {
+                ProgressView(value: fraction).progressViewStyle(.linear).tint(Color.kikuGreen).padding(.top, 8)
+            }
+        }
+        .padding(10)
+        .liquidGlass(cornerRadius: 18)
+    }
+
+    private func status(_ result: SearchResult, _ fraction: Double) -> String {
+        switch download.stage {
+        case .connecting: return download.note ?? "Asking \(result.uploader)…"
+        case .queued: return download.note.map { "\($0) at \(result.uploader)" } ?? "Waiting for \(result.uploader) to send it"
+        case .downloading: return String(format: "%.1f of %.1f MB  ·  %d%%", Double(download.received) / 1_048_576, Double(download.total) / 1_048_576, Int(fraction * 100))
+        case .done: return "In your library"
+        case .failed: return download.note ?? "Couldn't download this one. Tap to try again."
+        }
+    }
+
+    private var statusColor: Color {
+        switch download.stage {
+        case .done: return .kikuGreen
+        case .failed: return .kikuAmber
+        default: return .white.opacity(0.75)
         }
     }
 }
@@ -537,22 +676,33 @@ private actor CoverStore {
     private var misses = Set<String>()
     private var running = 0
     private var waiting = [CheckedContinuation<Void, Never>]()
+    // The same song can be on screen twice at once (a result and its download): both wait for the one lookup.
+    private var lookingUp = [String: Task<UIImage?, Never>]()
 
     func load(term: String, entity: String) async -> UIImage? {
         let key = "\(entity):\(term)"
         if term.trimmed.isEmpty || misses.contains(key) { return nil }
         if let known = images[key] { return known }
-        // It allows about 20 lookups a minute: only what's on screen, a few at a time.
-        if running >= 3 { await withCheckedContinuation { waiting.append($0) } }
-        running += 1
-        let image = await fetch(term: term, entity: entity)
-        running -= 1
-        if !waiting.isEmpty { waiting.removeFirst().resume() }
+        if let lookup = lookingUp[key] { return await lookup.value }
+        let lookup = Task { await throttledFetch(term: term, entity: entity) }
+        lookingUp[key] = lookup
+        let image = await lookup.value
+        lookingUp[key] = nil
         if let image {
             images[key] = image
         } else {
             misses.insert(key) // a miss isn't retried: it would only burn the rate limit
         }
+        return image
+    }
+
+    /// It allows about 20 lookups a minute: only what's on screen, a few at a time.
+    private func throttledFetch(term: String, entity: String) async -> UIImage? {
+        if running >= 3 { await withCheckedContinuation { waiting.append($0) } }
+        running += 1
+        let image = await fetch(term: term, entity: entity)
+        running -= 1
+        if !waiting.isEmpty { waiting.removeFirst().resume() }
         return image
     }
 

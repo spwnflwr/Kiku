@@ -53,6 +53,8 @@ import androidx.compose.foundation.onClick
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -86,6 +89,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -96,6 +100,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -112,6 +117,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -127,8 +134,10 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalTime
-import javax.swing.JFileChooser
+import kotlin.system.exitProcess
 
 sealed interface Page {
     data object Library : Page
@@ -148,6 +157,8 @@ object AppUi {
     var showSettings by mutableStateOf(false)
     /** Goes up each time the open page is asked to go back to its top. */
     var toTop by mutableIntStateOf(0)
+    /** The main window, so Windows' own dialogs can sit on top of it. */
+    var windowHandle: Long? = null
 
     /** Opens a page; asking for the one already open scrolls it back to the top instead. */
     fun open(next: Page) {
@@ -427,7 +438,7 @@ private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
                     deleting = false
                     UserLibrary.delete(id)
                     AppUi.open(Page.Playlists)
-                }) { Text("Delete", color = Danger, fontWeight = FontWeight.Bold) }
+                }) { Text("Delete", color = DangerText, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton({ deleting = false }) { Text("Keep it") } },
         )
@@ -493,13 +504,22 @@ private fun SongListPage(
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
     val order = UserLibrary.sortOrder
-    val search = query.trim()
-    val shown = remember(songs, search, order, playlist) {
-        val matching = songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }
-        if (playlist != null && order == SortOrder.TitleAz && search.isEmpty()) matching else sortSongs(matching, order)
+    // A big library filtered on every keystroke stutters on a slow PC: wait for a pause in the typing, then filter
+    // and sort away from the screen's thread. The list on screen stays until the new one is ready.
+    var search by remember { mutableStateOf("") }
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) delay(180)
+        search = query.trim()
     }
+    val sorted by produceState<List<Song>?>(null, songs, search, order, playlist) {
+        value = withContext(Dispatchers.Default) {
+            val matching = songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }
+            if (playlist != null && order == SortOrder.TitleAz && search.isEmpty()) matching else sortSongs(matching, order)
+        }
+    }
+    val shown = sorted.orEmpty()
     val byDate = order == SortOrder.Newest || order == SortOrder.Oldest
-    val grouped = order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1
+    val grouped = remember(shown, order) { order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1 }
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         ScrollsToTop(list)
@@ -529,7 +549,7 @@ private fun SongListPage(
                 HorizontalDivider(Modifier.padding(horizontal = 28.dp), color = Color.White.copy(alpha = 0.08f))
             }
             when {
-                loading -> Unit
+                loading || sorted == null -> items(8) { SkeletonRow() }
                 shown.isEmpty() -> item { EmptyState(if (search.isNotEmpty()) "Nothing matches “$query”" else emptyText, Icons.Rounded.LibraryMusic) }
                 else -> itemsIndexed(shown, key = { _, s -> s.path }) { i, song ->
                     Column(Modifier.animateItem()) {
@@ -547,6 +567,25 @@ private fun SongListPage(
         }
         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
         BackToTop(list, bottom)
+    }
+}
+
+/** A song row's shape while the library is still being read. */
+@Composable
+private fun SkeletonRow() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Skeleton(Modifier.size(width = 14.dp, height = 12.dp))
+        Spacer(Modifier.width(22.dp))
+        Skeleton(Modifier.size(44.dp), RoundedCornerShape(8.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(2f)) {
+            Skeleton(Modifier.fillMaxWidth(0.55f).height(14.dp))
+            Spacer(Modifier.height(7.dp))
+            Skeleton(Modifier.fillMaxWidth(0.3f).height(11.dp))
+        }
+        Skeleton(Modifier.weight(1.3f).padding(end = 60.dp).height(12.dp))
+        Skeleton(Modifier.size(width = 36.dp, height = 12.dp))
+        Spacer(Modifier.width(96.dp))
     }
 }
 
@@ -649,7 +688,7 @@ private fun SongMenu(song: Song, playlist: Playlist?, open: Boolean, onPlay: () 
             runCatching { ProcessBuilder("explorer.exe", "/select,", song.path).start() }
         }
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-        MenuItem(Icons.Rounded.Delete, "Delete from this PC", Danger, onClose) { AppUi.songToDelete = song }
+        MenuItem(Icons.Rounded.Delete, "Delete from this PC", DangerText, onClose) { AppUi.songToDelete = song }
     }
 }
 
@@ -759,15 +798,22 @@ internal fun PlaylistDialog(
     var description by remember { mutableStateOf(start?.description.orEmpty()) }
     var cover by remember { mutableStateOf(start?.cover.orEmpty()) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     fun useCover(next: String) {
         if (cover != start?.cover) Covers.delete(cover) // one chosen in this dialog, now replaced
         cover = next
     }
     fun choose() {
+        if (importing) return
         val file = pickPicture() ?: return
-        val copied = Covers.import(file)
-        problem = if (copied == null) "Kiku couldn't open that picture. Try a JPEG or PNG." else null
-        copied?.let(::useCover)
+        importing = true
+        scope.launch {
+            val copied = withContext(Dispatchers.IO) { Covers.import(file) }
+            importing = false
+            problem = if (copied == null) "Kiku couldn't open that picture. Try a JPEG or PNG." else null
+            copied?.let(::useCover)
+        }
     }
     fun cancel() {
         if (cover != start?.cover) Covers.delete(cover)
@@ -781,8 +827,13 @@ internal fun PlaylistDialog(
             Spacer(Modifier.height(18.dp))
             Row {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(180.dp).shadow(18.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).hoverable(hover).bounceClick(::choose)) {
+                    Box(
+                        Modifier.size(180.dp).shadow(18.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).hoverable(hover).bounceClick(::choose)
+                            .semantics { contentDescription = if (cover.isEmpty()) "Choose a picture" else "Change the picture" },
+                        contentAlignment = Alignment.Center,
+                    ) {
                         PlaylistCover(songs, Modifier.fillMaxSize(), Playlist("", name, emptyList(), cover = cover))
+                        if (importing) CircularProgressIndicator(Modifier.size(36.dp), color = Color.White, strokeWidth = 3.dp)
                         androidx.compose.animation.AnimatedVisibility(hovered || (cover.isEmpty() && songs.isEmpty()), enter = fadeIn(), exit = fadeOut()) {
                             Column(
                                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)),
@@ -795,14 +846,14 @@ internal fun PlaylistDialog(
                             }
                         }
                     }
-                    if (cover.isNotEmpty()) TextButton({ useCover("") }) { Text("Remove picture", color = Danger) }
+                    if (cover.isNotEmpty()) TextButton({ useCover("") }) { Text("Remove picture", color = DangerText) }
                 }
                 Spacer(Modifier.width(22.dp))
                 Column(Modifier.weight(1f)) {
                     GlassField(name, "Playlist name", Modifier.height(48.dp), singleLine = true) { name = it.take(60) }
                     Spacer(Modifier.height(12.dp))
                     GlassField(description, "Add a description (optional)", Modifier.height(120.dp), singleLine = false) { description = it.take(300) }
-                    problem?.let { Text(it, color = Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp)) }
+                    problem?.let { Text(it, color = DangerText, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp)) }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
@@ -892,11 +943,15 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
     var about by remember { mutableStateOf(false) }
     var askingToShare by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
+    var licences by remember { mutableStateOf(false) }
+    var erasing by remember { mutableStateOf(false) }
+    var closeToTray by remember { mutableStateOf(Store.closeToTray) }
+    val scope = rememberCoroutineScope()
     fun close() {
         AppUi.showSettings = false
     }
     Dialog(onDismissRequest = ::close) {
-        Column(Modifier.width(520.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).padding(vertical = 18.dp)) {
+        Column(Modifier.width(520.dp).heightIn(max = 680.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
             Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 22.dp, bottom = 8.dp))
             MenuLine(Icons.Rounded.Person, "Your name: $name") {
                 close()
@@ -912,16 +967,12 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                         Store.folders = folders
                         Store.save()
                         MusicLibrary.reload()
-                    }) { Text("Remove", color = Danger) }
+                    }) { Text("Remove", color = DangerText) }
                 }
             }
             MenuLine(Icons.Rounded.Add, "Add a music folder", Accent) {
-                val chooser = JFileChooser(Folders.music).apply {
-                    fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                    dialogTitle = "Choose a folder with music in it"
-                }
-                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                    val path = chooser.selectedFile.absolutePath
+                scope.launch {
+                    val path = pickFolder("Choose a folder with music in it", Folders.music, AppUi.windowHandle)?.absolutePath ?: return@launch
                     if (path !in folders) {
                         folders = folders + path
                         Store.folders = folders
@@ -949,11 +1000,43 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                 MenuLine(Icons.AutoMirrored.Rounded.Logout, "Sign out of Online ($account)") { signingOut = true }
             }
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.08f))
+            ToggleLine(
+                Icons.Rounded.Schedule, "Keep playing when closed",
+                if (closeToTray) "Closing the window leaves Kiku in the tray by the clock" else "Closing the window quits Kiku",
+                closeToTray,
+            ) { on ->
+                closeToTray = on
+                Store.closeToTray = on
+                Store.save()
+            }
             MenuLine(Icons.Rounded.Category, "Terms and privacy") { reading = true }
+            MenuLine(Icons.Rounded.Gavel, "Open-source licences") { licences = true }
             MenuLine(Icons.Rounded.Info, "About Kiku") { about = true }
+            MenuLine(Icons.Rounded.DeleteForever, "Erase Kiku's data", DangerText) { erasing = true }
         }
     }
     if (reading) TermsDialog { reading = false }
+    if (licences) DocumentDialog(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) { licences = false }
+    if (erasing) {
+        AlertDialog(
+            onDismissRequest = { erasing = false },
+            title = { Text("Erase Kiku's data?") },
+            text = {
+                Text(
+                    "Kiku's settings, playlists and their pictures, Liked songs, remembered song details and saved Online sign-in " +
+                        "are deleted from this PC, and Kiku closes. Your music, the songs Kiku downloaded and the lyrics files stay.",
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    if (Soulseek.account != null) Soulseek.signOut()
+                    eraseKikuData()
+                    exitProcess(0)
+                }) { Text("Erase and close", color = DangerText, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton({ erasing = false }) { Text("Keep it") } },
+        )
+    }
     if (askingToShare) ShareDialog(onCancel = { askingToShare = false }) {
         askingToShare = false
         Soulseek.switchSharing(true)
@@ -967,7 +1050,7 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                 TextButton({
                     signingOut = false
                     Soulseek.signOut()
-                }) { Text("Sign out", color = Danger, fontWeight = FontWeight.Bold) }
+                }) { Text("Sign out", color = DangerText, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton({ signingOut = false }) { Text("Stay signed in") } },
         )
@@ -1048,10 +1131,17 @@ private fun ShareFact(icon: ImageVector, title: String, detail: String) {
 
 /** The same documents as in the repository, so what people read in the app can't drift from what's published. */
 @Composable
-fun TermsDialog(onClose: () -> Unit) {
-    val lines = remember {
-        listOf("TERMS.md", "PRIVACY.md").flatMap { name ->
-            Thread.currentThread().contextClassLoader.getResourceAsStream(name)?.bufferedReader()?.use { it.readLines() }.orEmpty()
+fun TermsDialog(onClose: () -> Unit) = DocumentDialog(listOf("TERMS.md", "PRIVACY.md"), onClose)
+
+/** Shows the documents shipped with Kiku. Plain-text licences are reflowed into paragraphs under their own title. */
+@Composable
+fun DocumentDialog(names: List<String>, onClose: () -> Unit) {
+    val lines = remember(names) {
+        names.flatMap { name ->
+            val text = Thread.currentThread().contextClassLoader.getResourceAsStream(name)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (!name.endsWith(".txt")) return@flatMap text.lines()
+            val paragraphs = text.trim().split(Regex("""\n\s*\n""")).map { block -> block.lines().joinToString(" ") { it.trim() } }
+            listOf("# " + paragraphs.first()) + paragraphs.drop(1).flatMap { listOf(it, "") }
         }
     }
     Dialog(onDismissRequest = onClose) {

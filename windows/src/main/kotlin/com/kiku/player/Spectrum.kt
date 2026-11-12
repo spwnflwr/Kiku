@@ -224,14 +224,17 @@ object Spectrum {
     }
 }
 
-/** Equalizer bars rising from the bottom edge. Silence draws nothing, unless [rest] gives a bar a height to sit at. */
+/**
+ * Equalizer bars rising from the bottom edge. Silence draws nothing, unless [rest] gives a bar a height to sit at.
+ * [still] bars stay at that height instead of following the music.
+ */
 @Composable
-fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Float = { 0f }) {
+fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Float = { 0f }, still: Boolean = Motion.calm) {
     Canvas(modifier) {
         val slot = size.width / bars
         val width = slot * 0.62f
         for (i in 0 until bars) {
-            val height = size.height * max(rest(i), Spectrum.band(i, bars))
+            val height = size.height * if (still) rest(i) else max(rest(i), Spectrum.band(i, bars))
             if (height < width) continue // anything shorter would just be a dot
             drawRoundRect(
                 brush,
@@ -247,9 +250,14 @@ private val ringBrush = Brush.sweepGradient(listOf(Accent, Color(0xFF4FC3F7), Co
 
 /** Stands in for missing cover art: [center] ringed by the live spectrum, bass at the top, treble at the bottom. */
 @Composable
-fun SpectrumArt(modifier: Modifier = Modifier, brush: Brush = ringBrush, center: @Composable BoxScope.() -> Unit = { LogoMark(Modifier.fillMaxWidth(0.3f)) }) {
+fun SpectrumArt(
+    modifier: Modifier = Modifier,
+    brush: Brush = ringBrush,
+    still: Boolean = false,
+    center: @Composable BoxScope.() -> Unit = { LogoMark(Modifier.fillMaxWidth(0.3f)) },
+) {
     Box(modifier.background(Brush.radialGradient(listOf(Color(0xFF2A2440), Bg))), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
+        if (!still) Canvas(Modifier.fillMaxSize()) {
             val side = size.minDimension
             val small = side < 200.dp.toPx()
             val spokes = if (small) 12 else SPECTRUM_BANDS

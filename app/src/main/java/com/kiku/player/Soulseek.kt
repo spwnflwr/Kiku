@@ -311,6 +311,38 @@ internal fun groupSongs(results: List<SearchResult>) = results.groupBy { it.song
     .map { SongGroup(it.first().title, it.first().artist, it) }
     .sortedByDescending { it.sources.size }
 
+/** Words in a title that mean another take on the song, unless the search asked for them. */
+private val OTHER_TAKES = setOf(
+    "remix", "live", "cover", "karaoke", "instrumental", "acoustic", "edit", "mix", "version", "slowed", "reverb", "sped",
+    "nightcore", "remastered", "demo", "extended", "mashup", "bootleg",
+)
+
+/**
+ * How well a song's name matches what was searched. Each word found in its title or artist counts; title words nobody
+ * asked for cost a little, and ones that make it another take, like a remix or a live recording, cost more.
+ */
+internal fun relevance(title: String, artist: String, query: String): Int {
+    fun words(text: String) = normalized(text).split(' ').filter { it.isNotEmpty() && it !in FILLER_WORDS }
+    val wanted = words(query).toSet()
+    val titleWords = words(title)
+    val artistWords = words(artist).toSet()
+    val extra = titleWords.filter { it !in wanted }
+    return 10 * wanted.count { it in titleWords || it in artistWords } - extra.size - 6 * extra.count { it in OTHER_TAKES }
+}
+
+enum class ResultOrder(val label: String) { BestMatch("Best match"), MostShared("Most shared"), Quality("Best quality"), Fastest("Fastest") }
+
+/** Search results in the chosen order. Ties keep the most shared first, the order [groupSongs] gives. */
+internal fun rankSongs(songs: List<SongGroup>, query: String, order: ResultOrder): List<SongGroup> = when (order) {
+    ResultOrder.BestMatch -> {
+        val score = songs.associateWith { relevance(it.title, it.artist, query) }
+        songs.sortedByDescending { score.getValue(it) }
+    }
+    ResultOrder.MostShared -> songs
+    ResultOrder.Quality -> songs.sortedByDescending { song -> song.sources.maxOf { it.qualityLevel } }
+    ResultOrder.Fastest -> songs.sortedByDescending { song -> song.sources.maxOf { if (it.slotFree) it.speed else 0 } }
+}
+
 internal class AlbumGroup(val title: String, val artist: String, val tracks: List<SearchResult>, val copies: Int) {
     val key = "${tracks.first().user}|${tracks.first().folder}"
 }

@@ -2,6 +2,32 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.5 (12 November 2026)
+
+**Windows**
+
+- The tray icon opens a small black-and-white panel by the clock: the song, its controls and the volume, then Open Kiku and Quit. It replaces the plain white menu.
+- A volume control in the player bar and the full player. Drag it, scroll over it, or click the speaker to mute.
+- Adding a music folder opens Windows' own folder picker.
+- A new installer, black and white like Kiku's logo: one screen to install, one while it installs, and Open Kiku at the end.
+- Settings can make closing the window quit Kiku instead of leaving it in the tray, and has Erase Kiku's data and the open-source licences.
+- Tab moves between buttons with a white ring showing where you are, and red text is easier to read.
+
+**Android and iPhone**
+
+- Playlists can have a picture and a description, and a share button sends the playlist as a list of songs.
+- Online results start with the best match, with a dropdown for most shared, quality or speed, and a Downloads button lists every download.
+- The visualizer takes its colours from the song's cover.
+- A volume slider in the player, which the volume buttons move too.
+- **iPhone:** the equalizer sheet no longer slides away while you drag a band.
+- **Android:** the library reads every genre in one go on Android 11 and newer, instead of once per genre.
+
+**Everywhere**
+
+- Grey placeholders while the library loads and while Online waits for answers, searching a big library waits until you stop typing, and the same cover is never looked up twice at once.
+- When the system is set to show fewer animations, Kiku stops the effects that move on their own.
+- The open-source licences, with their full texts, are in Settings, and the privacy notice says how to reach the maker.
+
 ## 1.4 (12 November 2026)
 
 **Windows**

@@ -1,6 +1,7 @@
 package com.kiku.player
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -126,11 +127,42 @@ object Eq {
         boost = percent.coerceIn(100, MAX_BOOST)
     }
 
+    /** Kiku's own volume, 0 to 1 as the slider shows it. It's remembered, unlike the boost. */
+    var volume by mutableFloatStateOf(Store.volume); private set
+    private var beforeMute = 1f
+    // Loudness is heard on a curve, so half way along the slider sounds about half as loud.
+    @Volatile private var volumeGain = Store.volume * Store.volume
+    private var gainHeard = volumeGain
+
+    fun changeVolume(level: Float, remember: Boolean) {
+        volume = level.coerceIn(0f, 1f)
+        volumeGain = volume * volume
+        if (remember) {
+            Store.volume = volume
+            Store.save()
+        }
+    }
+
+    fun toggleMute() {
+        if (volume > 0f) beforeMute = volume
+        changeVolume(if (volume > 0f) 0f else beforeMute.takeIf { it > 0f } ?: 0.5f, remember = true)
+    }
+
     private val limiter = Limiter()
 
     /** On the audio thread. */
     internal fun process(samples: FloatArray, frames: Int) {
         for (band in bands) band.process(samples, frames)
         limiter.process(samples, frames, boost / 100f)
+        val target = volumeGain
+        if (target != 1f || gainHeard != 1f) {
+            // Glides across the block, so a jump in volume (muting, say) doesn't click.
+            for (f in 0 until frames) {
+                val g = gainHeard + (target - gainHeard) * f / frames
+                samples[f * 2] *= g
+                samples[f * 2 + 1] *= g
+            }
+        }
+        gainHeard = target
     }
 }

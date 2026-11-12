@@ -309,11 +309,14 @@ final class Art {
     let image: UIImage
     let ambient: UIImage
     let color: Color
+    /// A few of the cover's own colours, for the visualizers.
+    let palette: [Color]
 
-    init(image: UIImage, ambient: UIImage, color: Color) {
+    init(image: UIImage, ambient: UIImage, color: Color, palette: [Color] = []) {
         self.image = image
         self.ambient = ambient
         self.color = color
+        self.palette = palette.isEmpty ? [color] : palette
     }
 }
 
@@ -344,10 +347,28 @@ final class ArtStore {
         let url = song.url
         let art = await Task.detached(priority: .userInitiated) { () -> Art? in
             guard let data = await Self.pictureData(url), let image = Self.decode(data, size: size) else { return nil }
-            return Art(image: image, ambient: Self.tiny(image), color: Self.vibrantColor(image))
+            let (color, palette) = Self.colours(image)
+            return Art(image: image, ambient: Self.tiny(image), color: color, palette: palette)
         }.value
         cache.setObject(Entry(art), forKey: key)
         return art
+    }
+
+    /// A picture file of its own, such as the one chosen for a playlist.
+    func loadPicture(_ url: URL, size: Int) async -> Art? {
+        let key = "\(url.path)@\(size)" as NSString
+        if let entry = cache.object(forKey: key) { return entry.art }
+        let art = await Task.detached(priority: .userInitiated) { () -> Art? in
+            guard let data = try? Data(contentsOf: url), let image = Self.decode(data, size: size) else { return nil }
+            let (color, palette) = Self.colours(image)
+            return Art(image: image, ambient: Self.tiny(image), color: color, palette: palette)
+        }.value
+        cache.setObject(Entry(art), forKey: key)
+        return art
+    }
+
+    func forgetPicture(_ url: URL) {
+        for size in [160, 400] { cache.removeObject(forKey: "\(url.path)@\(size)" as NSString) }
     }
 
     private static func pictureData(_ url: URL) async -> Data? {
@@ -379,6 +400,46 @@ final class ArtStore {
         }
     }
 
+    /// The most colourful part of the cover, for tinting, and up to four of its own colours for the visualizers: the one
+    /// covering most of it first, each made bright enough to glow on the dark player. A grey cover gives back its tint.
+    private static func colours(_ image: UIImage) -> (Color, [Color]) {
+        let tint = vibrantColor(image)
+        guard let cgImage = image.cgImage else { return (tint, [tint]) }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return (tint, [tint]) }
+        var buckets = [Int: (count: Int, red: CGFloat, green: CGFloat, blue: CGFloat)]()
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let red = CGFloat(pixels[i]) / 255, green = CGFloat(pixels[i + 1]) / 255, blue = CGFloat(pixels[i + 2]) / 255
+            var hue: CGFloat = 0, saturation: CGFloat = 0, value: CGFloat = 0
+            UIColor(red: red, green: green, blue: blue, alpha: 1).getHue(&hue, saturation: &saturation, brightness: &value, alpha: nil)
+            guard saturation > 0.25, value > 0.2 else { continue }
+            let bucket = Int(hue * 12) % 12
+            var sum = buckets[bucket] ?? (0, 0, 0, 0)
+            sum.count += 1
+            sum.red += red
+            sum.green += green
+            sum.blue += blue
+            buckets[bucket] = sum
+        }
+        let enough = side * side / 40 // a speck of colour isn't the cover's colour
+        let palette = buckets.values.filter { $0.count >= enough }.sorted { $0.count > $1.count }.prefix(4).map { sum -> Color in
+            let n = CGFloat(sum.count)
+            var hue: CGFloat = 0, saturation: CGFloat = 0, value: CGFloat = 0
+            UIColor(red: sum.red / n, green: sum.green / n, blue: sum.blue / n, alpha: 1).getHue(&hue, saturation: &saturation, brightness: &value, alpha: nil)
+            return Color(uiColor: UIColor(hue: hue, saturation: min(saturation, 0.85), brightness: max(value, 0.8), alpha: 1))
+        }
+        return (tint, palette.isEmpty ? [tint] : Array(palette))
+    }
+
     private static func vibrantColor(_ image: UIImage) -> Color {
         guard let cgImage = image.cgImage else { return Color.kikuDefaultArt }
         let side = 16
@@ -401,5 +462,57 @@ final class ArtStore {
             if score > best.score { best = (score, red, green, blue) }
         }
         return Color(.sRGB, red: best.red, green: best.green, blue: best.blue)
+    }
+}
+
+// MARK: - Pictures chosen for playlists
+
+/// Pictures people choose for their playlists, copied into Kiku's own storage, cut square and shrunk, so the original
+/// can go and a huge photo can't slow Kiku down.
+enum Covers {
+    private static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Kiku/covers", isDirectory: true)
+    }
+
+    /// Only a plain name, as Kiku makes them.
+    static func url(_ name: String) -> URL? {
+        guard !name.isEmpty, (name as NSString).lastPathComponent == name else { return nil }
+        return folder.appendingPathComponent(name)
+    }
+
+    /// The new cover's name, or nil if `data` isn't a picture.
+    static func importPicture(_ data: Data) -> String? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1200,
+            kCGImageSourceCreateThumbnailWithTransform: true, // a sideways phone photo comes out the right way up
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let image = UIImage(cgImage: cgImage)
+        let side = min(image.size.width, image.size.height)
+        let out: CGFloat = 600
+        let scale = out / side
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let square = UIGraphicsImageRenderer(size: CGSize(width: out, height: out), format: format).image { _ in
+            let origin = CGPoint(x: -(image.size.width - side) / 2 * scale, y: -(image.size.height - side) / 2 * scale)
+            image.draw(in: CGRect(origin: origin, size: CGSize(width: image.size.width * scale, height: image.size.height * scale)))
+        }
+        guard let jpeg = square.jpegData(compressionQuality: 0.88) else { return nil }
+        let name = UUID().uuidString + ".jpg"
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try jpeg.write(to: folder.appendingPathComponent(name), options: .atomic)
+        } catch {
+            return nil
+        }
+        return name
+    }
+
+    static func delete(_ name: String) {
+        guard let url = url(name) else { return }
+        try? FileManager.default.removeItem(at: url)
+        ArtStore.shared.forgetPicture(url)
     }
 }

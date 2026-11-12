@@ -91,6 +91,37 @@ struct Playlist: Identifiable, Codable, Hashable {
     let id: String
     var name: String
     var songPaths: [String]
+    var description: String
+    /// A picture the person chose, kept by `Covers`; empty means the songs' own art makes the cover.
+    var cover: String
+
+    init(id: String, name: String, songPaths: [String], description: String = "", cover: String = "") {
+        self.id = id
+        self.name = name
+        self.songPaths = songPaths
+        self.description = description
+        self.cover = cover
+    }
+
+    // Playlists saved before 1.5 have no description or picture.
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        id = try saved.decode(String.self, forKey: .id)
+        name = try saved.decode(String.self, forKey: .name)
+        songPaths = try saved.decode([String].self, forKey: .songPaths)
+        description = try saved.decodeIfPresent(String.self, forKey: .description) ?? ""
+        cover = try saved.decodeIfPresent(String.self, forKey: .cover) ?? ""
+    }
+}
+
+/// A playlist as plain text to share: its name, what it's about, and its songs in order.
+func shareText(_ playlist: Playlist, songs: [Song]) -> String {
+    var lines = [playlist.name]
+    if !playlist.description.trimmed.isEmpty { lines.append(playlist.description.trimmed) }
+    lines.append("\(songCount(songs.count)) · \(totalLength(songs))")
+    lines.append("")
+    for (i, song) in songs.enumerated() { lines.append("\(i + 1). \(song.title) – \(song.artist)") }
+    return lines.joined(separator: "\n")
 }
 
 private struct SongEdit: Codable {
@@ -150,13 +181,17 @@ private struct SongEdit: Codable {
         MusicLibrary.shared.reload()
     }
 
-    func createPlaylist(name: String, songPaths: [String] = []) {
-        playlists.append(Playlist(id: UUID().uuidString, name: name, songPaths: songPaths))
+    func createPlaylist(name: String, songPaths: [String] = [], description: String = "", cover: String = "") {
+        playlists.append(Playlist(id: UUID().uuidString, name: name, songPaths: songPaths, description: description, cover: cover))
         savePlaylists()
     }
 
-    func renamePlaylist(id: String, name: String) {
-        update(id) { $0.name = name }
+    func editPlaylist(id: String, name: String, description: String, cover: String) {
+        update(id) {
+            $0.name = name
+            $0.description = description
+            $0.cover = cover
+        }
     }
 
     func toggleSong(playlistID: String, path: String) {
@@ -180,6 +215,7 @@ private struct SongEdit: Codable {
     }
 
     func deletePlaylist(id: String) {
+        if let gone = playlists.first(where: { $0.id == id }) { Covers.delete(gone.cover) }
         playlists.removeAll { $0.id == id }
         savePlaylists()
     }

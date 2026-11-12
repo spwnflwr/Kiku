@@ -205,13 +205,15 @@ struct SpectrumBars: View {
     let bars: Int
     let color: Color
     var rest: ((Int) -> Float)?
+    /// Still bars stay at their resting height instead of following the music.
+    var still = calmMotion
 
     var body: some View {
         LiveCanvas { context, size in
             let slot = size.width / CGFloat(bars)
             let width = slot * 0.62
             for i in 0..<bars {
-                let level = max(rest?(i) ?? 0, Spectrum.shared.band(i, of: bars))
+                let level = still ? (rest?(i) ?? 0) : max(rest?(i) ?? 0, Spectrum.shared.band(i, of: bars))
                 let height = size.height * CGFloat(level)
                 if height < width { continue } // anything shorter would just be a dot
                 let bar = CGRect(x: slot * CGFloat(i) + (slot - width) / 2, y: size.height - height, width: width, height: height)
@@ -225,6 +227,8 @@ private let ringColors = Gradient(colors: [.kikuGreen, Color(hex: 0x4FC3F7), Col
 
 /// The live spectrum as a ring: bass at the top, treble at the bottom.
 struct SpectrumRing: View {
+    var colors = ringColors
+
     var body: some View {
         LiveCanvas { context, size in
             let side = min(size.width, size.height)
@@ -234,7 +238,7 @@ struct SpectrumRing: View {
             let stroke = side * (small ? 0.03 : 0.011)
             let ring = side * 0.31
             let reach = side * 0.16
-            let shading = GraphicsContext.Shading.conicGradient(ringColors, center: hub, angle: .degrees(-90))
+            let shading = GraphicsContext.Shading.conicGradient(colors, center: hub, angle: .degrees(-90))
             let style = StrokeStyle(lineWidth: stroke, lineCap: .round)
             for i in 0..<spokes {
                 let level = Spectrum.shared.band(i, of: spokes)
@@ -281,8 +285,8 @@ struct VisualizerStage: View {
             ZStack {
                 switch style {
                 case .ring: ringView
-                case .bars: MirrorBars(tint: tint)
-                case .waves: Waves(colors: [color, tint, .white])
+                case .bars: MirrorBars(colors: colors)
+                case .waves: Waves(colors: colors)
                 }
             }
             .id(style)
@@ -307,11 +311,17 @@ struct VisualizerStage: View {
 
     private var tint: Color { Color(uiColor: UIColor(color).mixed(towards: .white, amount: 0.4)) }
 
+    /// The cover's own colours when it has some, otherwise the song's tint lightened towards white.
+    private var colors: [Color] {
+        if let palette = art?.palette, palette.count > 1 { return palette }
+        return [color, tint, .white]
+    }
+
     private var ringView: some View {
         GeometryReader { geometry in
             ZStack {
                 RadialGradient(colors: [Color(hex: 0x2A2440), .kikuBg], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.7)
-                SpectrumRing()
+                SpectrumRing(colors: art == nil ? ringColors : Gradient(colors: colors + [colors[0]]))
                 if let art {
                     SpinningCover(image: art.image).frame(width: geometry.size.width * 0.5, height: geometry.size.width * 0.5)
                 } else {
@@ -337,9 +347,10 @@ private struct SpinningCover: View {
 }
 
 private struct MirrorBars: View {
-    let tint: Color
+    let colors: [Color]
 
     var body: some View {
+        let gradient = Gradient(colors: colors + colors.reversed().dropFirst()) // the same colours out from the middle both ways
         LiveCanvas { context, size in
             let bars = 36
             let slot = size.width / CGFloat(bars)
@@ -349,10 +360,7 @@ private struct MirrorBars: View {
                 let height = size.height * 0.9 * CGFloat(Spectrum.shared.band(i, of: bars))
                 if height < width * 2 { continue } // anything shorter would just be a dot
                 let bar = CGRect(x: slot * CGFloat(i) + (slot - width) / 2, y: middle - height / 2, width: width, height: height)
-                let shading = GraphicsContext.Shading.linearGradient(
-                    Gradient(colors: [tint, .white, tint]),
-                    startPoint: CGPoint(x: 0, y: bar.minY), endPoint: CGPoint(x: 0, y: bar.maxY)
-                )
+                let shading = GraphicsContext.Shading.linearGradient(gradient, startPoint: CGPoint(x: 0, y: bar.minY), endPoint: CGPoint(x: 0, y: bar.maxY))
                 context.fill(Path(roundedRect: bar, cornerRadius: width / 2), with: shading)
             }
         }
@@ -368,7 +376,8 @@ private struct Waves: View {
             let points = 24
             let middle = size.height / 2
             func x(_ i: Int) -> CGFloat { size.width * CGFloat(i) / CGFloat(points) }
-            for (layer, color) in colors.enumerated() {
+            for layer in 0..<3 {
+                let color = colors[layer % colors.count]
                 let reach = size.height * 0.46 * (1 - CGFloat(layer) * 0.28)
                 let offsets = (0...points).map { i -> CGFloat in
                     let level = Spectrum.shared.band((i + layer * 5) % points, of: points)

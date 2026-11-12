@@ -148,9 +148,25 @@ private struct TermsScreen: View {
 
 /// The same documents as in the repository, so what people read in the app can't drift from what's published.
 private struct TermsSheet: View {
-    private let lines: [String] = ["TERMS", "PRIVACY"].flatMap { name -> [String] in
-        guard let url = Bundle.main.url(forResource: name, withExtension: "md"), let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return text.components(separatedBy: "\n")
+    var body: some View { DocumentSheet(files: [("TERMS", "md"), ("PRIVACY", "md")]) }
+}
+
+/// Shows the documents shipped with Kiku. Plain-text licences are reflowed into paragraphs under their own title.
+struct DocumentSheet: View {
+    private let lines: [String]
+
+    init(files: [(String, String)]) {
+        lines = files.flatMap { file -> [String] in
+            let (name, kind) = file
+            guard let url = Bundle.main.url(forResource: name, withExtension: kind), let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+            if kind != "txt" { return text.components(separatedBy: "\n") }
+            let paragraphs = text.trimmed
+                .replacingOccurrences(of: "\n[ \t]*\n", with: "\u{1}", options: .regularExpression)
+                .components(separatedBy: "\u{1}")
+                .map { $0.components(separatedBy: "\n").map { $0.trimmed }.joined(separator: " ") }
+            guard let first = paragraphs.first else { return [] }
+            return ["# " + first] + paragraphs.dropFirst().flatMap { [$0, ""] }
+        }
     }
 
     var body: some View {
@@ -562,6 +578,7 @@ private struct SettingsSheet: View {
     @State private var showAbout = false
     @State private var askingToShare = false
     @State private var readingTerms = false
+    @State private var readingLicences = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -603,6 +620,10 @@ private struct SettingsSheet: View {
                 }
                 row("doc.text.fill", "Terms and privacy") { readingTerms = true }
                     .sheet(isPresented: $readingTerms) { TermsSheet() }
+                row("chevron.left.forwardslash.chevron.right", "Open-source licences") { readingLicences = true }
+                    .sheet(isPresented: $readingLicences) {
+                        DocumentSheet(files: [("LICENSES", "md"), ("Apache-2.0", "txt"), ("LGPL-2.1", "txt"), ("BSD-3-Clause-Skia", "txt")])
+                    }
                 row("info.circle.fill", "About Kiku") { showAbout = true }
             }
             .listStyle(.plain)

@@ -334,12 +334,32 @@ struct EmptyState: View {
 }
 
 /// The colour of what's playing washes down from the top, and swells with the bass.
+/// Whether the phone asks for fewer animations (Reduce Motion), as people do on slow phones and when motion bothers them.
+/// Kiku then stops what moves on its own every frame: the glow behind the pages, the pulsing cover, the turning background.
+/// The visualizer still moves, since showing it is a choice.
+var calmMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
+/// A grey stand-in, shaped like what's loading, that pulses gently (or sits still with Reduce Motion on).
+struct Skeleton: View {
+    var cornerRadius: CGFloat = 6
+    @State private var bright = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Color.white.opacity(bright ? 0.13 : 0.05))
+            .onAppear {
+                guard !calmMotion else { return }
+                withAnimation(.easeInOut(duration: 0.85).repeatForever()) { bright = true }
+            }
+    }
+}
+
 struct AppBackground: View {
     var body: some View {
         let color = AppUI.shared.artColor
         ZStack {
             LinearGradient(stops: [.init(color: color.darkened(0.35), location: 0), .init(color: .kikuBg, location: 0.5)], startPoint: .top, endPoint: .bottom)
-            LiveCanvas { context, size in
+            if !calmMotion { LiveCanvas { context, size in
                 let beat = CGFloat(Spectrum.shared.bass())
                 if beat > 0.02 {
                     let hub = CGPoint(x: size.width / 2, y: 0)
@@ -349,7 +369,7 @@ struct AppBackground: View {
                         with: .radialGradient(Gradient(colors: [color.opacity(0.6 * Double(beat)), .clear]), center: hub, startRadius: 0, endRadius: radius)
                     )
                 }
-            }
+            } }
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.9), value: color)

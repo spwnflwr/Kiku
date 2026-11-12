@@ -18,20 +18,22 @@
 
 - **Your music, your device.** Plays local audio files, with background playback and lock-screen controls. Swipe a song to the left to delete it from the device: Kiku asks first, with the song's cover in view.
 - **Sort and organise.** Sort by title, artist, album, genre or download date, and new songs slot into place by themselves. Kiku offers to arrange your music into genres, reading each file's tags and looking up the rest online. Fix a song's title, artist, album or genre (Kiku keeps your edits; the music file isn't changed).
-- **Playlists and Liked songs.** Playlists and genres show as covers, made from their songs' art, and open onto a big cover with their total length. Tap the heart in the player to add a song to Liked songs. Swiping a song inside a playlist only takes it out of the playlist.
+- **Playlists and Liked songs.** Playlists and genres show as covers, made from their songs' art, and open onto a big cover with their total length. Give a playlist a picture of your own and a description, and share it as a list of songs. Tap the heart in the player to add a song to Liked songs. Swiping a song inside a playlist only takes it out of the playlist.
 - **Lyrics that find themselves.** The first time a song plays, Kiku looks up its lyrics on [LRCLIB](https://lrclib.net) and saves them as a `.txt` file in `Documents/Kiku/Lyrics`. Timed lyrics scroll along with the song, even offline. Edit a file and Kiku uses your version; delete it and Kiku looks again.
-- **A visualizer driven by the actual audio.** No microphone permission needed. The player has ring, bars and waves views, cover art pulses with the bass, and songs without cover art get an animated visualizer in its place.
+- **A visualizer driven by the actual audio.** No microphone permission needed. The player has ring, bars and waves views in the colours of the song's cover, cover art pulses with the bass, and songs without cover art get an animated visualizer in its place.
 - **Lossless.** Plays FLAC and WAV, marks them with a badge, and can filter downloads to lossless copies. Apple Lossless `.m4a` files play only on phones with a decoder for them.
 - **Liquid glass.** Glass surfaces with a bright rim and sheen throughout, with real background blur on Android 12 and newer.
 - **Equalizer.** Band sliders and presets, over a live view of the music's spectrum.
+- **Volume in the player.** A volume slider under the controls, which the volume buttons move too.
 - **Loudness boost.** Up to 300% of the phone's maximum volume. It resets to 100% each session, so a forgotten boost can't surprise you.
 - **Music of the Day.** Optional: a song from your country's chart that suits today's weather.
-- **Online.** Search other people's shared music by song, artist or album. The same song from many people is one row; open it to see who is sharing each copy and how good and fast it is. Downloads go straight into your library (`Music/Kiku`). If someone refuses, goes quiet or sends something that isn't music, Kiku moves on to the next person with the same song by itself.
+- **Online.** Search other people's shared music by song, artist or album. The same song from many people is one row; open it to see who is sharing each copy and how good and fast it is. Results start with the best match for what you typed, so the song comes before its remixes and live versions; a dropdown sorts them by how many people share them, quality or speed instead. Downloads go straight into your library (`Music/Kiku`), and the Downloads button lists every one with how far along it is. If someone refuses, goes quiet or sends something that isn't music, Kiku moves on to the next person with the same song by itself.
 - **Sharing, if you want it.** Off unless you turn it on. Then other people can download the songs Kiku downloaded for you, which makes some of them more willing to send you music in return.
+- **Easy on old phones.** If your phone is set to show fewer animations (Remove animations on Android, Reduce Motion on iPhone), Kiku stops the effects that move on their own, like the glow that pulses with the bass. Long lists only draw what's on screen, and searching a big library waits until you stop typing.
 
 ## Installing on Android
 
-Download `Kiku-1.4.apk` from the [latest release](../../releases/latest) and open it. Android first asks you to let your browser or file manager install apps. Kiku isn't on Google Play, so Play Protect may offer to scan it, or warn that it doesn't know the app: scanning is fine, and its More details link offers to install anyway.
+Download `Kiku-1.5.apk` from the [latest release](../../releases/latest) and open it. Android first asks you to let your browser or file manager install apps. Kiku isn't on Google Play, so Play Protect may offer to scan it, or warn that it doesn't know the app: scanning is fine, and its More details link offers to install anyway.
 
 From 1.4 on, Kiku is signed with its own key. Earlier APKs were signed with a developer test key, which Play Protect treats as suspicious, and which also means 1.4 can't update them: uninstall Kiku 1.3 first. That deletes its playlists, Liked songs and the Online account it created; songs in `Music/Kiku` and lyrics in `Documents/Kiku` stay.
 
@@ -40,7 +42,7 @@ From 1.4 on, Kiku is signed with its own key. Earlier APKs were signed with a de
 The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with the same features and Apple's real Liquid Glass on iOS 26. It needs iOS 17 or newer. A few things work differently, because iPhones work differently:
 
 - **Your music goes in Kiku's folder.** Apple doesn't let apps browse a phone's music files, so songs come from importing them (Settings > Import songs from Files), dropping them into Kiku's folder in the Files app, or downloading them on the Online page, which saves them in Kiku's Downloads folder. Songs in Apple Music can't be played.
-- **It isn't on the App Store.** Apple doesn't allow peer-to-peer music downloaders there, so it has to be installed by hand. Download `Kiku-unsigned.ipa` from the latest [iOS build](../../actions/workflows/ios.yml) (you need to be signed in to GitHub), then sideload it with a tool such as [Sideloadly](https://sideloadly.io) or [AltStore](https://altstore.io), using your own Apple ID. With a free Apple ID the install stops opening after 7 days and has to be refreshed; a paid developer account lasts a year.
+- **It isn't on the App Store.** Apple doesn't allow peer-to-peer music downloaders there, so it has to be installed by hand. Download the `.ipa` from the [latest release](../../releases/latest), then sideload it with a tool such as [Sideloadly](https://sideloadly.io) or [AltStore](https://altstore.io), using your own Apple ID. With a free Apple ID the install stops opening after 7 days and has to be refreshed; a paid developer account lasts a year.
 - **Downloads and sharing pause in the background.** iOS suspends apps that leave the screen unless music is playing. Tap a paused download to resume it from where it stopped.
 - **Ogg and Opus files can't be played,** so Online doesn't offer them.
 
@@ -48,15 +50,17 @@ The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with
 
 The Windows version lives in [`windows/`](windows), built with Compose for Desktop in the same design as the Android app. It has your library, playlists and Liked songs, lyrics, the visualizers, the equalizer and loudness boost, and the Online page.
 
-- **It keeps playing when you close it.** Closing the window leaves Kiku in the tray by the clock (Windows may tuck its icon under the arrow of hidden icons). Click the icon to bring Kiku back, or right-click it to play, pause, skip or quit. Opening Kiku again from the Start menu brings back the one that's running, rather than starting a second.
+- **It keeps playing when you close it.** Closing the window leaves Kiku in the tray by the clock (Windows may tuck its icon under the arrow of hidden icons). Clicking the icon opens a small black-and-white panel with the song, its controls and the volume, and Open Kiku and Quit. Opening Kiku again from the Start menu brings back the one that's running, rather than starting a second. If you'd rather closing quit Kiku, turn off Keep playing when closed in Settings.
+- **Volume.** The player bar and the full player have Kiku's own volume: drag it, scroll over it, or click the speaker to mute. Kiku remembers it.
 - **Playlists of your own.** Give a playlist a picture and a description when you make it, or later with the pencil button or by clicking its cover. The share button copies the playlist as a list of songs to paste into any chat.
 - **Downloads at a glance.** The Downloads button on the Online page shows how many songs are on their way, and opens a list of everything downloading or downloaded, with progress, who it's waiting for, and a way to retry or find the file.
 - **Results in a sensible order.** Online results start with the best match for what you typed, so the song itself comes before remixes and live versions. Sort them by how many people share them, quality or speed instead from the dropdown.
-- **Your music folders.** Kiku plays what's in your Music folder and any other folders you add in Settings. It reads FLAC, MP3, AAC and M4A, Ogg, Opus, WAV and more, through FFmpeg.
+- **Your music folders.** Kiku plays what's in your Music folder and any other folders you add in Settings, chosen with Windows' own folder picker. It reads FLAC, MP3, AAC and M4A, Ogg, Opus, WAV and more, through FFmpeg.
 - **Deleting can be undone.** Deleting a song moves it to the Recycle Bin.
+- **Leaving no trace.** Uninstalling leaves Kiku's settings and playlists in your AppData folder, in case you come back. Erase Kiku's data, in Settings, deletes them; your music, downloads and lyrics stay.
 - **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
-- **Keys.** Space plays and pauses (except while you're typing), Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Double-click a song to play it, and right-click it for more.
-- **Installing.** Run `Kiku-1.4.0.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. The installer isn't signed with a paid certificate, so Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
+- **Keys.** Space plays and pauses (except while you're typing), Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Tab moves between buttons, with a white ring showing where you are. Double-click a song to play it, and right-click it for more.
+- **Installing.** Run `Kiku-1.5.0.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 
@@ -116,8 +120,10 @@ The Windows version builds with the same JDK 17, on Windows:
 ./gradlew :windows:run                 # try it
 ./gradlew :windows:test                # its tests, including real decoding and playback
 KIKU_STANDIN=1 ./gradlew :windows:test # also Online end to end, against a stand-in network on this PC (needs Python)
-./gradlew :windows:packageReleaseExe   # windows/build/compose/binaries/main-release/exe/Kiku-1.4.0.exe
+./gradlew :windows:packageInstaller   # windows/build/installer/Kiku-1.5.0.exe, with Kiku's own installer screens
 ```
+
+The installer's screens are [`windows/installer/main.wxs`](windows/installer/main.wxs), and their pictures are drawn by `make_art.py` beside it. The [Windows workflow](.github/workflows/windows.yml) builds the installer on GitHub's machines, and signs it through [SignPath](https://signpath.org) once the project has been accepted there, which is what stops SmartScreen warning.
 
 ## A personal project
 

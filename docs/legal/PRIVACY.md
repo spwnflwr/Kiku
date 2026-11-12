@@ -1,13 +1,13 @@
 # Privacy notice
 
-Last updated: 6 November 2026
+Last updated: 12 November 2026
 
 Kiku has no servers, no accounts with its maker, no analytics, no tracking and no advertising. Its maker receives nothing about you or your music. The only data that leaves your device is what's listed here, and it goes directly to the services named.
 
 ## What stays on your device
 
 - The name you give Kiku when you first open it.
-- Your playlists, liked songs, song edits and settings.
+- Your playlists, liked songs, song edits and settings, and any picture you choose for a playlist (Kiku keeps its own copy).
 - Lyrics, saved as text files you can read and edit.
 - Your password for the Online page, encrypted with a key held by your device's secure storage. It isn't included in app backups.
 - On Windows, Kiku's settings and the details it has read from your songs, in its own folder in your user profile (AppData).
@@ -49,4 +49,8 @@ If you leave Music of the Day off, nothing about where you are is used at all.
 
 ## Your choices
 
-You can turn off Music of the Day, genre lookups and sharing in Settings, sign out of the Online page, or delete the app. Deleting the app removes what it keeps privately. Music and lyrics saved to your device's shared folders stay until you delete them. Once someone on the network has downloaded a song you shared, Kiku can't take it back.
+You can turn off Music of the Day, genre lookups and sharing in Settings, sign out of the Online page, or delete the app. Deleting the app removes what it keeps privately. On Windows, uninstalling leaves Kiku's AppData folder behind, so Settings has Erase Kiku's data, which deletes it. Music and lyrics saved to your device's shared folders stay until you delete them. Once someone on the network has downloaded a song you shared, Kiku can't take it back.
+
+## Questions
+
+Kiku is made by hannya-man. Ask about this notice, or anything else, on Kiku's GitHub page: github.com/hannya-man/Kiku/issues.

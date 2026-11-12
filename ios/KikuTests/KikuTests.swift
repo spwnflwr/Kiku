@@ -251,6 +251,22 @@ final class KikuTests: XCTestCase {
         XCTAssertEqual(readable(try In(Out().str("音楽").bytes).str()), "音楽")
     }
 
+    func testTheBestMatchComesFirstEvenWhenARemixIsSharedMore() {
+        let remix = "Music\\The Weeknd - Blinding Lights (Chromatics Remix).mp3"
+        let songs = groupSongs([file("a", remix), file("b", remix), file("c", remix), file("d", "Music\\The Weeknd - Blinding Lights.mp3")])
+        XCTAssertEqual(rankSongs(songs, query: "the weeknd blinding lights", order: .mostShared).first?.title, "Blinding Lights (Chromatics Remix)")
+        XCTAssertEqual(rankSongs(songs, query: "the weeknd blinding lights", order: .bestMatch).map(\.title), ["Blinding Lights", "Blinding Lights (Chromatics Remix)"])
+        XCTAssertEqual(rankSongs(songs, query: "blinding lights remix", order: .bestMatch).first?.title, "Blinding Lights (Chromatics Remix)", "asked for")
+    }
+
+    func testOldPlaylistsLoadWithoutAPictureOrDescription() throws {
+        let old = try JSONDecoder().decode(Playlist.self, from: Data(#"{"id":"p","name":"Road Trip","songPaths":["a"]}"#.utf8))
+        XCTAssertEqual([old.description, old.cover], ["", ""])
+        let saved = try JSONEncoder().encode(Playlist(id: "p", name: "n", songPaths: [], description: "d", cover: "c.jpg"))
+        let kept = try JSONDecoder().decode(Playlist.self, from: saved)
+        XCTAssertEqual([kept.description, kept.cover], ["d", "c.jpg"])
+    }
+
     private func file(_ user: String, _ path: String) -> SearchResult {
         SearchResult(user: user, path: path, size: 1_000_000, bitrate: 320, seconds: 0, sampleRate: 0, bitDepth: 0, slotFree: true, speed: 100_000, queue: 0)
     }

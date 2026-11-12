@@ -2,6 +2,16 @@
 
 package com.kiku.player
 
+import android.database.ContentObserver
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -204,7 +214,7 @@ fun NowPlaying(
                             val scale by animateFloatAsState(if (ui.isPlaying) 1f else 0.84f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
                             val side = minOf(maxWidth, maxHeight)
                             // A soft glow behind the cover that swells with the bass.
-                            Canvas(Modifier.size(side)) {
+                            if (!Motion.calm) Canvas(Modifier.size(side)) {
                                 val beat = Spectrum.bass()
                                 if (beat > 0.02f) {
                                     val radius = size.minDimension * (0.62f + 0.14f * beat)
@@ -215,7 +225,7 @@ fun NowPlaying(
                                 art,
                                 Modifier.size(side)
                                     .graphicsLayer {
-                                        val pulse = scale * (1f + Spectrum.bass() * 0.025f) // the cover breathes with the beat
+                                        val pulse = scale * (1f + if (Motion.calm) 0f else Spectrum.bass() * 0.025f) // the cover breathes with the beat
                                         scaleX = pulse
                                         scaleY = pulse
                                     }
@@ -234,7 +244,9 @@ fun NowPlaying(
             SeekBar(position, duration, onSeek = player::seekTo)
             Spacer(Modifier.height(10.dp))
             Controls(ui, player, glass)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
+            VolumeRow()
+            Spacer(Modifier.height(8.dp))
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -367,6 +379,38 @@ private fun EqSlider(fraction: Float, label: String, onChange: (Float) -> Unit, 
     }
 }
 
+/** The phone's own media volume, as in Apple Music's player. It follows the volume buttons too. */
+@Composable
+private fun VolumeRow() {
+    val context = LocalContext.current
+    val audio = remember { context.getSystemService(AudioManager::class.java) }
+    if (audio == null || audio.isVolumeFixed) return // some devices only have a fixed volume
+    val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var level by remember { mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    DisposableEffect(Unit) {
+        // The system notes every volume change in its settings, so watching them catches the buttons as well.
+        val watcher = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            }
+        }
+        context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, watcher)
+        onDispose { context.contentResolver.unregisterContentObserver(watcher) }
+    }
+    fun set(fraction: Float) {
+        val next = (fraction * max).roundToInt().coerceIn(0, max)
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0) }
+        level = next
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.AutoMirrored.Rounded.VolumeMute, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = 0.7f))
+        Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            ThinSlider(level / max.toFloat(), "Volume", onDrag = { it?.let(::set) }, onCommit = ::set)
+        }
+        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = 0.7f))
+    }
+}
+
 /** Slide past the phone's own maximum volume. */
 @Composable
 private fun LoudnessControl() {
@@ -392,9 +436,9 @@ private fun LoudnessControl() {
  */
 @Composable
 private fun AmbientArt(art: Art?) {
-    val spin by rememberInfiniteTransition(label = "bg").animateFloat(
+    val spin = if (Motion.calm) 0f else rememberInfiniteTransition(label = "bg").animateFloat(
         0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin",
-    )
+    ).value
     // Clipped because the scaled image overflows the screen, which would show above the player as it slides up.
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f

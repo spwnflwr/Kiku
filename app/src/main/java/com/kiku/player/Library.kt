@@ -2,6 +2,13 @@
 
 package com.kiku.player
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.graphics.Shape
+import androidx.core.graphics.ColorUtils
+import kotlinx.coroutines.delay
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
@@ -144,6 +151,8 @@ val Bg = Color(0xFF0D0D0F) // the logo's panel colour
 val Accent = Color(0xFF1ED760)
 val Subtle = Color(0xFFA7A7AD)
 val Danger = Color(0xFFE5484D)
+/** Red for words on Kiku's dark cards, where [Danger] is too dark to read easily. */
+val DangerText = Color(0xFFFF6B6B)
 val DefaultArtColor = Color(0xFF4A3F6B)
 const val UNKNOWN_ARTIST = "Unknown artist"
 
@@ -188,8 +197,11 @@ internal fun fixMojibake(text: String): String {
 }
 
 fun loadSongs(context: Context): List<Song> {
-    val projection = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.MIME_TYPE, Media.DATA, Media.DATE_ADDED)
-    val genres = loadGenres(context)
+    // Android 11 keeps each song's genre on the song, so one query does; before that it's one query per genre.
+    val genreOnSong = Build.VERSION.SDK_INT >= 30
+    val projection = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.MIME_TYPE, Media.DATA, Media.DATE_ADDED) +
+        if (genreOnSong) arrayOf(Media.GENRE) else emptyArray()
+    val genres = if (genreOnSong) emptyMap() else loadGenres(context)
     return context.contentResolver.query(
         Media.EXTERNAL_CONTENT_URI, projection, "${Media.IS_MUSIC} != 0", null, "${Media.TITLE} COLLATE NOCASE",
     )?.use { c ->
@@ -205,7 +217,7 @@ fun loadSongs(context: Context): List<Song> {
                         mimeType = c.getString(5).orEmpty(),
                         path = c.getString(6).orEmpty(),
                         dateAdded = c.getLong(7),
-                        genre = genres[c.getLong(0)] ?: GenreSorter.foundFor(c.getString(6).orEmpty()),
+                        genre = (if (genreOnSong) cleanGenre(c.getString(8)) else genres[c.getLong(0)]) ?: GenreSorter.foundFor(c.getString(6).orEmpty()),
                     )
                 )
             )
@@ -224,7 +236,8 @@ fun deleteSongFile(context: Context, song: Song): Boolean {
     return true
 }
 
-class Art(val bitmap: Bitmap, val color: Color) {
+/** [palette] is a few of the cover's own colours, for the visualizers. */
+class Art(val bitmap: Bitmap, val color: Color, val palette: List<Color> = listOf(color)) {
     val image = bitmap.asImageBitmap()
 
     /** A tiny copy for the player background. Halving in steps averages the whole cover; one big downscale would only sample a few pixels. */
@@ -262,8 +275,43 @@ suspend fun loadArt(context: Context, id: Long, sizePx: Int): Art? {
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: return@withContext null
         val p = Palette.from(bmp).generate()
-        Art(bmp, Color(p.vibrantSwatch?.rgb ?: p.dominantSwatch?.rgb ?: DefaultArtColor.toArgb()))
+        val color = Color(p.vibrantSwatch?.rgb ?: p.dominantSwatch?.rgb ?: DefaultArtColor.toArgb())
+        Art(bmp, color, paletteOf(p, color))
     }?.also { artCache.put("$id@$sizePx", it) }
+}
+
+/**
+ * Up to four of the cover's own colours, the one covering most of it first, each made bright enough to glow on the
+ * dark player. A cover with no real colour in it gives back its [tint].
+ */
+internal fun paletteOf(palette: Palette, tint: Color): List<Color> = palette.swatches
+    .filter { it.hsl[1] > 0.25f && it.hsl[2] > 0.12f }
+    .sortedByDescending { it.population }
+    .take(4)
+    .map { Color(ColorUtils.HSLToColor(floatArrayOf(it.hsl[0], minOf(it.hsl[1], 0.85f), maxOf(it.hsl[2], 0.6f)))) }
+    .ifEmpty { listOf(tint) }
+
+/** A grey stand-in, shaped like what's loading, that pulses gently (or sits still when the phone asks for fewer animations). */
+@Composable
+fun Skeleton(modifier: Modifier, shape: Shape = RoundedCornerShape(6.dp)) {
+    val alpha = if (Motion.calm) 0.08f else {
+        rememberInfiniteTransition(label = "skeleton").animateFloat(0.05f, 0.13f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "pulse").value
+    }
+    Box(modifier.clip(shape).background(Color.White.copy(alpha = alpha)))
+}
+
+/** A song row's shape while the library is still being read. */
+@Composable
+private fun SkeletonRow() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Skeleton(Modifier.size(52.dp), RoundedCornerShape(12.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Skeleton(Modifier.fillMaxWidth(0.6f).height(15.dp))
+            Spacer(Modifier.height(8.dp))
+            Skeleton(Modifier.fillMaxWidth(0.35f).height(12.dp))
+        }
+    }
 }
 
 @Composable
@@ -283,7 +331,7 @@ fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
     Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
         when {
             a != null -> Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            live -> SpectrumArt(Modifier.fillMaxSize())
+            live -> SpectrumArt(Modifier.fillMaxSize(), still = Motion.calm)
             else -> Box(
                 Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B3552), Color(0xFF17161C)))),
                 contentAlignment = Alignment.Center,
@@ -510,10 +558,19 @@ internal fun SongListPage(
     var query by rememberSaveable { mutableStateOf("") }
     var menuSong by remember { mutableStateOf<Song?>(null) }
     val order = UserLibrary.sortOrder
-    val search = query.trim()
-    val shown = remember(songs, search, order) {
-        sortSongs(songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }, order)
+    // A big library filtered on every keystroke stutters on an old phone: wait for a pause in the typing, then filter
+    // and sort away from the screen's thread. The list on screen stays until the new one is ready.
+    var search by remember { mutableStateOf("") }
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) delay(180)
+        search = query.trim()
     }
+    val sorted by produceState<List<Song>?>(null, songs, search, order) {
+        value = withContext(Dispatchers.Default) {
+            sortSongs(songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }, order)
+        }
+    }
+    val shown = sorted.orEmpty()
     val grouped = remember(shown, order) { order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1 }
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
         header()
@@ -521,7 +578,7 @@ internal fun SongListPage(
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 SearchField(query, "Songs, artists, albums", { query = it }, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(10.dp))
-                SortMenu(order)
+                SortMenu(order, SortOrder.entries, { it.label }, UserLibrary::sortBy)
             }
         }
         item(contentType = "play") {
@@ -536,7 +593,7 @@ internal fun SongListPage(
             }
         }
         when {
-            loading -> Unit
+            loading || sorted == null -> items(8, contentType = { "skeleton" }) { SkeletonRow() }
             shown.isEmpty() -> item(contentType = "empty") { EmptyState(if (search.isNotEmpty()) "Nothing matches “$query”" else emptyText) }
             else -> itemsIndexed(shown, key = { _, s -> s.id }, contentType = { _, _ -> "song" }) { i, s ->
                 val detail = if (order == SortOrder.Newest || order == SortOrder.Oldest) formatDate(s.dateAdded) else formatTime(s.durationMs)
@@ -573,29 +630,29 @@ internal fun SongListPage(
     }
 }
 
-/** The sort order as one small dropdown beside the search, so the songs start sooner. */
+/** An order to sort by, as one small dropdown beside the search, so the songs start sooner. */
 @Composable
-private fun SortMenu(order: SortOrder) {
+internal fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
             Modifier.bounceClick { open = true }.height(50.dp).liquidGlass(RoundedCornerShape(18.dp)).padding(start = 12.dp, end = 6.dp)
-                .semantics { contentDescription = "Sort by ${order.label}" },
+                .semantics { contentDescription = "Sort by ${label(selected)}" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text(order.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Text(label(selected), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             Icon(Icons.Rounded.ArrowDropDown, null)
         }
         DropdownMenu(open, { open = false }, containerColor = SheetBg, shape = RoundedCornerShape(16.dp)) {
-            SortOrder.entries.forEach { option ->
+            options.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(option.label, fontWeight = if (option == order) FontWeight.Bold else FontWeight.Normal) },
-                    trailingIcon = { if (option == order) Icon(Icons.Rounded.Check, null, tint = Accent) },
+                    text = { Text(label(option), fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Normal) },
+                    trailingIcon = { if (option == selected) Icon(Icons.Rounded.Check, null, tint = Accent) },
                     onClick = {
                         open = false
-                        UserLibrary.sortBy(option)
+                        onPick(option)
                     },
                 )
             }

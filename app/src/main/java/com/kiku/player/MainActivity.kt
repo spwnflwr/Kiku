@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import androidx.compose.material.icons.rounded.Code
 import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) intent.getStringExtra("kiku_server")?.let(Soulseek::useServer)
         Soulseek.attach(this)
         UserLibrary.attach(this)
+        Motion.attach(this)
         GenreSorter.attach(this)
         DailyMusic.attach(this)
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
@@ -445,11 +447,25 @@ private fun MainScreen(player: Player?) {
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
 }
 
+/**
+ * Whether the phone asks for fewer animations (Remove animations in Accessibility, or developer settings), as people
+ * do on slow phones and when motion bothers them. Kiku then stops what moves on its own every frame: the glow behind
+ * the pages, the pulsing cover, the turning background. The visualizer still moves, since showing it is a choice.
+ */
+object Motion {
+    var calm by mutableStateOf(false); private set
+
+    fun attach(context: Context) {
+        // shortcut: read once when Kiku starts; watch the setting if people expect it to follow live.
+        calm = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+}
+
 /** The colour of what's playing washes down from the top, and swells with the bass. */
 @Composable
 private fun AppBackground(color: Color) {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to color.darken(0.35f), 0.5f to Bg)))
-    Canvas(Modifier.fillMaxSize()) {
+    if (!Motion.calm) Canvas(Modifier.fillMaxSize()) {
         val beat = Spectrum.bass()
         if (beat > 0.02f) {
             val hub = Offset(size.width / 2, 0f)
@@ -498,6 +514,7 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
     var signingOut by remember { mutableStateOf(false) }
     var askingToShare by remember { mutableStateOf(false) }
     var readingTerms by remember { mutableStateOf(false) }
+    var readingLicences by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -526,6 +543,7 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
                 MenuRow(Icons.AutoMirrored.Rounded.Logout, "Sign out of Online ($account)") { signingOut = true }
             }
             MenuRow(Icons.Rounded.Gavel, "Terms and privacy") { readingTerms = true }
+            MenuRow(Icons.Rounded.Code, "Open-source licences") { readingLicences = true }
             MenuRow(Icons.Rounded.Info, "About Kiku", onClick = onAbout)
         }
     }
@@ -536,6 +554,7 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
         }
     }
     if (readingTerms) TermsSheet { readingTerms = false }
+    if (readingLicences) DocumentSheet(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) { readingLicences = false }
     if (signingOut) {
         ConfirmDialog(
             "Sign out?",
@@ -657,9 +676,21 @@ private fun TermsScreen(onAccept: () -> Unit) {
 /** The same documents as in the repository, so what people read in the app can't drift from what's published. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TermsSheet(onClose: () -> Unit) {
+private fun TermsSheet(onClose: () -> Unit) = DocumentSheet(listOf("TERMS.md", "PRIVACY.md"), onClose)
+
+/** Shows the documents shipped with Kiku. Plain-text licences are reflowed into paragraphs under their own title. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DocumentSheet(names: List<String>, onClose: () -> Unit) {
     val context = LocalContext.current
-    val lines = remember { listOf("TERMS.md", "PRIVACY.md").flatMap { name -> context.assets.open(name).bufferedReader().use { it.readLines() } } }
+    val lines = remember(names) {
+        names.flatMap { name ->
+            val text = context.assets.open(name).bufferedReader().use { it.readText() }
+            if (!name.endsWith(".txt")) return@flatMap text.lines()
+            val paragraphs = text.trim().split(Regex("\\n\\s*\\n")).map { block -> block.lines().joinToString(" ") { it.trim() } }
+            listOf("# " + paragraphs.first()) + paragraphs.drop(1).flatMap { listOf(it, "") }
+        }
+    }
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = SheetBg, contentColor = Color.White) {
         LazyColumn(Modifier.navigationBarsPadding().padding(horizontal = 24.dp)) {
             items(lines) { line ->

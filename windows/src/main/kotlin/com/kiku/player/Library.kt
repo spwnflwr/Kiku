@@ -218,11 +218,26 @@ object ArtStore {
         ?.let { runCatching { it.readBytes() }.getOrNull() }
 
     private fun decode(bytes: ByteArray, size: Int): Art? {
-        val source = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
+        val source = runCatching { readAtLeast(bytes, size * 2) }.getOrNull() ?: return null
         val image = scaled(source, size)
         val tiny = scaled(image, 16)
         val color = vibrantColor(tiny)
         return Art(image.toComposeImageBitmap(), tiny.toComposeImageBitmap(), color, paletteOf(tiny, color))
+    }
+
+    /**
+     * Reads only every few pixels of a big picture, keeping at least [pixels] across, so a 3000-pixel cover shown at 44
+     * isn't decoded whole first. The halving in [scaled] then smooths it.
+     */
+    private fun readAtLeast(bytes: ByteArray, pixels: Int): BufferedImage? = ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { input ->
+        val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return null
+        try {
+            reader.input = input
+            val step = maxOf(1, minOf(reader.getWidth(0), reader.getHeight(0)) / pixels)
+            reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(step, step, 0, 0) })
+        } finally {
+            reader.dispose()
+        }
     }
 
     /** Halving in steps averages the whole picture; one big jump would only sample a few pixels. */

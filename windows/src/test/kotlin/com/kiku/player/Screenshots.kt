@@ -87,12 +87,18 @@ class Screenshots {
         )
         shot(out, "10-downloads", settle = 4_000) { DownloadsDialog {} }
         Soulseek.downloads.clear()
+        shot(out, "11-tray-idle", width = 360, height = 200) { TrayPanel({}, {}) }
+        Player.play(listOf(song), 0) // the test songs are silent
+        Thread.sleep(400)
+        Player.toggle()
+        shot(out, "12-tray-playing", width = 360, height = 320) { TrayPanel({}, {}) }
+        shot(out, "13-licences") { DocumentDialog(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) {} }
     }
 }
 
 /** Draws [content] off-screen into out/name.png, letting it run for [settle] ms of real time first. */
-internal fun shot(out: File, name: String, settle: Long = 2_500, content: @Composable () -> Unit) {
-    val scene = ImageComposeScene(1280, 820, Density(1f)) {
+internal fun shot(out: File, name: String, settle: Long = 2_500, width: Int = 1280, height: Int = 820, content: @Composable () -> Unit) {
+    val scene = ImageComposeScene(width, height, Density(1f)) {
         MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
             Surface(color = Bg, contentColor = Color.White) { content() }
         }

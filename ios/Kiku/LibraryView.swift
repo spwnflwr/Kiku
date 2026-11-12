@@ -126,9 +126,11 @@ struct SongListPage<Header: View, Footer: View>: View {
         self.footer = footer
     }
 
+    // What's typed settles here a moment after the typing stops, so a big library isn't filtered on every keystroke.
+    @State private var search = ""
+
     // shortcut: this sorts on every redraw of the list; keep the result between redraws if huge libraries feel slow.
     private var shown: [Song] {
-        let search = query.trimmed
         let matching = search.isEmpty ? songs : songs.filter { song in
             [song.title, song.artist, song.album, song.genre].contains { $0.localizedCaseInsensitiveContains(search) }
         }
@@ -156,6 +158,10 @@ struct SongListPage<Header: View, Footer: View>: View {
                 SearchField(query: $query, placeholder: "Songs, artists, albums")
                 SortMenu(order: order)
             }
+            .task(id: query) {
+                if !query.trimmed.isEmpty { try? await Task.sleep(nanoseconds: 180_000_000) }
+                if !Task.isCancelled { search = query.trimmed }
+            }
             .plainRow(top: 12, bottom: 12)
             HStack(spacing: 10) {
                 PillButton(label: "Play", icon: "play.fill") { if !list.isEmpty { playOrOpen(list, 0) } }
@@ -167,6 +173,9 @@ struct SongListPage<Header: View, Footer: View>: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Color.kikuSubtle)
                     .plainRow(top: 4, horizontal: 20)
+            }
+            if loading {
+                ForEach(0..<8, id: \.self) { _ in SkeletonRow().plainRow(top: 8, bottom: 8) }
             }
             if !loading {
                 if list.isEmpty {
@@ -234,6 +243,20 @@ private struct SortMenu: View {
         .buttonStyle(.plain) // in a list row, only the pill itself opens it, never a tap on the search beside it
         .accessibilityLabel("Sort by \(order.label)")
         .accessibilityIdentifier("sort-menu")
+    }
+}
+
+/// A song row's shape while the library is still being read.
+private struct SkeletonRow: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            Skeleton(cornerRadius: 12).frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 8) {
+                Skeleton().frame(width: 180, height: 15)
+                Skeleton().frame(width: 110, height: 12)
+            }
+            Spacer(minLength: 0)
+        }
     }
 }
 
@@ -306,7 +329,6 @@ private struct SongMenu: View {
     let playlist: Playlist?
     @State private var editing = false
     @State private var creating = false
-    @State private var newName = ""
 
     var body: some View {
         let library = UserLibrary.shared
@@ -340,13 +362,10 @@ private struct SongMenu: View {
         }
         .accessibilityLabel("More options for \(song.title)")
         .sheet(isPresented: $editing) { EditSongSheet(song: song) }
-        .alert("New playlist", isPresented: $creating) {
-            TextField("Playlist name", text: $newName)
-            Button("Create") {
-                if !newName.trimmed.isEmpty { library.createPlaylist(name: newName.trimmed, songPaths: [song.id]) }
-                newName = ""
+        .sheet(isPresented: $creating) {
+            PlaylistDetailsSheet(start: nil, songs: [song]) { name, description, cover in
+                library.createPlaylist(name: name, songPaths: [song.id], description: description, cover: cover)
             }
-            Button("Cancel", role: .cancel) { newName = "" }
         }
     }
 }

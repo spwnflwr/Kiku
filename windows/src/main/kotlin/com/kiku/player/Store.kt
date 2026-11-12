@@ -44,6 +44,10 @@ object Store {
     var shareOn = false
     /** Whether Kiku has said once that closing the window leaves it playing in the tray. */
     var toldAboutTray = false
+    /** Whether closing the window leaves Kiku playing in the tray, rather than quitting. */
+    var closeToTray = true
+    /** Kiku's own volume, 0 to 1 as its slider shows it. */
+    var volume = 1f
 
     init {
         load()
@@ -60,6 +64,8 @@ object Store {
         netPass = json.optString("netPass")
         shareOn = json.optBoolean("shareOn")
         toldAboutTray = json.optBoolean("toldAboutTray")
+        closeToTray = json.optBoolean("closeToTray", true)
+        volume = json.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
         playlists = json.optJSONArray("playlists")?.let { array ->
             List(array.length()) { i ->
                 val p = array.getJSONObject(i)
@@ -81,6 +87,8 @@ object Store {
             .put("netPass", netPass)
             .put("shareOn", shareOn)
             .put("toldAboutTray", toldAboutTray)
+            .put("closeToTray", closeToTray)
+            .put("volume", volume.toDouble())
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))
         runCatching {
             file.parentFile?.mkdirs()
@@ -186,6 +194,14 @@ const val NO_GENRE = "Other"
 fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> = songs.groupBy { it.genre.ifEmpty { NO_GENRE }.lowercase() }.values
     .map { it.first().genre.ifEmpty { NO_GENRE } to it }
     .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == NO_GENRE }.thenBy(collator) { it.first })
+
+/**
+ * Deletes everything Kiku keeps about the person on this PC: settings, playlists and their pictures, remembered tags
+ * and the saved sign-in. Their music, Kiku's downloads and the lyrics files are theirs, and stay.
+ */
+fun eraseKikuData(folder: File = Folders.data) {
+    folder.listFiles()?.filter { it.name != "kiku.lock" }?.forEach { it.deleteRecursively() } // the lock is in use until Kiku closes
+}
 
 /** A playlist as plain text to paste into a message: its name, what it's about, and its songs in order. */
 fun shareText(playlist: Playlist, songs: List<Song>) = buildString {

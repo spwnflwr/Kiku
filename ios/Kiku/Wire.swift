@@ -372,6 +372,57 @@ func groupSongs(_ results: [SearchResult]) -> [SongGroup] {
         .sorted { $0.sources.count > $1.sources.count }
 }
 
+/// Words in a title that mean another take on the song, unless the search asked for them.
+private let otherTakes: Set<String> = [
+    "remix", "live", "cover", "karaoke", "instrumental", "acoustic", "edit", "mix", "version", "slowed", "reverb", "sped",
+    "nightcore", "remastered", "demo", "extended", "mashup", "bootleg",
+]
+
+/// How well a song's name matches what was searched. Each word found in its title or artist counts; title words nobody
+/// asked for cost a little, and ones that make it another take, like a remix or a live recording, cost more.
+func relevance(title: String, artist: String, query: String) -> Int {
+    func words(_ text: String) -> [String] {
+        normalized(text).split(separator: " ").map(String.init).filter { !$0.isEmpty && !fillerWords.contains($0) }
+    }
+    let wanted = Set(words(query))
+    let titleWords = words(title)
+    let artistWords = Set(words(artist))
+    let extra = titleWords.filter { !wanted.contains($0) }
+    let found = wanted.filter { titleWords.contains($0) || artistWords.contains($0) }.count
+    return 10 * found - extra.count - 6 * extra.filter { otherTakes.contains($0) }.count
+}
+
+enum ResultOrder: String, CaseIterable, Identifiable {
+    case bestMatch, mostShared, quality, fastest
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .bestMatch: return "Best match"
+        case .mostShared: return "Most shared"
+        case .quality: return "Best quality"
+        case .fastest: return "Fastest"
+        }
+    }
+}
+
+/// Search results in the chosen order. Sorting is stable, so ties keep the most shared first, the order `groupSongs` gives.
+func rankSongs(_ songs: [SongGroup], query: String, order: ResultOrder) -> [SongGroup] {
+    switch order {
+    case .bestMatch:
+        let scored = songs.map { ($0, relevance(title: $0.title, artist: $0.artist, query: query)) }
+        return scored.sorted { $0.1 > $1.1 }.map { $0.0 }
+    case .mostShared:
+        return songs
+    case .quality:
+        return songs.sorted { ($0.sources.map(\.qualityLevel).max() ?? 0) > ($1.sources.map(\.qualityLevel).max() ?? 0) }
+    case .fastest:
+        func best(_ song: SongGroup) -> Int { song.sources.map { $0.slotFree ? $0.speed : 0 }.max() ?? 0 }
+        return songs.sorted { best($0) > best($1) }
+    }
+}
+
 struct AlbumGroup: Identifiable, Hashable {
     let title: String
     let artist: String
