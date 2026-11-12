@@ -620,11 +620,11 @@ private struct SettingsSheet: View {
                 }
                 row("doc.text.fill", "Terms and privacy") { readingTerms = true }
                     .sheet(isPresented: $readingTerms) { TermsSheet() }
+                row("info.circle.fill", "About Kiku") { showAbout = true }
                 row("chevron.left.forwardslash.chevron.right", "Open-source licences") { readingLicences = true }
                     .sheet(isPresented: $readingLicences) {
                         DocumentSheet(files: [("LICENSES", "md"), ("Apache-2.0", "txt"), ("LGPL-2.1", "txt"), ("BSD-3-Clause-Skia", "txt")])
                     }
-                row("info.circle.fill", "About Kiku") { showAbout = true }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
