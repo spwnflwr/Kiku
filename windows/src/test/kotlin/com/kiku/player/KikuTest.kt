@@ -282,8 +282,12 @@ class KikuTest {
     fun onlyOneKikuRunsAndOpeningItAgainBringsItBack() {
         assertTrue(OneKiku.claim())
         val asked = java.util.concurrent.CountDownLatch(1)
-        OneKiku.onAnotherLaunch { asked.countDown() }
+        val quit = java.util.concurrent.CountDownLatch(1)
+        OneKiku.onAnotherLaunch({ asked.countDown() }, { quit.countDown() })
         assertFalse(OneKiku.claim(), "a second Kiku stops")
         assertTrue(asked.await(10, java.util.concurrent.TimeUnit.SECONDS), "and the first one is asked to show itself")
+        check(Folders.data.canonicalPath.startsWith(File(System.getProperty("java.io.tmpdir")).canonicalPath)) { "not sandboxed" }
+        File(Folders.data, "quit-request").writeText("installer")
+        assertTrue(quit.await(10, java.util.concurrent.TimeUnit.SECONDS), "the installer can ask it to quit")
     }
 }

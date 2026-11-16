@@ -3,7 +3,21 @@ package com.kiku.player
 import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
+import org.bytedeco.ffmpeg.avformat.AVIOContext
 import org.bytedeco.ffmpeg.avformat.AVStream
+import org.bytedeco.ffmpeg.avformat.Read_packet_Pointer_BytePointer_int
+import org.bytedeco.ffmpeg.avformat.Seek_Pointer_long_int
+import org.bytedeco.ffmpeg.global.avformat.AVSEEK_FORCE
+import org.bytedeco.ffmpeg.global.avformat.AVSEEK_SIZE
+import org.bytedeco.ffmpeg.global.avformat.avformat_alloc_context
+import org.bytedeco.ffmpeg.global.avformat.avio_alloc_context
+import org.bytedeco.ffmpeg.global.avformat.avio_context_free
+import org.bytedeco.ffmpeg.global.avutil.AVERROR_EOF
+import org.bytedeco.ffmpeg.global.avutil.AVERROR_EXIT
+import org.bytedeco.ffmpeg.global.avutil.av_free
+import org.bytedeco.ffmpeg.global.avutil.av_malloc
+import org.bytedeco.javacpp.Pointer
+import java.io.RandomAccessFile
 import org.bytedeco.ffmpeg.avutil.AVChannelLayout
 import org.bytedeco.ffmpeg.avutil.AVDictionary
 import org.bytedeco.ffmpeg.avutil.AVFrame
@@ -72,6 +86,90 @@ private fun openFile(file: File, analyse: Boolean = true): AVFormatContext {
     return format
 }
 
+/**
+ * A song file still coming in from Online, read by FFmpeg as it grows, so it can play before the end is in. Reading
+ * past what has arrived waits for more, until the download stops or [interrupted] says the player has something new
+ * to do (another song, a seek).
+ */
+class Arriving(private val file: File, private val size: Long, private val coming: () -> Boolean, private val interrupted: () -> Boolean) : AutoCloseable {
+    private var position = 0L
+    private var input: RandomAccessFile? = null
+    private val chunk = ByteArray(BUFFER)
+    private var io: AVIOContext? = null
+    // FFmpeg calls back into these; the fields keep them alive for as long as it might. They only forward, because
+    // inside them "position" would be the bridge's own field of that name.
+    private val read = object : Read_packet_Pointer_BytePointer_int() {
+        override fun call(opaque: Pointer?, buffer: BytePointer, wanted: Int): Int = readInto(buffer, wanted)
+    }
+    private val seek = object : Seek_Pointer_long_int() {
+        override fun call(opaque: Pointer?, offset: Long, whence: Int): Long = seekTo(offset, whence)
+    }
+
+    private fun seekTo(offset: Long, whence: Int): Long = when (whence and AVSEEK_FORCE.inv()) {
+        AVSEEK_SIZE -> size
+        SEEK_SET -> offset.also { position = it }
+        SEEK_CUR -> (position + offset).also { position = it }
+        SEEK_END -> (size + offset).also { position = it }
+        else -> -1L
+    }
+
+    private fun readInto(buffer: BytePointer, wanted: Int): Int {
+        while (true) {
+            if (position >= size) return AVERROR_EOF
+            val more = coming() // asked before measuring, so a download that has just finished is read to its end
+            val have = file.length()
+            if (position < have) {
+                val reader = input ?: RandomAccessFile(file, "r").also { input = it }
+                reader.seek(position)
+                val count = reader.read(chunk, 0, minOf(wanted.toLong(), chunk.size.toLong(), have - position).toInt())
+                if (count <= 0) return AVERROR_EOF
+                buffer.position(0).put(chunk, 0, count)
+                position += count
+                return count
+            }
+            if (!more) return AVERROR_EOF
+            if (interrupted()) return AVERROR_EXIT
+            Thread.sleep(40)
+        }
+    }
+
+    internal fun open(): AVFormatContext {
+        quiet
+        val context = avio_alloc_context(BytePointer(av_malloc(BUFFER.toLong())), BUFFER, 0, null, read, null, seek)
+        io = context
+        val format = avformat_alloc_context()
+        format.pb(context)
+        // On failure FFmpeg frees the context itself; the reading side is ours to close.
+        if (avformat_open_input(format, null as BytePointer?, null, null) < 0) {
+            close()
+            throw IOException("can't open ${file.name}")
+        }
+        if (avformat_find_stream_info(format, null as PointerPointer<*>?) < 0) {
+            avformat_close_input(format)
+            close()
+            throw IOException("can't read ${file.name}")
+        }
+        return format
+    }
+
+    override fun close() {
+        io?.let {
+            av_free(it.buffer()) // FFmpeg may have swapped the buffer for a bigger one, so free whichever it holds now
+            avio_context_free(it)
+        }
+        io = null
+        runCatching { input?.close() }
+        input = null
+    }
+
+    private companion object {
+        const val BUFFER = 32 * 1024
+        const val SEEK_SET = 0
+        const val SEEK_CUR = 1
+        const val SEEK_END = 2
+    }
+}
+
 /** What a file says about itself. */
 data class Tags(
     val title: String?,
@@ -120,7 +218,12 @@ fun readPicture(file: File): ByteArray? = runCatching {
  * Turns a file into stereo float samples at [OUTPUT_RATE], whatever it is: FLAC, MP3, AAC, Ogg, Opus, WAV and more.
  * Not thread-safe: one thread plays it.
  */
-class Decoder private constructor(private val format: AVFormatContext, private val stream: AVStream, private val codec: AVCodecContext) : AutoCloseable {
+class Decoder private constructor(
+    private val format: AVFormatContext,
+    private val stream: AVStream,
+    private val codec: AVCodecContext,
+    private val arriving: Arriving?,
+) : AutoCloseable {
     private var resampler: SwrContext? = null
     private val packet: AVPacket = av_packet_alloc()
     private val frame: AVFrame = av_frame_alloc()
@@ -216,6 +319,7 @@ class Decoder private constructor(private val format: AVFormatContext, private v
         pendingCount = 0
         draining = false
         done = false
+        if (arriving != null) format.pb().error(0) // a read cut short to make way for this seek isn't a broken file
     }
 
     override fun close() {
@@ -224,14 +328,17 @@ class Decoder private constructor(private val format: AVFormatContext, private v
         resampler?.let { swr_free(it) }
         avcodec_free_context(codec)
         avformat_close_input(format)
+        arriving?.close()
     }
 
     companion object {
-        fun open(file: File): Decoder {
-            val format = openFile(file)
+        /** [arriving] reads a file that's still coming in from Online; without it, the file is complete. */
+        fun open(file: File, arriving: Arriving? = null): Decoder {
+            val format = arriving?.open() ?: openFile(file)
             val index = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, null as PointerPointer<*>?, 0)
             if (index < 0) {
                 avformat_close_input(format)
+                arriving?.close()
                 throw IOException("no sound in ${file.name}")
             }
             val stream = format.streams(index)
@@ -240,9 +347,10 @@ class Decoder private constructor(private val format: AVFormatContext, private v
             if (decoder == null || avcodec_parameters_to_context(codec, stream.codecpar()) < 0 || avcodec_open2(codec, decoder, null as PointerPointer<*>?) < 0) {
                 avcodec_free_context(codec)
                 avformat_close_input(format)
+                arriving?.close()
                 throw IOException("can't decode ${file.name}")
             }
-            return Decoder(format, stream, codec)
+            return Decoder(format, stream, codec, arriving)
         }
     }
 }

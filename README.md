@@ -120,10 +120,10 @@ The Windows version builds with the same JDK 17, on Windows:
 ./gradlew :windows:run                 # try it
 ./gradlew :windows:test                # its tests, including real decoding and playback
 KIKU_STANDIN=1 ./gradlew :windows:test # also Online end to end, against a stand-in network on this PC (needs Python)
-./gradlew :windows:packageInstaller   # windows/build/installer/Kiku-1.5.1.exe, with Kiku's own installer screens
+./gradlew :windows:packageInstaller   # windows/build/installer/Kiku-1.6.0.exe, with Kiku's own installer screens
 ```
 
-The installer's screens are [`windows/installer/main.wxs`](windows/installer/main.wxs), and their pictures are drawn by `MakeArt.java` beside it (`java MakeArt.java`), with the words in them so every PC shows the same type. `make_art.py` draws the few pictures Windows' standard folder and error dialogs need. The [Windows workflow](.github/workflows/windows.yml) builds the installer on GitHub's machines, and signs it through [SignPath](https://signpath.org) once the project has been accepted there, which is what stops SmartScreen warning.
+The installer is Kiku's MSI inside a WiX Burn bundle ([`windows/installer/bundle.wxs`](windows/installer/bundle.wxs)) whose screens are Kiku's own: [`Setup.xaml`](windows/installer/Setup.xaml) is the look and [`Setup.cs`](windows/installer/Setup.cs) moves between the pages. They're compiled by the C# compiler that comes with Windows, so building needs nothing extra. The [Windows workflow](.github/workflows/windows.yml) builds the installer on GitHub's machines, and signs it through [SignPath](https://signpath.org) once the project has been accepted there, which is what stops SmartScreen warning.
 
 ## A personal project
 

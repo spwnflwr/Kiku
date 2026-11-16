@@ -76,6 +76,15 @@ class OnlineTest {
             val song = File(saved, "09 - Blinding Lights.flac")
             assertTrue(Decoder.open(song).use { it.read(FloatArray(4096)) > 0 }, "the download plays")
 
+            // Listening first: it plays as it arrives, and nothing of it reaches the library.
+            Eq.changeVolume(0f, remember = false) // the stand-in's FLAC is a real beat, and tests only ever play silence
+            Eq.process(FloatArray(2048), 1024) // so even the first block is silent, not a fade down from full volume
+            Soulseek.listen(flac)
+            waitFor("listening") { Player.current?.arriving != null && Player.positionMs > 300 }
+            assertEquals(setOf("09 - Blinding Lights.flac"), saved.list().orEmpty().toSet(), "listening keeps nothing")
+            Player.current?.let(Player::remove)
+            Soulseek.stopListening()
+
             // A program wearing a song's name is refused and nothing is kept.
             val program = result("sneaky", "Not Really Music")
             Soulseek.download(listOf(program))

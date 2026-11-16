@@ -4,6 +4,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -86,6 +88,58 @@ class MediaTest {
             }
             assertTrue(abs(frames - OUTPUT_RATE) < OUTPUT_RATE / 10, "about the last second is left, got $frames frames")
         }
+    }
+
+    private fun countFrames(decoder: Decoder): Int {
+        val chunk = FloatArray(2048)
+        var frames = 0
+        while (true) {
+            val read = decoder.read(chunk)
+            if (read == 0) return frames
+            frames += read
+        }
+    }
+
+    /** A song read while it's still being written, as one listened to from Online is. */
+    @Test
+    fun aSongStillArrivingDecodesToTheEnd() {
+        val whole = wav(2.0)
+        val bytes = whole.readBytes()
+        val growing = File.createTempFile("kiku-test", ".listen").apply { deleteOnExit() }
+        val done = AtomicBoolean(false)
+        val writer = thread {
+            growing.outputStream().use { out ->
+                var at = 0
+                while (at < bytes.size) {
+                    val count = minOf(16_384, bytes.size - at)
+                    out.write(bytes, at, count)
+                    at += count
+                    Thread.sleep(5)
+                }
+            }
+            done.set(true)
+        }
+        val frames = Decoder.open(growing, Arriving(growing, bytes.size.toLong(), { !done.get() }, { false })).use(::countFrames)
+        writer.join()
+        assertEquals(decodeAll(whole).size / 2, frames, "every frame, none lost to reading ahead of the writer")
+    }
+
+    @Test
+    fun waitingForMoreGivesWayWhenThePlayerAsks() {
+        val bytes = wav(2.0).readBytes()
+        val half = File.createTempFile("kiku-test", ".listen").apply {
+            deleteOnExit()
+            writeBytes(bytes.copyOf(bytes.size / 2))
+        }
+        val asked = AtomicBoolean(false)
+        thread {
+            Thread.sleep(500)
+            asked.set(true)
+        }
+        val started = System.nanoTime()
+        val frames = Decoder.open(half, Arriving(half, bytes.size.toLong(), { true }, { asked.get() })).use(::countFrames)
+        assertTrue(frames in OUTPUT_RATE * 9 / 10..OUTPUT_RATE * 11 / 10, "the second that arrived plays, got $frames frames")
+        assertTrue(System.nanoTime() - started < 5_000_000_000L, "and then it stops waiting")
     }
 
     /** Silence through the real sound output: proves the whole chain without making a sound. */

@@ -1,6 +1,8 @@
 # FFmpeg's bridge (JavaCPP) and JNA find classes, fields and methods by name from native code, so nothing in them may
 # be renamed or removed. Everything else, mostly the unused icons, is shrunk away.
 -keep class org.bytedeco.** { *; }
+# FFmpeg calls Kiku's own callbacks (reading a song still arriving) by their method name, call.
+-keep class * extends org.bytedeco.javacpp.FunctionPointer { *; }
 -keep class com.sun.jna.** { *; }
 -keep interface com.kiku.player.Dwm { *; }
 -keep interface com.kiku.player.User32Extra { *; }

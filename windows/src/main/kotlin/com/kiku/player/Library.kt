@@ -43,6 +43,8 @@ data class Song(
     val genre: String,
     /** When the file arrived on the PC, in seconds since 1970. */
     val dateAdded: Long,
+    /** Set while the song is still coming in from Online, to be heard before (or without) downloading it. */
+    val arriving: Download? = null,
 ) {
     val id get() = path
     val lossless get() = path.substringAfterLast('.').lowercase() in setOf("flac", "wav", "aiff", "aif")

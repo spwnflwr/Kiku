@@ -177,6 +177,7 @@ internal fun IconLabel(icon: ImageVector, label: String, tint: Color = Color.Whi
 
 @Composable
 private fun Heart(song: Song, size: Int) {
+    if (song.arriving != null) return // only heard from Online, not in the library, so there's nothing to keep
     val liked = UserLibrary.isLiked(song)
     val pop by animateFloatAsState(if (liked) 1f else 0.82f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
     Icon(

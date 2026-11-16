@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import javax.inject.Inject
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
@@ -8,7 +9,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val kikuVersion = "1.5.1" // Windows identifies an installed version by this, so every release gets a new one
+val kikuVersion = "1.6.0" // Windows identifies an installed version by this, so every release gets a new one
 val kikuUpgradeUuid = "5a0f3c7e-9b8d-4e21-a6f4-2c1d7e9b4a63" // never change: it's how Windows knows a new version replaces the old
 
 dependencies {
@@ -61,38 +62,69 @@ tasks.test { systemProperty("org.bytedeco.javacpp.cachedir", layout.buildDirecto
 sourceSets["main"].resources.srcDir(rootProject.file("docs/legal"))
 
 /*
- * The installer people download, with Kiku's own black-and-white screens: jpackage wraps the app Compose built, using
- * installer/main.wxs. jpackage only copies files it knows into its build, so the picture's full path goes in through
- * the overrides.wxi written here. Builds build/installer/Kiku-<version>.exe.
+ * The installer people download, Kiku-<version>.exe in build/installer: jpackage makes Kiku's MSI from the app Compose
+ * built, the C# compiler that comes with Windows builds Kiku's installer screens (installer/Setup.cs and Setup.xaml),
+ * and WiX's Burn wraps the two into one exe (installer/bundle.wxs).
  */
-val packageInstaller by tasks.registering(Exec::class) {
+interface Injected {
+    @get:Inject val exec: ExecOperations
+}
+
+val packageInstaller by tasks.registering {
     group = "compose desktop"
-    description = "Builds the Windows installer with Kiku's own screens."
+    description = "Builds the Windows installer with Kiku's own animated screens."
     dependsOn("createReleaseDistributable", ":unzipWix")
     val appImage = layout.buildDirectory.dir("compose/binaries/main-release/app/Kiku")
-    val resources = layout.buildDirectory.dir("installer-resources")
     val out = layout.buildDirectory.dir("installer")
     val temp = layout.buildDirectory.dir("installer-temp")
     val wix = rootProject.layout.buildDirectory.dir("wix311")
     val jpackage = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }
         .map { it.metadata.installationPath.file("bin/jpackage.exe").asFile.path }
+    val dotnet = File(System.getenv("WINDIR") ?: "C:/Windows", "Microsoft.NET/Framework/v4.0.30319") // java.io.File turns the slashes round
+    val installer = file("installer")
+    val icon = file("kiku.ico")
+    val png = file("src/main/resources/kiku.png")
+    val exec = objects.newInstance<Injected>().exec
     inputs.dir(appImage)
-    inputs.dir("installer")
+    inputs.dir(installer)
     outputs.dir(out)
-    doFirst {
-        delete(out, resources, temp)
-        val dir = resources.get().asFile.apply { mkdirs() }
-        file("installer/main.wxs").copyTo(File(dir, "main.wxs"))
-        val art = file("installer").absolutePath
-        File(dir, "overrides.wxi").writeText("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<Include>\n  <?define KikuArtDir = \"$art\" ?>\n</Include>\n")
-        environment("PATH", wix.get().asFile.path + File.pathSeparator + System.getenv("PATH"))
-        commandLine(
-            jpackage.get(), "--type", "exe", "--app-image", appImage.get().asFile.path,
-            "--name", "Kiku", "--app-version", kikuVersion, "--vendor", "hannya-man", "--description", "Kiku music player",
-            "--copyright", "Copyright (c) 2026 hannya-man. MIT License.", "--icon", file("kiku.ico").path,
-            "--win-per-user-install", "--win-dir-chooser", "--win-menu", "--win-menu-group", "Kiku", "--win-shortcut",
-            "--win-upgrade-uuid", kikuUpgradeUuid, "--resource-dir", dir.path, "--dest", out.get().asFile.path,
-            "--temp", temp.get().asFile.path, // keeps the .msi inside, so its screens can be checked without installing
-        )
+    doLast {
+        delete(out, temp)
+        val work = temp.get().asFile.apply { mkdirs() }
+        val tools = wix.get().asFile
+        exec.exec {
+            environment("PATH", tools.path + File.pathSeparator + System.getenv("PATH"))
+            commandLine(
+                jpackage.get(), "--type", "msi", "--app-image", appImage.get().asFile.path,
+                "--name", "Kiku", "--app-version", kikuVersion, "--vendor", "hannya-man", "--description", "Kiku music player",
+                "--copyright", "Copyright (c) 2026 hannya-man. MIT License.", "--icon", icon.path,
+                "--win-per-user-install", "--win-menu", "--win-menu-group", "Kiku", "--win-shortcut",
+                "--win-upgrade-uuid", kikuUpgradeUuid, "--dest", work.path, "--temp", File(work, "jpackage").path,
+            )
+        }
+        val wpf = File(dotnet, "WPF")
+        exec.exec {
+            commandLine(
+                File(dotnet, "csc.exe").path, "-nologo", "-target:library", "-optimize+", "-out:" + File(work, "KikuSetup.dll").path,
+                "-reference:" + File(tools, "sdk/BootstrapperCore.dll").path, "-reference:" + File(wpf, "PresentationFramework.dll").path,
+                "-reference:" + File(wpf, "PresentationCore.dll").path, "-reference:" + File(wpf, "WindowsBase.dll").path,
+                "-reference:" + File(dotnet, "System.Xaml.dll").path, "-resource:" + File(installer, "Setup.xaml").path + ",Setup.xaml",
+                "-resource:" + png.path + ",kiku.png", File(installer, "Setup.cs").path,
+            )
+        }
+        exec.exec {
+            commandLine(
+                File(tools, "candle.exe").path, "-nologo", "-ext", "WixBalExtension", "-dVersion=$kikuVersion",
+                "-dUpgradeCode={${kikuUpgradeUuid.uppercase()}}",
+                "-dMsi=" + File(work, "Kiku-$kikuVersion.msi").path, "-dSetup=" + work.path, "-dHere=" + installer.path,
+                "-dIcon=" + icon.path, "-out", File(work, "bundle.wixobj").path, File(installer, "bundle.wxs").path,
+            )
+        }
+        exec.exec {
+            commandLine(
+                File(tools, "light.exe").path, "-nologo", "-ext", "WixBalExtension",
+                "-pdbout", File(work, "bundle.wixpdb").path, "-out", File(out.get().asFile, "Kiku-$kikuVersion.exe").path, File(work, "bundle.wixobj").path,
+            )
+        }
     }
 }

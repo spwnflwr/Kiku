@@ -355,6 +355,7 @@ private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
                     Icon(Icons.Rounded.ExpandMore, if (open) "Hide sources" else "Show sources", Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = Subtle)
                 }
             }
+            ListenControl(source)
             DownloadControl(source)
         }
         if (!open) DownloadNote(source) // when open, the source's own row shows it
@@ -391,6 +392,7 @@ private fun SourceRow(result: SearchResult) {
                     )
                 }
             }
+            ListenControl(result)
             DownloadControl(result)
         }
         DownloadNote(result)
@@ -490,13 +492,42 @@ private fun TrackRow(result: SearchResult) {
                 Text(result.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(fileFacts(result), fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            ListenControl(result)
             DownloadControl(result)
         }
         DownloadNote(result)
     }
 }
 
-// ---------- Downloading ----------
+// ---------- Listening and downloading ----------
+
+/** Plays the song as it comes in, without saving it. While it gets ready a spinner shows; click that to give up. */
+@Composable
+private fun ListenControl(result: SearchResult) {
+    val listening = Soulseek.listening?.takeIf { result.key in it.tried }
+    val playing = listening != null && Player.current?.arriving === listening
+    val waiting = listening != null && !playing && listening.active
+    Box(
+        Modifier.size(46.dp).clip(CircleShape).clickable {
+            when {
+                playing -> Player.toggle()
+                waiting -> Soulseek.stopListening()
+                else -> Soulseek.listen(result)
+            }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (waiting) {
+            CircularProgressIndicator(
+                Modifier.size(30.dp).semantics { contentDescription = "Getting it ready to play. Click to stop." },
+                color = Color.White, strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = 0.1f),
+            )
+        } else {
+            Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)))
+            PlayPauseIcon(playing && Player.isPlaying, Modifier.size(24.dp))
+        }
+    }
+}
 
 @Composable
 private fun DownloadControl(result: SearchResult) {
@@ -537,7 +568,7 @@ private fun DownloadControl(result: SearchResult) {
 
 @Composable
 private fun DownloadNote(result: SearchResult) {
-    val download = Soulseek.downloadOf(result) ?: return
+    val download = Soulseek.downloadOf(result) ?: Soulseek.listening?.takeIf { result.key in it.tried } ?: return
     val note = download.note ?: return
     Text(
         note,

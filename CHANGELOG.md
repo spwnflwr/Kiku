@@ -2,6 +2,16 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.6 (13 November 2026)
+
+**Windows**
+
+- Listen before you download: every Online result has a play button that starts the song while it's still coming in. It isn't saved to your library; Download is still there for that.
+- A new installer with Kiku's own screens. Pages slide and fade into each other, the progress bar moves smoothly, buttons spring back when pressed, and a check draws itself at the end. Then it asks whether to open Kiku now.
+- Choosing where Kiku goes is a page of the installer, with Windows' own folder picker, so the error 2856 that Change folder could cause is gone for good.
+- The installer updates an older Kiku where it already is, and closes a Kiku waiting in the tray first. Removing Kiku from Windows' Settings opens the same screens, asks first, and removes it from wherever it was installed.
+- With Windows set to show fewer animations, the installer's pages fade without sliding.
+
 ## 1.5.1 (12 November 2026)
 
 **Windows**: the installer is redrawn like a Mac's: Kiku's icon, name and one line in the middle of each screen, with the buttons centred beneath. Choose folder opens its own screen, which fixes error 2856 when changing where Kiku goes.

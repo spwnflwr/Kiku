@@ -26,6 +26,8 @@ object Player {
     @Volatile var positionMs = 0L; private set
     /** Something to tell the person, such as a song that wouldn't play. */
     var problem by mutableStateOf<String?>(null)
+    /** Goes up each time something new is played, so a song that's slow to arrive can tell it's no longer wanted. */
+    @Volatile var plays = 0; private set
 
     private const val FRAMES = 1024
     private val lock = Object()
@@ -56,6 +58,7 @@ object Player {
             open(songs[first])
             paused = false
             isPlaying = true
+            plays++
             lock.notifyAll()
         }
     }
@@ -154,6 +157,9 @@ object Player {
         open(queue[order[at]])
     }
 
+    /** True when the person has asked for something the audio thread hasn't got to yet. */
+    private fun hasRequest() = synchronized(lock) { opening != null || stopping || seekTo >= 0 }
+
     private fun outputLine(): SourceDataLine? = line ?: runCatching {
         val format = AudioFormat(OUTPUT_RATE.toFloat(), 16, 2, true, false)
         AudioSystem.getSourceDataLine(format).apply { open(format, OUTPUT_RATE * 4 / 5) } // about 200 ms, so pausing feels instant
@@ -196,10 +202,11 @@ object Player {
             val song = next
             if (song != null) {
                 decoder?.close()
-                val opened = runCatching { Decoder.open(File(song.path)) }.getOrNull()
+                val arriving = song.arriving?.let { download -> Arriving(File(song.path), download.total, { download.active }, ::hasRequest) }
+                val opened = runCatching { Decoder.open(File(song.path), arriving) }.getOrNull()
                 decoder = opened
                 if (opened == null) {
-                    problem = "“${song.title}” couldn't be played."
+                    if (!hasRequest()) problem = "“${song.title}” couldn't be played." // not when it was only cut short
                     synchronized(lock) { if (opening == null) step(1, userAsked = false) }
                     continue
                 }
@@ -224,6 +231,7 @@ object Player {
             if (!output.isRunning) output.start()
             val frames = playing.read(samples)
             if (frames == 0) {
+                if (hasRequest()) continue // a song still arriving stopped waiting for more to make way for this; it hasn't ended
                 output.drain() // shortcut: songs end with a short gap; read the next one ahead if gapless albums matter
                 playing.close()
                 decoder = null

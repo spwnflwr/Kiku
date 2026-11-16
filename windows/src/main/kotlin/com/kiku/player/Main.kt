@@ -84,6 +84,7 @@ import java.nio.file.FileSystems
 import java.nio.file.StandardOpenOption
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
 
 fun main() {
@@ -100,7 +101,7 @@ fun main() {
             shown = true
             raise++
         }
-        LaunchedEffect(Unit) { OneKiku.onAnotherLaunch(::open) }
+        LaunchedEffect(Unit) { OneKiku.onAnotherLaunch(::open, ::exitApplication) }
         val tray = rememberKikuTrayIcon(::open)
         TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
         Window(
@@ -144,6 +145,8 @@ fun main() {
  */
 object OneKiku {
     private val request get() = File(Folders.data, "open-request")
+    /** Written by the installer, which can't replace Kiku's files while it runs. */
+    private val quitRequest get() = File(Folders.data, "quit-request")
 
     /** True if no other Kiku is running. Otherwise it asks that one to show its window. */
     fun claim(): Boolean {
@@ -154,6 +157,7 @@ object OneKiku {
             // Held until Kiku quits, and Windows lets go if it crashes. A field holding it was stripped from the release
             // build as unused, after which the lock was collected and released; the hook keeps it in use.
             Runtime.getRuntime().addShutdownHook(Thread { runCatching { lock.release() } })
+            quitRequest.delete() // left over from an installer while an older Kiku, which ignored it, was running
             return true
         }
         runCatching { Native.load("user32", User32Extra::class.java).AllowSetForegroundWindow(-1) } // so that Kiku may come to the front
@@ -161,14 +165,22 @@ object OneKiku {
         return false
     }
 
-    /** Calls [open] each time another launch asks this Kiku to show itself. Watching has begun by the time it returns. */
-    fun onAnotherLaunch(open: () -> Unit) {
+    /**
+     * Calls [open] each time another launch asks this Kiku to show itself, and [quit] when the installer asks it to go.
+     * Watching has begun by the time it returns.
+     */
+    fun onAnotherLaunch(open: () -> Unit, quit: () -> Unit) {
         val watcher = runCatching { FileSystems.getDefault().newWatchService().also { Folders.data.toPath().register(it, ENTRY_CREATE, ENTRY_MODIFY) } }.getOrNull()
             ?: return
         thread(isDaemon = true, name = "Kiku launches") {
             while (true) {
                 val key = watcher.take()
-                if (key.pollEvents().any { it.context()?.toString() == request.name }) open()
+                val names = key.pollEvents().map { it.context()?.toString() }
+                if (request.name in names) open()
+                if (quitRequest.name in names) {
+                    quitRequest.delete()
+                    SwingUtilities.invokeLater(quit)
+                }
                 key.reset()
             }
         }

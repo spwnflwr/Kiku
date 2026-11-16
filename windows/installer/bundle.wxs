@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The installer people download: Kiku's MSI, made by jpackage, inside a Burn bundle whose screens are Kiku's own
+  (Setup.cs and Setup.xaml). The MSI still does the real work: the files, the shortcuts, and replacing an older Kiku,
+  including the 1.5 and earlier ones that were the MSI alone. The packageInstaller task in windows/build.gradle.kts
+  passes in the variables.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- Never change the UpgradeCode: it's how a newer installer knows it replaces this one. -->
+  <Bundle Name="Kiku" Version="$(var.Version)" Manufacturer="hannya-man" UpgradeCode="{41E18C13-7B5C-4AA7-9760-9A7367DDF572}"
+          IconSourceFile="$(var.Icon)" Copyright="Copyright (c) 2026 hannya-man. MIT License." DisableModify="yes">
+    <BootstrapperApplicationRef Id="ManagedBootstrapperApplicationHost">
+      <Payload SourceFile="$(var.Setup)\KikuSetup.dll" />
+      <Payload SourceFile="$(var.Here)\BootstrapperCore.config" />
+    </BootstrapperApplicationRef>
+
+    <!-- Burn asks which package would bring .NET. None: every Windows Kiku runs on (10 and 11) has .NET 4 built in. -->
+    <WixVariable Id="WixMbaPrereqPackageId" Value="None" />
+    <WixVariable Id="WixMbaPrereqLicenseUrl" Value="https://dotnet.microsoft.com/download/dotnet-framework" />
+
+    <!-- The screens set this; installing quietly (/quiet) uses it as it is. -->
+    <Variable Name="InstallFolder" Type="string" Value="[LocalAppDataFolder]Kiku" />
+    <!-- Shared by every version of Kiku's MSI, so the screens can ask Windows where an installed Kiku is. -->
+    <Variable Name="KikuUpgradeCode" Type="string" Value="$(var.UpgradeCode)" />
+
+    <Chain>
+      <!-- Windows Installer keeps its own copy for removing Kiku later, so Burn needn't keep another 80 MB. -->
+      <MsiPackage Id="Kiku" SourceFile="$(var.Msi)" Compressed="yes" Vital="yes" Cache="no">
+        <MsiProperty Name="INSTALLDIR" Value="[InstallFolder]" />
+      </MsiPackage>
+    </Chain>
+  </Bundle>
+</Wix>
