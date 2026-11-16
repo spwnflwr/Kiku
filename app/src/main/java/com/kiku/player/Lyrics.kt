@@ -101,9 +101,20 @@ internal fun httpGet(url: String): String? {
     try {
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
-        conn.setRequestProperty("User-Agent", "Kiku/1.0 (Android)")
+        conn.setRequestProperty("User-Agent", "Kiku/${BuildConfig.VERSION_NAME} (Android)")
         return when (conn.responseCode) {
-            200 -> conn.inputStream.bufferedReader().use { it.readText() }
+            200 -> conn.inputStream.bufferedReader().use { reader ->
+                // Every answer Kiku asks for is small; one that isn't is cut off rather than read into memory whole.
+                val text = StringBuilder()
+                val chunk = CharArray(8 * 1024)
+                while (true) {
+                    val count = reader.read(chunk)
+                    if (count < 0) break
+                    text.append(chunk, 0, count)
+                    if (text.length > 4 shl 20) throw IOException("Answer too large")
+                }
+                text.toString()
+            }
             404 -> null
             else -> throw IOException("HTTP ${conn.responseCode}")
         }

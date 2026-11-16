@@ -21,19 +21,23 @@
 - **Playlists and Liked songs.** Playlists and genres show as covers, made from their songs' art, and open onto a big cover with their total length. Give a playlist a picture of your own and a description, and share it as a list of songs. Tap the heart in the player to add a song to Liked songs. Swiping a song inside a playlist only takes it out of the playlist.
 - **Lyrics that find themselves.** The first time a song plays, Kiku looks up its lyrics on [LRCLIB](https://lrclib.net) and saves them as a `.txt` file in `Documents/Kiku/Lyrics`. Timed lyrics scroll along with the song, even offline. Edit a file and Kiku uses your version; delete it and Kiku looks again.
 - **A visualizer driven by the actual audio.** No microphone permission needed. The player has ring, bars and waves views in the colours of the song's cover, cover art pulses with the bass, and songs without cover art get an animated visualizer in its place.
-- **Lossless.** Plays FLAC and WAV, marks them with a badge, and can filter downloads to lossless copies. Apple Lossless `.m4a` files play only on phones with a decoder for them.
+- **Lossless.** Plays FLAC, WAV and Apple Lossless, marks FLAC and WAV with a badge, and can filter downloads to lossless copies.
+- **Plays nearly anything.** MP3, AAC, FLAC, Apple Lossless, Ogg, Opus, WAV, AMR and Dolby (AC3 and E-AC3), using FFmpeg's decoders where a phone has none of its own. Files nothing in Kiku can open, like WMA and AIFF, stay out of the library, which says how many it left out. A song that still won't play says why.
 - **Liquid glass.** Glass surfaces with a bright rim and sheen throughout, with real background blur on Android 12 and newer.
 - **Equalizer.** Band sliders and presets, over a live view of the music's spectrum.
 - **Volume in the player.** A volume slider under the controls, which the volume buttons move too.
 - **Loudness boost.** Up to 300% of the phone's maximum volume. It resets to 100% each session, so a forgotten boost can't surprise you.
 - **Music of the Day.** Optional: a song from your country's chart that suits today's weather.
-- **Online.** Search other people's shared music by song, artist or album. The same song from many people is one row; open it to see who is sharing each copy and how good and fast it is. Results start with the best match for what you typed, so the song comes before its remixes and live versions; a dropdown sorts them by how many people share them, quality or speed instead. Downloads go straight into your library (`Music/Kiku`), and the Downloads button lists every one with how far along it is. If someone refuses, goes quiet or sends something that isn't music, Kiku moves on to the next person with the same song by itself.
+- **Online, in three shelves.** One search box covers all three, and the first two need no account.
+  - **Stream:** free songs that play straight away, from [Audius](https://audius.co) and from Creative Commons music on Jamendo, ccMixter, Wikimedia Commons and Freesound, found through [Openverse](https://openverse.org). What's trending shows before you search, and each song shows its licence.
+  - **Radio:** live stations from around the world, listed by [radio-browser.info](https://www.radio-browser.info), your country's favourites first.
+  - **Shared:** other people's shared music, by song, artist or album. The same song from many people is one row; open it to see who is sharing each copy and how good and fast it is. Results start with the best match, and a dropdown sorts them by how many people share them, quality or speed instead. The play button plays a song as it arrives, without saving it. Downloads go straight into your library (`Music/Kiku`), and the Downloads button lists every one with how far along it is. If someone refuses, goes quiet or sends something that isn't music, Kiku moves on to the next person with the same song by itself.
 - **Sharing, if you want it.** Off unless you turn it on. Then other people can download the songs Kiku downloaded for you, which makes some of them more willing to send you music in return.
 - **Easy on old phones.** If your phone is set to show fewer animations (Remove animations on Android, Reduce Motion on iPhone), Kiku stops the effects that move on their own, like the glow that pulses with the bass. Long lists only draw what's on screen, and searching a big library waits until you stop typing.
 
 ## Installing on Android
 
-Download `Kiku-1.5.apk` from the [latest release](../../releases/latest) and open it. Android first asks you to let your browser or file manager install apps. Kiku isn't on Google Play, so Play Protect may offer to scan it, or warn that it doesn't know the app: scanning is fine, and its More details link offers to install anyway.
+Download `Kiku-1.7.apk` from the [latest release](../../releases/latest) and open it. Android first asks you to let your browser or file manager install apps. Kiku isn't on Google Play, so Play Protect may offer to scan it, or warn that it doesn't know the app: scanning is fine, and its More details link offers to install anyway.
 
 From 1.4 on, Kiku is signed with its own key. Earlier APKs were signed with a developer test key, which Play Protect treats as suspicious, and which also means 1.4 can't update them: uninstall Kiku 1.3 first. That deletes its playlists, Liked songs and the Online account it created; songs in `Music/Kiku` and lyrics in `Documents/Kiku` stay.
 
@@ -60,11 +64,11 @@ The Windows version lives in [`windows/`](windows), built with Compose for Deskt
 - **Leaving no trace.** Uninstalling leaves Kiku's settings and playlists in your AppData folder, in case you come back. Erase Kiku's data, in Settings, deletes them; your music, downloads and lyrics stay.
 - **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
 - **Keys.** Space plays and pauses (except while you're typing), Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Tab moves between buttons, with a white ring showing where you are. Double-click a song to play it, and right-click it for more.
-- **Installing.** Run `Kiku-1.5.1.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
+- **Installing.** Run `Kiku-1.6.0.exe` from the [Kiku 1.6 release](../../releases/tag/v1.6.0). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 
-The Online screen is a client for the [Soulseek](https://www.slsknet.org) peer-to-peer network. Kiku isn't affiliated with Soulseek. Before you use it:
+The Online screen's shared music comes from the [Soulseek](https://www.slsknet.org) peer-to-peer network, through a client built into Kiku. Kiku isn't affiliated with Soulseek. Before you use it:
 
 - **You need an account, but it takes one step.** Choose a name and Kiku creates the account. It generates a strong password and keeps it encrypted on your device (the Android Keystore, the iPhone's Keychain, or Windows' own encryption), because the protocol sends passwords unencrypted and has no password reset. If you use an existing account instead, use a password you don't use anywhere else.
 - **It isn't anonymous.** Other people on the network can see your IP address, and searches aren't encrypted.
@@ -85,7 +89,8 @@ adb shell am start -n com.kiku.player.debug/com.kiku.player.MainActivity --es ki
 The [privacy notice](docs/legal/PRIVACY.md) has the details. In short:
 
 - **Lyrics lookups:** a song's title, artist, album and length are sent to LRCLIB.
-- **Online, only if you use it:** your username, password, searches and IP address, as described above. The names of the songs in your results are also looked up on Apple's iTunes search to show their covers.
+- **Free songs and radio, on Android:** your searches go to Audius, Openverse and radio-browser.info, and what you play streams from the site that holds it, which sees your IP address like any website. radio-browser.info also gets your phone's region, for local stations, and a count of the stations you play.
+- **Shared music, only if you use it:** your username, password, searches and IP address, as described above. The names of the songs in your results are also looked up on Apple's iTunes search to show their covers.
 - **Sharing, only if you turn it on:** the names and sizes of the songs Kiku downloaded, and the songs themselves to whoever asks for them.
 - **Genre lookups, only if you accept:** the title and artist of songs whose files don't name a genre are sent to Apple's iTunes search.
 - **Music of the Day, only if you turn it on:** your location rounded to about 10 km goes to [Open-Meteo](https://open-meteo.com) for the weather, and your country to Apple's public chart. The location is never saved. If location is refused or unavailable, Kiku uses the main city of your time zone instead, whose name goes to Open-Meteo.
@@ -131,4 +136,4 @@ Kiku is a free, open-source project made by one person, for the love of music. N
 
 ## License
 
-[MIT](LICENSE). The Windows app includes [FFmpeg](https://ffmpeg.org), used as separate libraries under the LGPL 2.1.
+[MIT](LICENSE). The Windows app includes [FFmpeg](https://ffmpeg.org), used as separate libraries under the LGPL 2.1. The Android app includes FFmpeg's audio decoders in Media3's FFmpeg extension as built by [Jellyfin](https://github.com/jellyfin/jellyfin-androidx-media), which publishes that package under the GPL 3.0. So whoever passes the Android APK on to others should also offer this source code with it. The [licence list](docs/legal/LICENSES.md) has the details.

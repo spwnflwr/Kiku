@@ -2,6 +2,17 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.7 (16 November 2026)
+
+**Android**
+
+- Free music on the Online page, with no account. Stream has songs from Audius and Creative Commons music from Jamendo, ccMixter, Wikimedia Commons and Freesound. Radio has live stations from around the world. Both play straight away, with trending songs and your country's favourite stations showing before you search.
+- Listen before you download: every shared song has a play button that starts it while it's still coming in, without saving it.
+- Searching shared music is quicker. Kiku signs in as the Online page opens, instead of when you search. It stops saying "still looking" once answers dry up, instead of after 45 seconds, and tries fewer words after 8 seconds if nothing matched.
+- More songs play. FFmpeg's decoders now read Apple Lossless, Dolby AC3 and E-AC3 and DTS, which most phones can't, and 192 kHz FLAC on phones whose own decoder can't.
+- Files nothing in Kiku can open, like WMA and AIFF, no longer sit in the library only to fail when tapped. The library says how many it left out.
+- When a song won't play, the message says why: it's missing, it can't be read, the phone can't decode it, or the internet can't be reached.
+
 ## 1.6 (13 November 2026)
 
 **Windows**

@@ -16,6 +16,7 @@ Kiku is free software under the MIT License, made by hannya-man. It's built on o
 ## Kiku for Android
 
 - Jetpack Compose, AndroidX (Activity, Core, Lifecycle, Palette) and Media3 (ExoPlayer and media sessions), by Google. Apache License 2.0.
+- FFmpeg's audio decoders, which play what phones can't on their own, like Apple Lossless and Dolby. They come with Media3's FFmpeg extension, built and published by the Jellyfin project. FFmpeg is built from its own LGPL 2.1-or-later code only. Media3's extension is under the Apache License 2.0. Jellyfin publishes the package under the GPL 3.0, so that licence covers it as a whole. Kiku uses it unchanged, as separate libraries. Its source code is at ffmpeg.org and github.com/jellyfin/jellyfin-androidx-media.
 - Kotlin and kotlinx.coroutines. Apache License 2.0.
 - Haze by Chris Banes, for the glass. Apache License 2.0.
 

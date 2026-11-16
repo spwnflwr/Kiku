@@ -136,6 +136,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.media3.common.Player
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -263,7 +265,7 @@ private fun MainScreen(player: Player?) {
     val ui = player?.let { rememberPlayerUi(it) }
     val position = player?.let { rememberPosition(it) }
     val byId = remember(songs) { songs.orEmpty().associateBy { it.id.toString() } }
-    val current = ui?.mediaId?.let { byId[it] }
+    val current = ui?.mediaId?.let { byId[it] ?: FreeMusic.songOf(it) }
     val art = rememberArt(current?.id, 1024)
     val artColor by animateColorAsState(art?.color ?: DefaultArtColor, tween(900), label = "artColor")
     var tab by rememberSaveable { mutableStateOf(Tab.Library) }
@@ -320,7 +322,14 @@ private fun MainScreen(player: Player?) {
     )
 
     LaunchedEffect(ui?.isPlaying) { Spectrum.run(ui?.isPlaying == true) }
-    LaunchedEffect(current) { current?.let { fetchLyrics(it) } } // so they're saved even if the lyrics view never opens
+    // A song listened to from Online starts here once enough of it has arrived.
+    val latestPlayer by rememberUpdatedState(player)
+    DisposableEffect(Unit) {
+        Soulseek.onListenReady = { song -> latestPlayer?.playSongs(listOf(song), 0) }
+        onDispose { Soulseek.onListenReady = null }
+    }
+    // So they're saved even if the lyrics view never opens. A radio station has no lyrics to find.
+    LaunchedEffect(current) { current?.takeUnless { it.online?.live == true }?.let { fetchLyrics(it) } }
     LaunchedEffect(songs?.size, GenreSorter.arranged) {
         if (GenreSorter.arranged) songs?.let { GenreSorter.fillIn(it) }
     }
@@ -348,7 +357,7 @@ private fun MainScreen(player: Player?) {
                             },
                         )
                         Tab.Playlists -> PlaylistsScreen(songs, current?.id, bottomPadding, actions)
-                        Tab.Online -> FindMusicScreen(name, onlineSearch, bottomPadding) { onlineSearch = null }
+                        Tab.Online -> FindMusicScreen(name, onlineSearch, current?.id, bottomPadding, actions.play) { onlineSearch = null }
                     }
                 }
             }
@@ -554,7 +563,9 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
         }
     }
     if (readingTerms) TermsSheet { readingTerms = false }
-    if (readingLicences) DocumentSheet(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) { readingLicences = false }
+    if (readingLicences) {
+        DocumentSheet(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/GPL-3.0.txt", "licenses/BSD-3-Clause-Skia.txt")) { readingLicences = false }
+    }
     if (signingOut) {
         ConfirmDialog(
             "Sign out?",
@@ -646,7 +657,7 @@ private fun TermsScreen(onAccept: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Column(Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp)).padding(16.dp)) {
                 ShareFact(Icons.Rounded.Gavel, "You're responsible for your use of it", "Use it at your own risk. Only download or share music you have the right to. The laws where you live apply.")
-                ShareFact(Icons.Rounded.Public, "Online music comes from strangers", "Kiku doesn't host or check what people share. Other people can see your IP address, and nothing on that network is encrypted.")
+                ShareFact(Icons.Rounded.Public, "Shared music comes from strangers", "Kiku doesn't host or check what people share. Other people can see your IP address, and nothing on that network is encrypted.")
                 ShareFact(Icons.Rounded.Info, "No check catches everything", "Kiku refuses files that aren't real audio, but that isn't a virus scan and it can't promise a file is safe.")
                 ShareFact(Icons.Rounded.IosShare, "Sharing stays off", "Nothing on your phone is shared unless you turn it on in Settings, and Kiku explains what that means first.")
             }
@@ -809,6 +820,8 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 "Made by ${stringResource(R.string.creator)}\n\n" +
                     "A personal project: free, open source under the MIT License, and offered as is, with no warranty.\n\n" +
                     "Lyrics come from LRCLIB and are saved in Documents/Kiku/Lyrics. Downloaded music is saved in Music/Kiku.\n\n" +
+                    "Free songs from Audius and, through Openverse, Jamendo, ccMixter, Wikimedia Commons and Freesound. " +
+                    "Radio stations listed by radio-browser.info.\n\n" +
                     "Weather data by Open-Meteo.com. Charts and genres from Apple's iTunes.",
                 textAlign = TextAlign.Center,
             )

@@ -170,25 +170,15 @@ fun NowPlaying(
                 ) { Icon(Icons.Rounded.KeyboardArrowDown, "Close player", Modifier.size(30.dp)) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("PLAYING FROM", fontSize = 11.sp, letterSpacing = 1.6.sp, color = Color.White.copy(0.7f))
-                    Text("Your Library", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(song.online?.source ?: "Your Library", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-                val liked = UserLibrary.isLiked(song)
-                val pop by animateFloatAsState(if (liked) 1f else 0.82f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
-                Box(
-                    Modifier.size(44.dp).bounceClick { UserLibrary.toggleLiked(song) }.liquidGlass(CircleShape, glass),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        if (liked) "Remove from Liked songs" else "Like",
-                        Modifier.size(24.dp).graphicsLayer { scaleX = pop; scaleY = pop },
-                        tint = if (liked) Accent else Color.White,
-                    )
-                }
+                // Likes and playlists hold songs from the library, so a song playing from the internet has neither.
+                if (song.online != null) Spacer(Modifier.size(44.dp)) else LikeButton(song, glass)
             }
 
+            val live = song.online?.live == true
             AnimatedContent(
-                mode,
+                if (live && mode == PlayerMode.Lyrics) PlayerMode.Cover else mode, // a station has no lyrics
                 Modifier.weight(1f),
                 transitionSpec = { (fadeIn(tween(400, delayMillis = 90)) + scaleIn(tween(450), initialScale = 0.96f)) togetherWith fadeOut(tween(200)) },
                 label = "playerMode",
@@ -241,7 +231,7 @@ fun NowPlaying(
             }
 
             Spacer(Modifier.height(14.dp))
-            SeekBar(position, duration, onSeek = player::seekTo)
+            if (live) LiveBar() else SeekBar(position, duration, onSeek = player::seekTo)
             Spacer(Modifier.height(10.dp))
             Controls(ui, player, glass)
             Spacer(Modifier.height(10.dp))
@@ -251,7 +241,7 @@ fun NowPlaying(
                 Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ModePill("Lyrics", Icons.Rounded.Lyrics, mode == PlayerMode.Lyrics, glass, Modifier.weight(1f)) {
+                if (!live) ModePill("Lyrics", Icons.Rounded.Lyrics, mode == PlayerMode.Lyrics, glass, Modifier.weight(1f)) {
                     mode = if (mode == PlayerMode.Lyrics) PlayerMode.Cover else PlayerMode.Lyrics
                 }
                 ModePill("Visual", Icons.Rounded.GraphicEq, mode == PlayerMode.Visual, glass, Modifier.weight(1f)) {
@@ -266,6 +256,23 @@ fun NowPlaying(
     }
     BackHandler(onBack = onClose)
     BackHandler(enabled = showSound) { showSound = false } // added last, so Back closes the panel before the player
+}
+
+@Composable
+private fun LikeButton(song: Song, glass: HazeState) {
+    val liked = UserLibrary.isLiked(song)
+    val pop by animateFloatAsState(if (liked) 1f else 0.82f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
+    Box(
+        Modifier.size(44.dp).bounceClick { UserLibrary.toggleLiked(song) }.liquidGlass(CircleShape, glass),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            if (liked) "Remove from Liked songs" else "Like",
+            Modifier.size(24.dp).graphicsLayer { scaleX = pop; scaleY = pop },
+            tint = if (liked) Accent else Color.White,
+        )
+    }
 }
 
 @Composable
@@ -481,6 +488,24 @@ private fun TitleText(song: Song, small: Boolean) {
                 )
             }
         }
+        // Creative Commons music asks to be credited where it plays, so its source and licence show; a station shows where it's from.
+        val credit = song.online?.let { track -> if (track.live) track.details else track.license?.let { "${track.source}  ·  $it" } }
+        if (!small && !credit.isNullOrEmpty()) {
+            Text(credit, fontSize = 12.sp, color = Color.White.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** In place of the seek bar while a station plays: radio has no beginning or end to move between. */
+@Composable
+private fun LiveBar() {
+    val glow = if (Motion.calm) 1f else {
+        rememberInfiniteTransition(label = "live").animateFloat(0.35f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "liveDot").value
+    }
+    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = glow }.clip(CircleShape).background(DangerText))
+        Spacer(Modifier.width(8.dp))
+        Text("LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp, color = Color.White.copy(alpha = 0.85f))
     }
 }
 

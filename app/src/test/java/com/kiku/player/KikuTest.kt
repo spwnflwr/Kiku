@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import androidx.media3.common.PlaybackException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -480,5 +481,118 @@ class KikuTest {
         )
         val text = shareText(Playlist("p", "Road Trip", emptyList(), "Songs for the drive"), songs)
         assertEquals("Road Trip\nSongs for the drive\n2 songs · 7 min\n\n1. Blinding Lights – The Weeknd\n2. Levitating – Dua Lipa", text.replace("\r\n", "\n"))
+    }
+
+    // ---------- Free music ----------
+
+    @Test
+    fun audiusOffersOnlySongsAnyoneMayHearInFull() {
+        val json = """{"data":[
+            {"id":"95wro","title":"Stars In The Sky","duration":71,"is_streamable":true,"is_delete":false,"stream_conditions":null,
+             "access":{"stream":true},"user":{"name":"Chill Beats"},"artwork":{"480x480":"https://a.example/480.jpg"}},
+            {"id":"gated1","title":"For buyers","duration":90,"is_streamable":true,"stream_conditions":{"usdc_purchase":{}},"access":{"stream":false},"user":{"name":"X"}},
+            {"id":"wait1","title":"Still processing","duration":90,"is_streamable":false,"stream_conditions":null,"user":{"name":"X"}},
+            {"id":"bad/id","title":"Odd","duration":90,"is_streamable":true,"stream_conditions":null,"user":{"name":"X"}},
+            {"id":"noart","title":"Plain","duration":5,"is_streamable":true,"stream_conditions":null,"user":{"name":"Y"},"artwork":{"480x480":"http://a.example/x.jpg"}}
+        ]}"""
+        val tracks = parseAudius(json)
+        assertEquals(listOf("audius:95wro", "audius:noart"), tracks.map { it.key })
+        val first = tracks.first()
+        assertEquals("https://api.audius.co/v1/tracks/95wro/stream?app_name=Kiku", first.streamUrl)
+        assertEquals("Chill Beats", first.artist)
+        assertEquals(71_000L, first.durationMs)
+        assertEquals("https://a.example/480.jpg", first.artUrl)
+        assertNull(tracks[1].artUrl) // never a picture over plain http
+        assertFalse(first.live)
+    }
+
+    @Test
+    fun openverseSongsCarryTheirLicenceAndSource() {
+        val json = """{"results":[
+            {"id":"94594ba3-4ba4-4751-af12-6b211ef9b0fe","title":"Keep me Alive","creator":"JekK","url":"https://prod-1.storage.jamendo.com/?trackid=1968662&format=mp32",
+             "license":"by-nc-nd","license_version":"3.0","source":"jamendo","duration":164000,"thumbnail":"https://api.openverse.org/v1/audio/x/thumb/",
+             "audio_set":{"title":"On The Moon"}},
+            {"id":"2","title":"Over http","creator":"A","url":"http://example.com/a.mp3","license":"by","license_version":"4.0","source":"ccmixter"},
+            {"id":"3","title":"Commons","creator":null,"url":"https://upload.wikimedia.org/a.ogg","license":"cc0","source":"wikimedia_audio","duration":null}
+        ]}"""
+        val tracks = parseOpenverse(json)
+        assertEquals(2, tracks.size)
+        val jamendo = tracks[0]
+        assertEquals("Jamendo", jamendo.source)
+        assertEquals("CC BY-NC-ND 3.0", jamendo.license)
+        assertEquals("On The Moon", jamendo.album)
+        assertEquals(164_000L, jamendo.durationMs)
+        val commons = tracks[1]
+        assertEquals("Wikimedia Commons", commons.source)
+        assertEquals("CC0", commons.license)
+        assertEquals(UNKNOWN_ARTIST, commons.artist)
+        assertEquals(0L, commons.durationMs)
+    }
+
+    @Test
+    fun licencesAreNamedTheWayTheyNameThemselves() {
+        assertEquals("CC BY 4.0", licenseName("by", "4.0"))
+        assertEquals("CC BY-SA 3.0", licenseName("BY-SA", "3.0"))
+        assertEquals("Public domain", licenseName("pdm", null))
+        assertNull(licenseName(null, "1.0"))
+    }
+
+    @Test
+    fun onlyWorkingEncryptedPlainStreamsBecomeStations() {
+        val ok = "\"stationuuid\":\"42dde628-0601-11e8-ae97-52543be04c81\",\"lastcheckok\":1,\"hls\":0"
+        val json = """[
+            {$ok,"name":"Jazz Radio","url_resolved":"https://jazzradio.example/high.aac","codec":"AAC+","bitrate":64,"tags":"jazz,smooth jazz,lounge","country":"France","favicon":"https://jazzradio.example/icon.png"},
+            {"stationuuid":"42dde628-0601-11e8-ae97-52543be04c82","lastcheckok":1,"hls":1,"name":"Segmented","url_resolved":"https://a.example/live.m3u8"},
+            {"stationuuid":"42dde628-0601-11e8-ae97-52543be04c83","lastcheckok":1,"hls":0,"name":"Plain http","url_resolved":"http://a.example/stream"},
+            {"stationuuid":"42dde628-0601-11e8-ae97-52543be04c84","lastcheckok":0,"hls":0,"name":"Broken","url_resolved":"https://a.example/stream"},
+            {"stationuuid":"not-a-uuid","lastcheckok":1,"hls":0,"name":"Odd","url_resolved":"https://a.example/stream"},
+            {$ok,"name":"Bare","url_resolved":"https://bare.example/s","codec":"UNKNOWN","bitrate":0,"tags":"","favicon":"http://bare.example/i.png"}
+        ]"""
+        val stations = parseStations(json)
+        assertEquals(listOf("Jazz Radio", "Bare"), stations.map { it.title })
+        val jazz = stations[0]
+        assertTrue(jazz.live)
+        assertEquals(0L, jazz.durationMs)
+        assertEquals("Jazz, Smooth jazz", jazz.artist)
+        assertEquals("France  ·  AAC+ 64 kbps", jazz.details)
+        assertEquals("Live radio", stations[1].artist)
+        assertEquals("", stations[1].details)
+        assertNull(stations[1].artUrl)
+    }
+
+    @Test
+    fun freeSongsRankByMatchUnlessShowingWhatsPopular() {
+        fun track(title: String) = FreeTrack("k:$title", title, "The Weeknd", "", 1, "https://x", null, "Audius")
+        val tracks = listOf(track("Blinding Lights (Slowed)"), track("Blinding Lights"))
+        assertEquals("Blinding Lights", rankFree(tracks, "blinding lights").first().title)
+        assertEquals(tracks, rankFree(tracks, ""))
+    }
+
+    @Test
+    fun aStreamedSongNeverSharesAnIdWithTheLibrary() {
+        val track = FreeTrack("audius:95wro", "T", "A", "", 1, "https://x", null, "Audius")
+        assertTrue(FreeMusic.idOf(track) < 0)
+        assertEquals(FreeMusic.idOf(track), FreeMusic.idOf(track.copy(title = "Renamed")))
+        assertEquals(FreeMusic.idOf(track), FreeMusic.asSongs(listOf(track)).single().id)
+        assertEquals(track, FreeMusic.songOf(FreeMusic.idOf(track))?.online)
+    }
+
+    @Test
+    fun filesNothingCanOpenAreLeftOutOfTheLibrary() {
+        assertFalse(canPlay("/storage/emulated/0/Music/Old/Track.WMA"))
+        assertFalse(canPlay("/sdcard/Music/a.aiff"))
+        assertFalse(canPlay("/sdcard/Music/a.ape"))
+        assertTrue(canPlay("/sdcard/Music/Song.flac"))
+        assertTrue(canPlay("/sdcard/Music/Song.m4a")) // Apple Lossless too, now FFmpeg decodes it
+        assertTrue(canPlay("/sdcard/Music/no ending"))
+        assertTrue(canPlay("/sdcard/Music.wma/song.mp3")) // only the file's own ending counts
+    }
+
+    @Test
+    fun aSongThatWontPlaySaysWhy() {
+        assertEquals("Couldn't find “Song”. It may have been moved or deleted.", playProblem(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND, "Song"))
+        assertEquals("This phone couldn't decode “Song”.", playProblem(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, "Song"))
+        assertEquals("Couldn't reach the internet to play this song.", playProblem(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, null))
+        assertEquals("Couldn't play “Song”.", playProblem(PlaybackException.ERROR_CODE_UNSPECIFIED, "Song"))
     }
 }

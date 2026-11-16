@@ -18,7 +18,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -44,8 +47,10 @@ class PlaybackService : MediaSessionService() {
         val renderers = object : DefaultRenderersFactory(this) {
             init {
                 setEnableDecoderFallback(true) // a decoder that won't start makes way for another one on the phone
+                // FFmpeg's decoders go first. They read Apple Lossless, Dolby and DTS, which phones mostly can't, and they
+                // behave the same on every phone. Anything they don't know still goes to the phone's own decoders.
+                setExtensionRendererMode(EXTENSION_RENDERER_MODE_PREFER)
             }
-
 
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context)
@@ -54,7 +59,9 @@ class PlaybackService : MediaSessionService() {
                     .setAudioProcessors(arrayOf(TeeAudioProcessor(Spectrum)))
                     .build()
         }
+        val usual = DefaultDataSource.Factory(this)
         val player = ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DataSource.Factory { KikuDataSource(usual.createDataSource()) }))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ true,
@@ -83,8 +90,7 @@ class PlaybackService : MediaSessionService() {
                     player.prepare()
                     return
                 }
-                val title = player.currentMediaItem?.mediaMetadata?.title
-                Toast.makeText(this@PlaybackService, if (title != null) "Couldn't play “$title”" else "Couldn't play this song", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@PlaybackService, playProblem(error.errorCode, player.currentMediaItem?.mediaMetadata?.title), Toast.LENGTH_LONG).show()
                 if (++failures < player.mediaItemCount && player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.prepare()
@@ -123,6 +129,25 @@ class PlaybackService : MediaSessionService() {
         }
         session = null
         super.onDestroy()
+    }
+}
+
+/** Why a song didn't play, in words that say what to do about it, so a problem with one file can be told from another. */
+internal fun playProblem(errorCode: Int, title: CharSequence?): String {
+    val name = title?.let { "“$it”" } ?: "this song"
+    return when (errorCode) {
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "Couldn't find $name. It may have been moved or deleted."
+        PlaybackException.ERROR_CODE_IO_NO_PERMISSION, PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED -> "Kiku isn't allowed to open $name."
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            "Couldn't reach the internet to play $name."
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ->
+            "The site playing $name isn't sending it right now. Try again later."
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+            "Couldn't read $name. The file may be damaged, or a kind Kiku can't open."
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED ->
+            "This phone couldn't decode $name."
+        else -> "Couldn't play $name."
     }
 }
 

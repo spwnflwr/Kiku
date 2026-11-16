@@ -21,8 +21,8 @@ android {
         applicationId = "com.kiku.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.7"
     }
 
     signingConfigs {
@@ -42,7 +42,7 @@ android {
             // Compose debug builds stutter; release (R8) is what makes the animations smooth.
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Play Protect distrusts apps signed with a debug key. Without Kiku's key, anyone building it still gets an
             // APK that installs, signed with their own debug key.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
@@ -72,7 +72,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
+    // Media3's own FFmpeg audio decoders, which Google doesn't publish ready-built; Jellyfin builds them for each release.
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("dev.chrisbanes.haze:haze:1.1.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own org.json is only a stub in local tests
 }

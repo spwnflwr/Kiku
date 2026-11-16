@@ -172,10 +172,28 @@ data class Song(
     val dateAdded: Long,
     /** From the file's tags, a lookup or an edit; empty if nobody knows. */
     val genre: String = "",
+    /** Set for a song or station playing from the internet, which isn't in the library; its [id] is then negative. */
+    val online: FreeTrack? = null,
 ) {
-    val uri: Uri get() = ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id)
+    val uri: Uri get() = online?.let { Uri.parse(it.streamUrl) } ?: ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id)
     val lossless get() = "flac" in mimeType || "wav" in mimeType
 }
+
+/**
+ * Kinds of file nothing in Kiku can open (Windows Media, AIFF, Monkey's Audio, WavPack, DSD, Musepack, MIDI, RealAudio,
+ * iTunes' copy-protected .m4p and more). Listing them would only offer songs that fail when tapped.
+ */
+private val UNPLAYABLE = setOf(
+    "wma", "asf", "aif", "aiff", "aifc", "ape", "wv", "dsf", "dff", "mpc", "mp+", "mpp", "mid", "midi", "kar", "rmi", "xmf",
+    "mxmf", "imy", "ota", "rtttl", "rtx", "caf", "ra", "rm", "ram", "tta", "tak", "shn", "au", "snd", "voc", "mod", "xm",
+    "it", "s3m", "dts", "m4p", "aa", "aax",
+)
+
+internal fun canPlay(path: String) = path.substringAfterLast('/').substringAfterLast('.', "").lowercase() !in UNPLAYABLE
+
+/** How many files the last library read left out because Kiku can't play them, by kind ("WMA" to 3). */
+var unplayableFiles by mutableStateOf(emptyMap<String, Int>())
+    private set
 
 private val windows1252: Charset = Charset.forName("windows-1252")
 
@@ -202,11 +220,15 @@ fun loadSongs(context: Context): List<Song> {
     val projection = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.MIME_TYPE, Media.DATA, Media.DATE_ADDED) +
         if (genreOnSong) arrayOf(Media.GENRE) else emptyArray()
     val genres = if (genreOnSong) emptyMap() else loadGenres(context)
+    val skipped = mutableMapOf<String, Int>()
     return context.contentResolver.query(
         Media.EXTERNAL_CONTENT_URI, projection, "${Media.IS_MUSIC} != 0", null, "${Media.TITLE} COLLATE NOCASE",
     )?.use { c ->
         buildList {
-            while (c.moveToNext()) add(
+            while (c.moveToNext()) if (!canPlay(c.getString(6).orEmpty())) {
+                val kind = c.getString(6).orEmpty().substringAfterLast('.').uppercase()
+                skipped[kind] = (skipped[kind] ?: 0) + 1
+            } else add(
                 UserLibrary.withEdits(
                     Song(
                         id = c.getLong(0),
@@ -222,7 +244,7 @@ fun loadSongs(context: Context): List<Song> {
                 )
             )
         }
-    }.orEmpty()
+    }.orEmpty().also { unplayableFiles = skipped }
 }
 
 /**
@@ -254,11 +276,15 @@ private val artCache = object : LruCache<String, Art>(48 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Art) = value.bitmap.byteCount
 }
 
-/** Cover art embedded in the file (works on every Android version), plus its palette colour for tinting the UI. */
+/**
+ * Cover art embedded in the file (works on every Android version), or for a song playing from the internet its
+ * catalog's picture, plus its palette colour for tinting the UI.
+ */
 suspend fun loadArt(context: Context, id: Long, sizePx: Int): Art? {
     artCache.get("$id@$sizePx")?.let { return it }
     return withContext(Dispatchers.IO) {
         val bytes = runCatching {
+            if (id < 0) return@runCatching FreeMusic.songOf(id)?.online?.artUrl?.let(::downloadPicture)
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id))
@@ -530,6 +556,16 @@ internal fun LibraryScreen(
                         if (songs == null) "Loading your library…" else "${songCount(songs.size)} on this device",
                         color = Subtle, fontSize = 13.sp,
                     )
+                    // Said once here, so nobody wonders where those files went.
+                    val skipped = unplayableFiles
+                    if (songs != null && skipped.isNotEmpty()) {
+                        val count = skipped.values.sum()
+                        val kinds = skipped.keys.sorted().let { if (it.size == 1) it[0] else it.dropLast(1).joinToString(", ") + " and " + it.last() }
+                        Text(
+                            "$count $kinds ${if (count == 1) "file" else "files"} hidden: Kiku can't play ${if (count == 1) "it" else "them"}",
+                            color = Subtle, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 IconButton(onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
             }
@@ -661,7 +697,7 @@ internal fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, o
 }
 
 // A paused song's row still shows which one it is, without looking like a glitch.
-private val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
+internal val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

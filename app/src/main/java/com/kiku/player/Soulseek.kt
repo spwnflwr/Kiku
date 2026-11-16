@@ -1,6 +1,9 @@
 package com.kiku.player
 
 import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaScannerConnection
@@ -67,6 +70,10 @@ private const val MAX_UPLOAD_QUEUE = 20
 private const val MAX_UPLOADS_PER_PERSON = 5
 private const val MAX_UPLOAD_NANOS = 30 * 60_000_000_000L
 private const val SHARE_FOLDER = "Kiku"
+/** How much of a song listened to from Online comes in before it starts: a few seconds of a FLAC, more of an MP3. */
+private const val LISTEN_AFTER_BYTES = 512L * 1024
+/** The player opens a song still arriving by this kind of address, through [ArrivingDataSource]. */
+internal const val LISTEN_SCHEME = "kiku-listen"
 
 private const val CODE_LOGIN = 1
 private const val CODE_SET_PORT = 2
@@ -495,7 +502,8 @@ internal fun searchResultBody(me: String, token: Int, files: List<SharedFile>, s
 
 enum class Stage { Connecting, Queued, Downloading, Done, Failed }
 
-class Download(first: SearchResult, val others: List<SearchResult> = emptyList()) {
+/** [forListening] is a song played as it arrives: it isn't saved to the library and goes once something else plays. */
+class Download(first: SearchResult, val others: List<SearchResult> = emptyList(), val forListening: Boolean = false) {
     /** Whose copy this is. It changes if that person can't send it and someone else has the song. */
     var result by mutableStateOf(first)
     /** Every copy asked for so far, so the screen can follow the download and nobody gets asked twice. */
@@ -531,6 +539,15 @@ object Soulseek {
     /** What Kiku searched for as well, when nothing had every word. */
     var alsoTried by mutableStateOf<String?>(null); private set
     val downloads = mutableStateListOf<Download>()
+    /** The song being listened to from Online, before or without downloading it. */
+    var listening by mutableStateOf<Download?>(null); private set
+    /** Whether [listening] has had enough arrive to start playing. */
+    var listenStarted by mutableStateOf(false); private set
+    private var playsWhenAsked = 0
+    /** Plays a song that's ready to listen to; set by the screen that holds the player, and called on the main thread. */
+    @Volatile var onListenReady: ((Song) -> Unit)? = null
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private val everyDownload get() = listOfNotNull(listening) + downloads
     /** Goes up whenever a finished download reaches the music library. */
     var libraryVersion by mutableIntStateOf(0); private set
     /** The person's choice. Off until they turn it on, and it only runs on a connection without data charges. */
@@ -578,9 +595,10 @@ object Soulseek {
     }
 
     /** Popular searches trigger hundreds of peers at once; past this limit the extras are simply declined. */
-    private val searchPeers = ThreadPoolExecutor(24, 24, 20, TimeUnit.SECONDS, ArrayBlockingQueue(64)).apply {
+    private val searchPeers = ThreadPoolExecutor(48, 48, 20, TimeUnit.SECONDS, ArrayBlockingQueue(128)).apply {
         allowCoreThreadTimeOut(true)
     }
+    @Volatile private var lastWarmUp = 0L
 
     fun attach(context: Context) {
         val firstTime = !::app.isInitialized
@@ -643,6 +661,18 @@ object Soulseek {
         loginError = null
         results = emptyList()
         lastQuery = ""
+    }
+
+    /**
+     * Signs in ahead of a search, as the Online page opens, so the search itself doesn't wait for it. Not after a refused
+     * sign-in or when the account was taken over elsewhere, and at most every 30 seconds.
+     */
+    fun warmUp() {
+        val now = System.nanoTime()
+        if (server != null || account == null || !mayConnectAlone || now - lastWarmUp < 30_000_000_000L) return
+        lastWarmUp = now
+        lastUsed = now // the idle sign-out counts from here
+        thread(isDaemon = true) { connect() }
     }
 
     private fun connect(): Boolean {
@@ -776,7 +806,7 @@ object Soulseek {
     private fun stayConnected() {
         if (!reconnecting.compareAndSet(false, true)) return
         try {
-            while (server == null && (downloads.any { it.active } || (sharingNow && mayConnectAlone))) {
+            while (server == null && (everyDownload.any { it.active } || (sharingNow && mayConnectAlone))) {
                 Thread.sleep(30_000)
                 connect()
             }
@@ -792,7 +822,7 @@ object Soulseek {
         while (server === socket) {
             Thread.sleep(60_000)
             val idleMinutes = (System.nanoTime() - lastUsed) / 60_000_000_000L
-            if (idleMinutes >= 10 && downloads.none { it.active } && !sharingNow) {
+            if (idleMinutes >= 10 && everyDownload.none { it.active } && !sharingNow) {
                 runCatching { socket.close() } // don't sit online for no reason
                 return
             }
@@ -842,7 +872,7 @@ object Soulseek {
 
     private fun declineDial(token: Int, user: String) = send(message(CODE_CANT_CONNECT) { u32(token); raw(user) })
 
-    private fun hasActiveDownload(user: String) = downloads.any { it.active && it.result.user == user }
+    private fun hasActiveDownload(user: String) = everyDownload.any { it.active && it.result.user == user }
 
     /** The server says a peer wants to reach us. We only dial for a search or download of ours, or when sharing is on. */
     private fun onDialRequest(user: String, type: String, ip: InetAddress, port: Int, token: Int) {
@@ -851,8 +881,9 @@ object Soulseek {
             !mayDial(ip) -> declineDial(token, user)
             type == "F" && forDownload -> thread(isDaemon = true) { receiveFile(user, ip, port, token) }
             type == "P" && forDownload -> thread(isDaemon = true) { answerPeer(user, ip, port, token) }
+            // Someone answering a search is waiting for us right now, so one who can't be reached in 3 seconds won't be.
             type == "P" && (System.nanoTime() < searchUntil || sharingNow) -> try {
-                searchPeers.execute { answerPeer(user, ip, port, token) }
+                searchPeers.execute { answerPeer(user, ip, port, token, connectMs = 3_000) }
             } catch (_: RejectedExecutionException) {
                 declineDial(token, user)
             }
@@ -860,14 +891,14 @@ object Soulseek {
         }
     }
 
-    private fun dial(address: InetSocketAddress) = Socket().apply {
+    private fun dial(address: InetSocketAddress, connectMs: Int = 6_000) = Socket().apply {
         soTimeout = 20_000
-        connect(address, 6_000)
+        connect(address, connectMs)
     }
 
-    private fun answerPeer(user: String, ip: InetAddress, port: Int, token: Int) {
+    private fun answerPeer(user: String, ip: InetAddress, port: Int, token: Int, connectMs: Int = 6_000) {
         val socket = try {
-            dial(InetSocketAddress(ip, port))
+            dial(InetSocketAddress(ip, port), connectMs)
         } catch (_: IOException) {
             declineDial(token, user)
             return
@@ -948,7 +979,7 @@ object Soulseek {
     }
 
     private fun findDownload(user: String, path: String) =
-        downloads.firstOrNull { it.active && it.result.user == user && it.result.path == path }
+        everyDownload.firstOrNull { it.active && it.result.user == user && it.result.path == path }
 
     // ----- Searching -----
 
@@ -977,12 +1008,17 @@ object Soulseek {
                 u32(token)
                 str(words)
             })
+            val sent = System.nanoTime()
+            var lastNews = sent
             var retried = false
             // Answers trickle in from many peers: refresh in batches so the list doesn't thrash.
             while (searchToken == token && System.nanoTime() < searchUntil) {
                 Thread.sleep(400)
-                publishResults()
-                if (!retried && incoming.isEmpty() && System.nanoTime() - now > 15_000_000_000L) {
+                val time = System.nanoTime()
+                if (publishResults()) lastNews = time
+                // "Still looking" ends once answers dry up, or after 20 seconds. Latecomers still join the list until the end.
+                if (searching && (time - sent > 20_000_000_000L || (incoming.isNotEmpty() && time - lastNews > 5_000_000_000L))) searching = false
+                if (!retried && incoming.isEmpty() && time - sent > 8_000_000_000L) {
                     retried = true
                     fewerWords(words)?.let { fewer ->
                         val second = Random.nextInt(1, Int.MAX_VALUE)
@@ -1016,11 +1052,12 @@ object Soulseek {
         }
     }
 
-    private fun publishResults() {
-        if (incomingChanged) {
-            incomingChanged = false
-            results = incoming.values.sortedWith(BEST_FIRST)
-        }
+    /** True when there was anything new to show. */
+    private fun publishResults(): Boolean {
+        if (!incomingChanged) return false
+        incomingChanged = false
+        results = incoming.values.sortedWith(BEST_FIRST)
+        return true
     }
 
     // ----- Downloading -----
@@ -1082,6 +1119,55 @@ object Soulseek {
         partFile(download).delete()
     }
 
+    /**
+     * Plays [result] as it arrives, without adding it to the library. What's playing now carries on until enough has
+     * come in to start, unless the person plays something else first.
+     */
+    fun listen(result: SearchResult) {
+        stopListening()
+        // Songs listened to before. One the player still has open stays readable until it's closed.
+        File(app.cacheDir, "downloads").listFiles { file -> ".listen." in file.name }?.forEach { it.delete() }
+        lastUsed = System.nanoTime()
+        val download = Download(result, otherSources(result, results), forListening = true)
+        synchronized(downloads) {
+            listenStarted = false
+            playsWhenAsked = playsStarted
+            listening = download
+        }
+        thread(isDaemon = true) { requestFiles(listOf(download)) }
+    }
+
+    fun stopListening() {
+        val download = synchronized(downloads) { listening.also { listening = null; listenStarted = false } } ?: return
+        cancel(download)
+    }
+
+    /** Starts the song once there's enough to play without stalling: a few seconds of most files, or all of a small one. */
+    private fun startListening(download: Download, received: Long) {
+        if (received < minOf(LISTEN_AFTER_BYTES, download.total)) return
+        val start = synchronized(downloads) {
+            if (listening !== download || listenStarted) return
+            listenStarted = true
+            playsStarted == playsWhenAsked
+        }
+        if (!start) return stopListening() // the person has moved on to other music
+        val result = download.result
+        val song = FreeMusic.asSongs(listOf(FreeTrack(
+            key = "listen:${result.key}",
+            title = result.title.ifEmpty { result.fileName },
+            artist = result.artist.ifEmpty { UNKNOWN_ARTIST },
+            album = result.album,
+            durationMs = result.seconds * 1000L,
+            streamUrl = Uri.Builder().scheme(LISTEN_SCHEME).path(partFile(download).path).build().toString(),
+            artUrl = null,
+            source = "Shared by ${result.uploader}",
+        ))).first()
+        main.post { onListenReady?.invoke(song) ?: stopListening() }
+    }
+
+    /** The song listened to whose file is at [path], for the player reading it as it grows. */
+    internal fun arriving(path: String): Download? = listening?.takeIf { partFile(it).path == path }
+
     private fun peerAddress(user: String): InetSocketAddress? {
         val mine = CompletableFuture<InetSocketAddress?>()
         val reply = addressWaiters.putIfAbsent(user, mine) ?: mine.also { send(message(CODE_PEER_ADDRESS) { raw(user) }) }
@@ -1139,8 +1225,10 @@ object Soulseek {
         })
     }
 
-    private fun partFile(download: Download) =
-        File(app.cacheDir, "downloads").apply { mkdirs() }.resolve("${download.result.key.hashCode()}.part")
+    // A song listened to keeps its own ending, which tells the player what kind of file it is before it has all of it.
+    private fun partFile(download: Download) = File(app.cacheDir, "downloads").apply { mkdirs() }.resolve(
+        "${download.result.key.hashCode()}." + if (download.forListening) "listen.${download.result.extension}" else "part",
+    )
 
     private fun receiveFile(user: String, ip: InetAddress, port: Int, dialToken: Int) {
         val socket = try {
@@ -1167,7 +1255,15 @@ object Soulseek {
                 current.note = null
                 current.received = offset
                 FileOutputStream(part, true).use { file -> copyFile(input, file, current, offset) }
-                if (!current.cancelled) saveToLibrary(current, part)
+                when {
+                    current.cancelled -> Unit
+                    current.forListening -> {
+                        current.received = current.total
+                        current.stage = Stage.Done
+                        startListening(current, current.total)
+                    }
+                    else -> saveToLibrary(current, part)
+                }
             }
         } catch (_: Exception) {
             download?.fail("The connection dropped. Tap to resume.")
@@ -1188,6 +1284,7 @@ object Soulseek {
             if (now - lastUpdate > 150_000_000L) {
                 download.received = got
                 lastUpdate = now
+                if (download.forListening) startListening(download, got)
             }
         }
     }

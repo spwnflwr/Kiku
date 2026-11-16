@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -59,11 +60,21 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
     .setMediaId(id.toString())
     .setUri(uri)
     .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
-    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).build())
+    .setMediaMetadata(
+        MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
+            // A library song's cover is inside its file; a streamed one's is a picture online, for the lock screen.
+            .setArtworkUri(online?.artUrl?.let(Uri::parse))
+            .build(),
+    )
     .build()
+
+/** Goes up each time someone starts music themselves, as opposed to the next song simply following on. */
+@Volatile var playsStarted = 0
+    private set
 
 fun Player.playSongs(songs: List<Song>, start: Int, shuffled: Boolean = false) {
     if (songs.isEmpty()) return
+    playsStarted++
     shuffleModeEnabled = shuffled
     setMediaItems(songs.map { it.toMediaItem() }, if (shuffled) songs.indices.random() else start, 0L)
     prepare()
