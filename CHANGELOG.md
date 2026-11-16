@@ -2,6 +2,20 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.7.2 (17 November 2026)
+
+**Windows**
+
+- The player lives in the taskbar now, shaped like Windows 11's search box, just left of the clock: the song with back, play and next. Clicking the song opens the tray panel above it with the rest of the controls. It follows Windows' light or dark taskbar, and steps aside for full-screen games and films. It replaces the floating mini player, and Settings can turn it off.
+- Sound is now called Equalizer, with 26 presets in two groups. Genres: Acoustic, Classical, Dance, Deep, Electronic, Folk, Heavy Metal, Hip Hop, Jazz, Latin, Lounge, Piano, Pop, R&B and Rock. Tone: Flat, Normal, Bass and Treble boosters and reducers, Vocal Booster, Spoken Word, Loudness, Late Night and Small Speakers. All of them are in view at once.
+- Loudness boost works. It used to turn each moment back down to fit its loudest peak, which undid the boost on most songs. Now only the peaks are rounded off, so 200% sounds about twice as loud without clipping.
+- A Canvas view in the full player, beside Cover and Visual: the song's own cover as a looping film that drifts, turns and leans in on the beat.
+- Adding to playlists is redrawn. Each playlist shows its cover and song count, with a tick that pops in when the song is added. New and Edit playlist have labelled fields with counters, the name ready to type into, and Enter to save. Add songs shows each song's album and length, and how many you've added.
+- The Downloads panel is redrawn: overall progress in its header, songs on the way with their speed and time left, and finished songs with their own covers and a play button. Its footer shows where downloads are saved, with Open folder.
+- The full player says which playlist, genre or library it's playing from. The Play button on a playlist starts at the top row as sorted, not the playlist's first-added song.
+- The Lossless badge has even padding, and a small waveform icon.
+- Adding a music folder in Settings opens the picker where you last were. The installed app had been quietly skipping that.
+
 ## 1.7.1 (17 November 2026)
 
 **Windows**

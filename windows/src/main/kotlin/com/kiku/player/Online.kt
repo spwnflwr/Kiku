@@ -1,5 +1,15 @@
 package com.kiku.player
 
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.hoverable
+import androidx.compose.material.icons.rounded.Pause
+import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -824,37 +834,87 @@ private fun DownloadsButton(onClick: () -> Unit) {
     }
 }
 
-/** Every song downloading or downloaded since Kiku opened, newest first, with what each one is waiting for. */
+/**
+ * Every song downloading or downloaded since Kiku opened, newest first: those on the way with how fast they're coming
+ * and how long is left, then those already in the library, to play or find in their folder.
+ */
 @Composable
 internal fun DownloadsDialog(onClose: () -> Unit) {
-    val downloads = Soulseek.downloads
-    val going = downloads.count { it.active }
-    val done = downloads.count { it.stage == Stage.Done }
+    val downloads = Soulseek.downloads.toList()
+    val going = downloads.filter { it.stage != Stage.Done }
+    val done = downloads.filter { it.stage == Stage.Done }
+    val active = downloads.filter { it.active }
+    val total = active.sumOf { it.total }
+    val fraction = if (total > 0) active.sumOf { it.received }.toFloat() / total else 0f
+    val shape = RoundedCornerShape(26.dp)
     Dialog(onDismissRequest = onClose) {
-        Column(Modifier.width(660.dp).heightIn(max = 700.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).padding(vertical = 22.dp)) {
-            Row(Modifier.padding(start = 24.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            Modifier.width(680.dp).heightIn(max = 720.dp).shadow(30.dp, shape).clip(shape)
+                .background(Brush.verticalGradient(0f to Color(0xFF123A27), 0.5f to SheetBg))
+                .border(1.dp, Color.White.copy(alpha = 0.1f), shape),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(58.dp).shadow(14.dp, RoundedCornerShape(15.dp)).clip(RoundedCornerShape(15.dp))
+                        .background(Brush.linearGradient(listOf(Accent, Color(0xFF0E9F6E)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (active.isNotEmpty()) {
+                        CircularProgressIndicator(
+                            progress = { fraction }, modifier = Modifier.size(42.dp),
+                            color = Color.Black, strokeWidth = 3.dp, trackColor = Color.Black.copy(alpha = 0.15f),
+                        )
+                    }
+                    Icon(Icons.Rounded.Download, null, Modifier.size(if (active.isEmpty()) 30.dp else 20.dp), tint = Color.Black)
+                }
+                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("Downloads", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text(
                         listOfNotNull(
-                            "$going on the way".takeIf { going > 0 },
-                            "${songCount(done)} in your library".takeIf { done > 0 },
+                            "${active.size} on the way, ${(fraction * 100).toInt()}% there".takeIf { active.isNotEmpty() },
+                            "${songCount(done.size)} in your library".takeIf { done.isNotEmpty() },
                         ).joinToString("  ·  ").ifEmpty { "Nothing yet" },
-                        fontSize = 13.sp, color = Subtle,
+                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f),
                     )
                 }
-                TextButton(onClose) { Text("Done", color = Accent, fontWeight = FontWeight.Bold) }
+                RoundButton(Icons.Rounded.Close, "Close", 36, onClick = onClose)
             }
-            Spacer(Modifier.height(10.dp))
             if (downloads.isEmpty()) {
                 EmptyState("Songs you download show up here, with how far along each one is.", Icons.Rounded.Download)
             } else {
                 val list = rememberLazyListState()
-                Box {
-                    LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        items(downloads.toList(), contentType = { "download" }) { DownloadRow(it) }
+                Box(Modifier.weight(1f, fill = false)) {
+                    LazyColumn(state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+                        if (going.isNotEmpty()) {
+                            item(contentType = "label") { ShelfLabel("ON THE WAY") }
+                            items(going, key = { System.identityHashCode(it) }, contentType = { "going" }) { DownloadCard(it) }
+                        }
+                        if (done.isNotEmpty()) {
+                            item(contentType = "label") { ShelfLabel("IN YOUR LIBRARY") }
+                            item(contentType = "done") {
+                                Column(Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(vertical = 6.dp)) {
+                                    done.forEachIndexed { i, download ->
+                                        if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp, end = 12.dp), color = Color.White.copy(alpha = 0.06f))
+                                        FinishedRow(download)
+                                    }
+                                }
+                            }
+                        }
                     }
                     Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) }
+                }
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                val folder = Soulseek.downloadsFolder()
+                Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp), tint = Subtle)
+                Spacer(Modifier.width(8.dp))
+                Text("Saved to ${folder.path}", fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                GlassPill("Open folder", Icons.Rounded.FolderOpen) {
+                    folder.mkdirs()
+                    runCatching { ProcessBuilder("explorer.exe", folder.path).start() }
                 }
             }
         }
@@ -862,50 +922,151 @@ internal fun DownloadsDialog(onClose: () -> Unit) {
 }
 
 @Composable
-private fun DownloadRow(download: Download) {
+private fun ShelfLabel(text: String) {
+    Text(
+        text, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Color.White.copy(alpha = 0.55f),
+        modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 8.dp),
+    )
+}
+
+/** The file's kind and quality, like FLAC 16/44, picked out in green when nothing was lost making it. */
+@Composable
+private fun FormatBadge(format: String) {
+    if (format.isBlank()) return
+    val lossless = format.uppercase().let { f -> listOf("FLAC", "WAV", "ALAC", "AIFF").any { f.startsWith(it) } }
+    Box(Modifier.height(18.dp).liquidGlass(RoundedCornerShape(5.dp)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+        Text(format, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.SemiBold, color = if (lossless) Accent else Color.White.copy(alpha = 0.8f), maxLines = 1)
+    }
+}
+
+/** A song still coming: its progress, speed and time left, or what it's waiting for. */
+@Composable
+private fun DownloadCard(download: Download) {
     val result = download.result
     val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
-    val status = when (download.stage) {
-        Stage.Connecting -> download.note ?: "Asking ${result.uploader}…"
-        Stage.Queued -> download.note?.let { "$it at ${result.uploader}" } ?: "Waiting for ${result.uploader} to send it"
-        Stage.Downloading -> "%.1f of %.1f MB  ·  %d%%".format(download.received / 1_048_576f, download.total / 1_048_576f, (fraction * 100).toInt())
-        Stage.Done -> "In your library"
-        Stage.Failed -> download.note ?: "Couldn't download this one. Click to try again."
-    }
-    Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(10.dp)) {
+    Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Cover("${result.artist} ${result.title}", "song", result.title, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-            Spacer(Modifier.width(12.dp))
+            Cover("${result.artist} ${result.title}", "song", result.title, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(result.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${result.artist.ifEmpty { "Unknown artist" }}  ·  ${result.format}", fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(result.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(3.dp))
-                Text(
-                    status, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = when (download.stage) {
-                        Stage.Done -> Accent
-                        Stage.Failed -> Amber
-                        else -> Color.White.copy(alpha = 0.75f)
-                    },
-                )
-            }
-            val saved = download.saved
-            if (download.stage == Stage.Done && saved != null) {
-                IconButton({ runCatching { ProcessBuilder("explorer.exe", "/select,", saved.path).start() } }) {
-                    Icon(Icons.Rounded.FolderOpen, "Show in folder", tint = Subtle)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(result.artist.ifEmpty { "Unknown artist" }, fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(8.dp))
+                    FormatBadge(result.format)
                 }
-            } else {
-                DownloadControl(result)
             }
+            Spacer(Modifier.width(8.dp))
+            DownloadControl(result)
         }
         if (download.stage == Stage.Downloading) {
+            val speed = rememberSpeed(download)
             LinearProgressIndicator(
                 progress = { fraction },
-                modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(4.dp).clip(CircleShape),
+                modifier = Modifier.padding(top = 12.dp).fillMaxWidth().height(5.dp).clip(CircleShape),
                 color = Accent, trackColor = Color.White.copy(alpha = 0.1f), drawStopIndicator = {},
+            )
+            Row(Modifier.padding(top = 7.dp)) {
+                Text(
+                    "%.1f of %.1f MB".format(download.received / 1_048_576f, download.total / 1_048_576f),
+                    fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f), modifier = Modifier.weight(1f),
+                )
+                if (speed > 0) {
+                    Text(
+                        "${speedText(speed)}  ·  ${timeLeft((download.total - download.received) / speed)}",
+                        fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f),
+                    )
+                }
+            }
+        } else {
+            val status = when (download.stage) {
+                Stage.Connecting -> download.note ?: "Asking ${result.uploader}\u2026"
+                Stage.Queued -> download.note?.let { "$it at ${result.uploader}" } ?: "Waiting for ${result.uploader} to send it"
+                else -> download.note ?: "Couldn't download this one. Click to try again."
+            }
+            Text(
+                status, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = if (download.stage == Stage.Failed) Amber else Color.White.copy(alpha = 0.75f),
+                modifier = Modifier.padding(start = 70.dp, top = 6.dp),
             )
         }
     }
+}
+
+/** A downloaded song, now in the library: its own cover, a play button and where it is. */
+@Composable
+private fun FinishedRow(download: Download) {
+    val result = download.result
+    val saved = download.saved
+    val song = saved?.let { file -> MusicLibrary.songs?.firstOrNull { it.path == file.path } }
+    val art = rememberArt(song, 120)
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+            .hoverable(hover).padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val cover = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+        if (art != null) ArtImage(art, cover) else Cover("${result.artist} ${result.title}", "song", result.title, cover)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(song?.title ?: result.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CheckCircle, null, Modifier.size(13.dp), tint = Accent)
+                Spacer(Modifier.width(5.dp))
+                Text(song?.artist ?: result.artist.ifEmpty { "Unknown artist" }, fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                FormatBadge(result.format)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        if (song != null) {
+            val playing = Player.current?.path == song.path
+            RoundButton(if (playing && Player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Play or pause" else "Play ${song.title}", 34) {
+                if (playing) Player.toggle() else Player.play(listOf(song), 0, from = "Downloads")
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+        if (saved != null) {
+            RoundButton(Icons.Rounded.FolderOpen, "Show in folder", 34, tint = Color.White.copy(alpha = 0.85f)) {
+                runCatching { ProcessBuilder("explorer.exe", "/select,", saved.path).start() }
+            }
+        }
+    }
+}
+
+/** How fast a download is coming in, in bytes a second, evened out over the last few seconds. 0 until it's known. */
+@Composable
+private fun rememberSpeed(download: Download): Long {
+    val speed by produceState(0L, download) {
+        var lastBytes = download.received
+        var lastTime = System.nanoTime()
+        var smooth = -1.0
+        while (true) {
+            delay(1_000)
+            val now = System.nanoTime()
+            val bytes = download.received
+            val rate = (bytes - lastBytes).coerceAtLeast(0) * 1e9 / (now - lastTime)
+            smooth = if (smooth < 0) rate else smooth * 0.6 + rate * 0.4
+            value = smooth.toLong()
+            lastBytes = bytes
+            lastTime = now
+        }
+    }
+    return speed
+}
+
+internal fun speedText(bytesPerSecond: Long) =
+    if (bytesPerSecond >= 1_048_576) "%.1f MB/s".format(bytesPerSecond / 1_048_576f) else "${maxOf(1, bytesPerSecond / 1024)} KB/s"
+
+internal fun timeLeft(seconds: Long) = when {
+    seconds < 60 -> "${maxOf(1, seconds)} s left"
+    seconds < 3_600 -> "${(seconds + 30) / 60} min left"
+    else -> "over an hour left"
 }
 
 // ---------- Cover art ----------

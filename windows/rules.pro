@@ -6,6 +6,7 @@
 -keep class com.sun.jna.** { *; }
 -keep interface com.kiku.player.Dwm { *; }
 -keep interface com.kiku.player.User32Extra { *; }
+-keep interface com.kiku.player.Shell { *; }
 -keep class org.json.** { *; }
 -dontwarn org.bytedeco.**
 -dontwarn com.sun.jna.**

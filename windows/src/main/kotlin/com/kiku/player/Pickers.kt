@@ -140,6 +140,9 @@ internal interface Shell : StdCallLibrary {
     @Suppress("FunctionName")
     fun SHCreateItemFromParsingName(path: WString, bindContext: Pointer?, riid: Guid.GUID, item: PointerByReference): Int
 
+    @Suppress("FunctionName")
+    fun SHQueryUserNotificationState(state: IntByReference): Int
+
     companion object {
         val INSTANCE: Shell = Native.load("shell32", Shell::class.java, W32APIOptions.DEFAULT_OPTIONS)
     }

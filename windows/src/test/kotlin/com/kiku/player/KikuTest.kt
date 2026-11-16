@@ -18,6 +18,7 @@ import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -57,6 +58,50 @@ class KikuTest {
         val before = quiet.copyOf()
         Limiter().process(quiet, 1_024, boost = 1f)
         assertTrue(quiet.indices.all { abs(quiet[it] - before[it]) < 1e-6f }, "no boost, no change")
+    }
+
+    @Test
+    fun theLoudnessBoostMakesALoudSongLouderWithoutClipping() {
+        Eq.usePreset(0)
+        Eq.changeVolume(1f, remember = false)
+        Eq.process(FloatArray(2_048), 1_024) // lets the volume settle
+        fun loudBlock() = sine(440.0, 1_024, level = 0.3f).also { it[100] = 1f } // mastered loud: one moment at full scale
+        fun rms(s: FloatArray) = sqrt(s.map { it * it }.average())
+        try {
+            Eq.changeBoost(200)
+            val boosted = loudBlock().also { Eq.process(it, 1_024) }
+            Eq.changeBoost(100)
+            val plain = loudBlock().also { Eq.process(it, 1_024) }
+            assertTrue(rms(boosted) >= 1.7 * rms(plain), "200% is clearly louder: ${rms(boosted)} against ${rms(plain)}")
+            assertTrue(peak(boosted, 0) <= 1f, "and still never past full scale: ${peak(boosted, 0)}")
+        } finally {
+            Eq.changeBoost(100)
+        }
+        assertEquals(0.5f, softClip(0.5f), "anything below the knee is left alone")
+        assertTrue(softClip(3f) < 1f && softClip(-3f) > -1f && softClip(2f) > softClip(1.5f), "louder stays louder, under full scale")
+    }
+
+    @Test
+    fun theTaskbarPlayerSitsBesideTheClockOrNowhere() {
+        // This PC's own taskbar at 100%: 1680 by 1050, the tray from 1303.
+        val bar = Area(0, 1002, 1680, 1050)
+        val screen = Area(0, 0, 1680, 1050)
+        assertEquals(java.awt.Point(995, 1006), taskbarSpot(bar, Area(1303, 1002, 1680, 1050), screen, 300, 40, 8))
+        assertEquals(1680 - 48 * 6 - 8 - 300, taskbarSpot(bar, null, screen, 300, 40, 8)?.x, "no tray found: a guess at its width")
+        assertEquals(1680 - 48 * 6 - 8 - 300, taskbarSpot(bar, Area(0, 1002, 1680, 1050), screen, 300, 40, 8)?.x, "a tray as wide as the taskbar is ignored")
+        assertEquals(null, taskbarSpot(Area(0, 0, 48, 1050), null, screen, 300, 40, 8), "a taskbar down the side")
+        assertEquals(null, taskbarSpot(Area(0, 1048, 1680, 1096), Area(1303, 1048, 1680, 1096), screen, 300, 40, 8), "a taskbar hidden away")
+        assertEquals(null, taskbarSpot(Area(0, 720, 1024, 768), Area(700, 720, 1024, 768), Area(0, 0, 1024, 768), 300, 40, 8), "no room beside the clock")
+        assertEquals(1006, taskbarSpot(bar, null, screen, 300, 40, 8)?.y, "centred in the taskbar's height")
+    }
+
+    @Test
+    fun downloadSpeedsAndTimesReadNaturally() {
+        assertEquals("512 KB/s", speedText(512 * 1024))
+        assertEquals("1 KB/s", speedText(10))
+        assertEquals("42 s left", timeLeft(42))
+        assertEquals("3 min left", timeLeft(150))
+        assertEquals("over an hour left", timeLeft(4_000))
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.kiku.player
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
@@ -65,6 +68,8 @@ class Screenshots {
             }
         }
         shot(out, "07-now-playing", settle = 6_000) { NowPlayingScreen(song, art, art?.color ?: DefaultArtColor) }
+        val flac = song.copy(path = song.path.removeSuffix(".mp3") + ".flac") // only its name: the badge reads the file type
+        shot(out, "07-lossless", settle = 3_000) { NowPlayingScreen(flac, art, art?.color ?: DefaultArtColor) }
         AppUi.page = Page.Online
         shot(out, "08-online") { MainScreen("Tester") {} }
         AppUi.page = Page.Library
@@ -75,7 +80,7 @@ class Screenshots {
                 this.stage = stage
                 received = got
                 this.note = note
-                if (stage == Stage.Done) saved = File(sandbox, "done.mp3")
+                if (stage == Stage.Done) saved = File(songs.first { it.title != "Blinding Lights" }.path)
             }
         Soulseek.downloads.addAll(
             listOf(
@@ -87,20 +92,28 @@ class Screenshots {
             ),
         )
         shot(out, "10-downloads", settle = 4_000) { DownloadsDialog {} }
+        Soulseek.downloads.removeAll { it.stage == Stage.Queued || it.stage == Stage.Connecting || it.stage == Stage.Failed }
+        Soulseek.downloads.add(download("Music\\Dua Lipa - Levitating.flac", Stage.Done).apply { saved = File(songs.first { it.title == "Levitating" }.path) })
+        shot(out, "10-downloads-finished", settle = 4_000) { DownloadsDialog {} }
         Soulseek.downloads.clear()
         fun px(dp: androidx.compose.ui.unit.Dp) = dp.value.toInt()
         shot(out, "11-tray-idle", width = px(TrayPanelWidth + ShadowRoom * 2), height = px(trayPanelHeight(false) + ShadowRoom * 2)) {
-            TrayPanel({}, {}, {}, Modifier.padding(ShadowRoom))
+            TrayPanel({}, {}, Modifier.padding(ShadowRoom))
         }
         Player.play(listOf(song), 0) // the test songs are silent
         Thread.sleep(400)
         Player.toggle()
         shot(out, "12-tray-playing", width = px(TrayPanelWidth + ShadowRoom * 2), height = px(trayPanelHeight(true) + ShadowRoom * 2)) {
-            TrayPanel({}, {}, {}, Modifier.padding(ShadowRoom))
+            TrayPanel({}, {}, Modifier.padding(ShadowRoom))
         }
         shot(out, "13-licences") { DocumentDialog(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) {} }
-        shot(out, "14-mini-player", width = px(MiniPlayerSize.width + ShadowRoom * 2), height = px(MiniPlayerSize.height + ShadowRoom * 2)) {
-            Box(Modifier.padding(ShadowRoom)) { MiniPlayer({}, {}) }
+        for (light in listOf(false, true)) {
+            // As it sits on Windows 11's taskbar, 48 high, dark or light.
+            shot(out, "14-taskbar-${if (light) "light" else "dark"}", width = 340, height = 48) {
+                Box(Modifier.fillMaxSize().background(if (light) Color(0xFFEEF1F5) else Color(0xFF1C1F26)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(TaskbarPlayerSize)) { TaskbarPill(light) {} }
+                }
+            }
         }
         AppUi.showSettings = true
         shot(out, "15-settings") { MainScreen("Tester") {} }
@@ -108,6 +121,13 @@ class Screenshots {
         AppUi.page = Page.Online
         shot(out, "16-online-stream", settle = 8_000) { MainScreen("Tester") {} } // the free catalogs answer over the internet
         AppUi.page = Page.Library
+        shot(out, "17-equalizer") { Box(Modifier.fillMaxSize().background(Bg)) { EqualizerDialog {} } }
+        AppUi.songToFile = song
+        shot(out, "18-add-to-playlist") { MainScreen("Tester") {} }
+        AppUi.songToFile = null
+        shot(out, "19-new-playlist") { Box(Modifier.fillMaxSize().background(Bg)) { PlaylistDialog("New playlist", "Create", null, emptyList(), {}) { _, _, _ -> } } }
+        shot(out, "20-add-songs") { Box(Modifier.fillMaxSize().background(Bg)) { SongPickerDialog(edited, songs) {} } }
+        shot(out, "21-canvas", width = 560, height = 560, settle = 5_000) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) { CoverCanvas(art, Modifier.size(480.dp)) } }
     }
 }
 

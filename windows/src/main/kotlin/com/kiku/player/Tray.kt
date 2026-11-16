@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -149,7 +148,7 @@ private fun shrink(source: BufferedImage, size: Int): BufferedImage {
     }
 }
 
-/** Transparent room around the panel and the mini player, for their shadows. */
+/** Transparent room around the panel, for its shadow. */
 internal val ShadowRoom = 14.dp
 internal val TrayPanelWidth = 340.dp
 
@@ -161,7 +160,7 @@ internal fun trayPanelHeight(playing: Boolean) = if (playing) 300.dp else 164.dp
  * outside it, on Escape, or after choosing something in it.
  */
 @Composable
-fun TrayPanelWindow(onOpen: () -> Unit, onMini: () -> Unit, onQuit: () -> Unit) {
+fun TrayPanelWindow(onOpen: () -> Unit, onQuit: () -> Unit) {
     val at = TrayUi.panelAt ?: return
     val playing = Player.current != null
     val size = DpSize(TrayPanelWidth + ShadowRoom * 2, trayPanelHeight(playing) + ShadowRoom * 2)
@@ -199,10 +198,6 @@ fun TrayPanelWindow(onOpen: () -> Unit, onMini: () -> Unit, onQuit: () -> Unit) 
                     onOpen = {
                         TrayUi.close()
                         onOpen()
-                    },
-                    onMini = {
-                        TrayUi.close()
-                        onMini()
                     },
                     onQuit = onQuit,
                     modifier = Modifier.padding(ShadowRoom),
@@ -257,10 +252,10 @@ private fun panelCorner(at: Point, size: DpSize): Point {
 
 /**
  * What the tray panel shows: the song with its cover's colour washing down from the top, where it's up to, its
- * controls and the volume; underneath, the mini player, Kiku itself and quitting.
+ * controls and the volume; underneath, opening Kiku and quitting.
  */
 @Composable
-internal fun TrayPanel(onOpen: () -> Unit, onMini: () -> Unit, onQuit: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TrayPanel(onOpen: () -> Unit, onQuit: () -> Unit, modifier: Modifier = Modifier) {
     val song = Player.current
     val art = rememberArt(song, 160)
     val shape = RoundedCornerShape(22.dp)
@@ -311,7 +306,6 @@ internal fun TrayPanel(onOpen: () -> Unit, onMini: () -> Unit, onQuit: () -> Uni
         Spacer(Modifier.weight(1f))
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
         Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (song != null) FooterButton(Icons.Rounded.PictureInPictureAlt, "Mini player", Modifier.weight(1f), onMini)
             FooterButton(Icons.AutoMirrored.Rounded.OpenInNew, "Open Kiku", Modifier.weight(1f), onOpen)
             FooterButton(Icons.Rounded.PowerSettingsNew, "Quit", Modifier.weight(1f), onQuit)
         }

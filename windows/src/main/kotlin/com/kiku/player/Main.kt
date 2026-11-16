@@ -99,7 +99,6 @@ fun main() {
         var shown by remember { mutableStateOf(true) }
         var raise by remember { mutableIntStateOf(0) }
         fun open() {
-            MiniUi.shown = false // the window and the mini player are two ways of seeing the same thing
             shown = true
             raise++
         }
@@ -107,28 +106,24 @@ fun main() {
         val tray = rememberKikuTrayIcon(::open)
         fun tellAboutTray() {
             if (tray == null || Store.toldAboutTray) return
-            tray.displayMessage("Kiku is still playing", "It's in the tray by the clock. Click its icon for the controls, or to quit.", TrayIcon.MessageType.INFO)
+            val where = if (TaskbarUi.enabled) "Its player is in the taskbar, and its icon by the clock" else "It's in the tray by the clock. Its icon there"
+            tray.displayMessage("Kiku is still playing", "$where has the controls and Quit.", TrayIcon.MessageType.INFO)
             Store.toldAboutTray = true
             Store.save()
         }
-        fun miniPlayer() {
+        fun toTaskbar() {
+            TaskbarUi.switch(true)
+            if (tray == null) return // the window is the only way back to Kiku without a tray icon
             shown = false
-            MiniUi.shown = true
+            tellAboutTray()
         }
-        SideEffect { AppUi.miniPlayer = ::miniPlayer }
-        TrayPanelWindow(onOpen = ::open, onMini = ::miniPlayer, onQuit = ::exitApplication)
-        MiniPlayerWindow(onExpand = ::open) {
-            MiniUi.shown = false
-            // The music keeps going in the tray. With no tray to come back from, the window comes back instead.
-            if (!shown) {
-                if (tray == null) open() else tellAboutTray()
-            }
-        }
+        SideEffect { AppUi.toTaskbar = ::toTaskbar }
+        TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
+        TaskbarPlayerWindow()
         Window(
             onCloseRequest = {
                 when {
                     tray == null || !Store.closeToTray -> exitApplication() // with no tray to come back from, or if the person chose so, closing quits
-                    Store.miniOnClose && Player.current != null -> miniPlayer()
                     else -> {
                         shown = false // the music keeps going; Quit in the tray panel is what ends Kiku
                         tellAboutTray()

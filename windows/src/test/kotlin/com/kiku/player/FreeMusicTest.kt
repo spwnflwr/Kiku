@@ -86,16 +86,16 @@ class FreeMusicTest {
     }
 
     @Test
-    fun theMiniPlayerChoiceIsRemembered() {
+    fun theTaskbarPlayerChoiceIsRemembered() {
         val saved = Store.file
         Store.file = File.createTempFile("kiku-store", ".json").apply { deleteOnExit() }
         try {
             Store.load()
-            assertTrue(Store.miniOnClose, "on until someone turns it off")
-            Store.miniOnClose = false
+            assertTrue(Store.taskbarPlayer, "on until someone turns it off")
+            Store.taskbarPlayer = false
             Store.save()
             Store.load()
-            assertFalse(Store.miniOnClose)
+            assertFalse(Store.taskbarPlayer)
         } finally {
             Store.file = saved
             Store.load()

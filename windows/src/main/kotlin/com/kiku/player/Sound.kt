@@ -10,6 +10,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.tanh
 
 /** One peaking band of the equalizer (the standard "cookbook" filter), for both channels of interleaved stereo. */
 internal class Band(hz: Float, gainDb: Float, q: Float = 0.8f) {
@@ -77,27 +78,63 @@ internal class Limiter {
     }
 }
 
-/** The equalizer and loudness boost. Same bands and presets as on the phones. */
+/**
+ * Leaves anything up to [SOFT_KNEE] as it is and bends everything louder smoothly towards full scale, never past it.
+ * Rounding the peaks off, instead of turning the whole song down to fit them, is what lets a boost sound louder.
+ */
+internal fun softClip(x: Float): Float {
+    val size = abs(x)
+    if (size <= SOFT_KNEE) return x
+    val bent = SOFT_KNEE + (1f - SOFT_KNEE) * tanh((size - SOFT_KNEE) / (1f - SOFT_KNEE))
+    return if (x < 0) -bent else bent
+}
+
+private const val SOFT_KNEE = 0.6f
+
+/** A ready-made equalizer setting: for a kind of music, or for the sound itself ([genre] false). */
+class Preset(val name: String, val levels: List<Float>, val genre: Boolean)
+
+private fun genre(name: String, vararg db: Float) = Preset(name, db.toList(), genre = true)
+private fun tone(name: String, vararg db: Float) = Preset(name, db.toList(), genre = false)
+
+/** The equalizer and loudness boost. The phones' presets, and those of Apple Music and Spotify, on the same five bands. */
 object Eq {
     val bandsHz = listOf(60f, 230f, 910f, 3_600f, 14_000f)
     const val MIN_LEVEL = -15f
     const val MAX_LEVEL = 15f
     val presets = listOf(
-        "Normal" to listOf(3f, 0f, 0f, 0f, 3f),
-        "Classical" to listOf(5f, 3f, -2f, 4f, 4f),
-        "Dance" to listOf(6f, 0f, 2f, 4f, 1f),
-        "Flat" to listOf(0f, 0f, 0f, 0f, 0f),
-        "Folk" to listOf(3f, 0f, 0f, 2f, -1f),
-        "Heavy Metal" to listOf(4f, 1f, 9f, 3f, 0f),
-        "Hip Hop" to listOf(5f, 3f, 0f, 1f, 3f),
-        "Jazz" to listOf(4f, 2f, -2f, 2f, 5f),
-        "Pop" to listOf(-1f, 2f, 5f, 1f, -2f),
-        "Rock" to listOf(5f, 3f, -1f, 3f, 5f),
+        tone("Flat", 0f, 0f, 0f, 0f, 0f),
+        tone("Normal", 3f, 0f, 0f, 0f, 3f),
+        tone("Bass Booster", 5f, 3f, 0.5f, 0f, 0f),
+        tone("Bass Reducer", -5f, -3f, -0.5f, 0f, 0f),
+        tone("Treble Booster", 0f, 0f, 0.5f, 3f, 5f),
+        tone("Treble Reducer", 0f, 0f, -0.5f, -3f, -5f),
+        tone("Vocal Booster", -2f, 0f, 3.5f, 2.5f, -1f),
+        tone("Spoken Word", -2f, 0.5f, 4f, 4.5f, 1f),
+        tone("Loudness", 5f, 0f, -1f, -3f, 3f),
+        tone("Late Night", 3f, 1f, -1f, 1.5f, 2f),
+        tone("Small Speakers", 5f, 2.5f, 0.5f, -2f, -4f),
+        genre("Acoustic", 5f, 2.5f, 2f, 4f, 3f),
+        genre("Classical", 5f, 3f, -2f, 4f, 4f),
+        genre("Dance", 6f, 0f, 2f, 4f, 1f),
+        genre("Deep", 4f, 1.5f, 2.5f, -0.5f, -4f),
+        genre("Electronic", 4f, 0.5f, 0f, 1f, 4.5f),
+        genre("Folk", 3f, 0f, 0f, 2f, -1f),
+        genre("Heavy Metal", 4f, 1f, 9f, 3f, 0f),
+        genre("Hip Hop", 5f, 3f, 0f, 1f, 3f),
+        genre("Jazz", 4f, 2f, -2f, 2f, 5f),
+        genre("Latin", 4f, 0f, -1.5f, -0.5f, 4f),
+        genre("Lounge", -2f, 1f, 3f, -0.5f, 1.5f),
+        genre("Piano", 2.5f, 1f, 2f, 4f, 3f),
+        genre("Pop", -1f, 2f, 5f, 1f, -2f),
+        genre("R&B", 5f, 3f, -2f, 2.5f, 3.5f),
+        genre("Rock", 5f, 3f, -1f, 3f, 5f),
     )
     const val MAX_BOOST = 300
 
     var levels by mutableStateOf(Store.eq.takeIf { it.size == bandsHz.size } ?: List(bandsHz.size) { 0f }); private set
-    var activePreset by mutableStateOf<Int?>(null); private set
+    /** The preset the bands match, if any: kept across restarts by recognising the saved levels. */
+    var activePreset by mutableStateOf(presets.indexOfFirst { it.levels == levels }.takeIf { it >= 0 }); private set
     /** Resets to 100% each session, so a forgotten boost can't surprise anyone. */
     var boost by mutableIntStateOf(100); private set
 
@@ -112,7 +149,7 @@ object Eq {
     }
 
     fun usePreset(index: Int) {
-        levels = presets[index].second
+        levels = presets[index].levels
         activePreset = index
         bands = build(levels)
         save()
@@ -153,7 +190,14 @@ object Eq {
     /** On the audio thread. */
     internal fun process(samples: FloatArray, frames: Int) {
         for (band in bands) band.process(samples, frames)
-        limiter.process(samples, frames, boost / 100f)
+        val raise = boost / 100f
+        if (raise > 1f) {
+            // Turning a boosted block down until its loudest moment fits, as the limiter does, gave back the whole boost
+            // on any song mastered loud, which is most of them. Bending only the peaks keeps the rest of it louder.
+            for (i in 0 until frames * 2) samples[i] = softClip(samples[i] * raise)
+        } else {
+            limiter.process(samples, frames, 1f) // only stops a raised equalizer band from clipping
+        }
         val target = volumeGain
         if (target != 1f || gainHeard != 1f) {
             // Glides across the block, so a jump in volume (muting, say) doesn't click.

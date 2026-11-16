@@ -26,6 +26,8 @@ object Player {
     @Volatile var positionMs = 0L; private set
     /** Something to tell the person, such as a song that wouldn't play. */
     var problem by mutableStateOf<String?>(null)
+    /** The playlist, genre or library the songs were chosen from, for the player to show; null for one song on its own. */
+    var from by mutableStateOf<String?>(null); private set
     /** Goes up each time something new is played, so a song that's slow to arrive can tell it's no longer wanted. */
     @Volatile var plays = 0; private set
 
@@ -47,9 +49,10 @@ object Player {
         thread(name = "Kiku audio", isDaemon = true, priority = Thread.MAX_PRIORITY) { run() }
     }
 
-    fun play(songs: List<Song>, start: Int, shuffled: Boolean = false) {
+    fun play(songs: List<Song>, start: Int, shuffled: Boolean = false, from: String? = null) {
         if (songs.isEmpty()) return
         synchronized(lock) {
+            this.from = from
             queue = songs
             shuffle = shuffled
             val first = if (shuffled) songs.indices.random() else start.coerceIn(songs.indices)

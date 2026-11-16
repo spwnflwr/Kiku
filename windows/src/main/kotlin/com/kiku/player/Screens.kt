@@ -1,6 +1,19 @@
 package com.kiku.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -31,7 +44,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.CallToAction
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -163,8 +176,8 @@ object AppUi {
     var toTop by mutableIntStateOf(0)
     /** The main window, so Windows' own dialogs can sit on top of it. */
     var windowHandle: Long? = null
-    /** Swaps the window for the mini player; set by whoever owns the windows. */
-    var miniPlayer: () -> Unit = {}
+    /** Swaps the window for the player in the taskbar; set by whoever owns the windows. */
+    var toTaskbar: () -> Unit = {}
 
     /** Opens a page; asking for the one already open scrolls it back to the top instead. */
     fun open(next: Page) {
@@ -308,7 +321,7 @@ private fun LibraryPage(songs: List<Song>?, name: String, bottom: Dp) {
         }
     }
     SongListPage(
-        songs.orEmpty(), songs == null, null, bottom,
+        songs.orEmpty(), songs == null, null, "Your Library", bottom,
         emptyText = "No music found yet.\nKiku looks in your Music folder. You can add more folders in Settings.",
     ) {
         item {
@@ -411,13 +424,14 @@ private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
     val songs = songsIn(playlist, all)
     val mine = id != LIKED_ID
     SongListPage(
-        songs, false, playlist, bottom,
+        songs, false, playlist, playlist.name, bottom,
         emptyText = if (id == LIKED_ID) "Songs you like show up here.\nTap the heart in the player to like one." else "This playlist is empty.\nAdd some songs to fill it.",
-    ) {
+    ) { shown ->
         item {
             CollectionHeader("PLAYLIST", playlist.name, songs, playlist, onEdit = if (mine) ({ editing = true }) else null) {
-                PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(songs, 0) }
-                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(songs, 0, shuffled = true) }
+                // As the list shows them, sorted or searched, so the first song heard is the top row.
+                PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = playlist.name) }
+                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = playlist.name) }
                 if (mine) GlassPill("Add songs", Icons.Rounded.Add) { picking = true }
                 RoundButton(Icons.Rounded.Share, "Share this playlist", 44) {
                     clipboard.setText(AnnotatedString(shareText(playlist, songs)))
@@ -456,11 +470,11 @@ private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
 @Composable
 private fun GenrePage(genre: String, all: List<Song>, bottom: Dp) {
     val songs = all.filter { it.genre.ifEmpty { NO_GENRE }.equals(genre, ignoreCase = true) }
-    SongListPage(songs, false, null, bottom, emptyText = "No songs left in this genre.") {
+    SongListPage(songs, false, null, genre, bottom, emptyText = "No songs left in this genre.") { shown ->
         item {
             CollectionHeader("GENRE", genre, songs, null, null) {
-                PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(songs, 0) }
-                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(songs, 0, shuffled = true) }
+                PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = genre) }
+                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = genre) }
             }
         }
     }
@@ -504,9 +518,11 @@ private fun SongListPage(
     songs: List<Song>,
     loading: Boolean,
     playlist: Playlist?,
+    /** What the player says it's playing from. */
+    from: String,
     bottom: Dp,
     emptyText: String,
-    header: LazyListScope.() -> Unit,
+    header: LazyListScope.(shown: List<Song>) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
@@ -531,13 +547,13 @@ private fun SongListPage(
     Box(Modifier.fillMaxSize()) {
         ScrollsToTop(list)
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
-            header()
+            header(shown)
             item {
                 Row(Modifier.padding(horizontal = 28.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (playlist == null) {
-                        PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { if (shown.isNotEmpty()) Player.play(shown, 0) }
+                        PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = from) }
                         Spacer(Modifier.width(10.dp))
-                        GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true) }
+                        GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = from) }
                         Spacer(Modifier.width(14.dp))
                     }
                     SearchField(query, "Search songs, artists, albums", Modifier.width(320.dp)) { query = it }
@@ -567,7 +583,7 @@ private fun SongListPage(
                             song, i + 1, if (byDate) formatDate(song.dateAdded) else formatTime(song.durationMs), playlist,
                             selected = selected == song.path,
                             onSelect = { selected = song.path },
-                        ) { Player.play(shown, i) }
+                        ) { Player.play(shown, i, from = from) }
                     }
                 }
             }
@@ -743,25 +759,64 @@ private fun DeleteDialog(song: Song) {
     }
 }
 
+/** Adding one song to playlists: each playlist with its cover, ticked once the song is in it. */
 @Composable
 private fun AddToPlaylistDialog(song: Song) {
     var creating by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = { AppUi.songToFile = null }) {
-        Column(Modifier.width(360.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).padding(vertical = 18.dp)) {
-            Text("Add to playlist", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 22.dp, bottom = 8.dp))
-            MenuLine(Icons.Rounded.Add, "New playlist", Accent) { creating = true }
-            val lists = rememberLazyListState()
-            Box(Modifier.heightIn(max = 360.dp)) {
-                LazyColumn(state = lists) {
-                    items(UserLibrary.playlists.filter { it.id != LIKED_ID }, key = { it.id }) { playlist ->
-                        val added = song.path in playlist.songPaths
-                        MenuLine(if (added) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.QueueMusic, playlist.name, if (added) Accent else Color.White) {
-                            UserLibrary.toggleSong(playlist.id, song.path)
+    val art = rememberArt(song, 160)
+    val all = MusicLibrary.songs.orEmpty()
+    val playlists = UserLibrary.playlists.filter { it.id != LIKED_ID }
+    fun close() {
+        AppUi.songToFile = null
+    }
+    Dialog(onDismissRequest = ::close) {
+        PlaylistSheet(art?.color ?: DefaultArtColor, 440.dp) {
+            SheetHeader("ADD TO PLAYLIST", song.title, song.artist, ::close) { ArtImage(art, Modifier.fillMaxSize()) }
+            SheetRow("Make a new playlist with this song", onClick = { creating = true }) {
+                Box(
+                    Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(Accent, Color(0xFF0E9F6E)))),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Add, null, Modifier.size(28.dp), tint = Color.Black) }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("New playlist", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Starts with this song", fontSize = 12.sp, color = Subtle)
+                }
+            }
+            if (playlists.isEmpty()) {
+                Text(
+                    "No playlists yet. Make the first one above.",
+                    fontSize = 13.sp, color = Subtle, modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
+                )
+            } else {
+                Text(
+                    "YOUR PLAYLISTS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Subtle,
+                    modifier = Modifier.padding(start = 22.dp, top = 12.dp, bottom = 4.dp),
+                )
+                val lists = rememberLazyListState()
+                Box(Modifier.heightIn(max = 340.dp)) {
+                    LazyColumn(state = lists) {
+                        items(playlists, key = { it.id }) { playlist ->
+                            val added = song.path in playlist.songPaths
+                            val songs = songsIn(playlist, all)
+                            SheetRow(if (added) "Take it out of ${playlist.name}" else "Add it to ${playlist.name}", onClick = { UserLibrary.toggleSong(playlist.id, song.path) }) {
+                                PlaylistCover(songs, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)), playlist)
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(playlist.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        if (added) "Added · ${songCount(songs.size)}" else songCount(songs.size),
+                                        fontSize = 12.sp, color = if (added) Accent else Subtle, maxLines = 1,
+                                    )
+                                }
+                                AddedMark(added)
+                            }
                         }
                     }
+                    Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(lists), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) } // as tall as the list, not the dialog's limit
                 }
-                Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(lists), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) } // as tall as the list, not the dialog's limit
             }
+            SheetFooter("Saved as you tap") { PillButton("Done", Icons.Rounded.Check, Accent, Color.Black, onClick = ::close) }
         }
     }
     if (creating) PlaylistDialog("New playlist", "Create", null, listOf(song), onDismiss = { creating = false }) { name, description, cover ->
@@ -772,19 +827,85 @@ private fun AddToPlaylistDialog(song: Song) {
     }
 }
 
+/** The card every playlist dialog sits on: the colour of its music washing down into the dark. */
 @Composable
-private fun MenuLine(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+private fun PlaylistSheet(tint: Color, width: Dp, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    val wash by animateColorAsState(tint.darken(0.45f), tween(500), label = "wash")
+    Column(
+        modifier.width(width).shadow(30.dp, shape).clip(shape)
+            .background(Brush.verticalGradient(0f to wash, 0.6f to SheetBg))
+            .border(1.dp, Color.White.copy(alpha = 0.1f), shape),
+        content = content,
+    )
+}
+
+/** The top of a playlist dialog: a picture, what the dialog does, what it's about, and a close button. */
+@Composable
+private fun SheetHeader(caption: String, title: String, detail: String?, onClose: () -> Unit, picture: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 16.dp, top = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(60.dp).shadow(14.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))) { picture() }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(caption, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Color.White.copy(alpha = 0.6f))
+            Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, fontSize = 13.sp, color = Color.White.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        RoundButton(Icons.Rounded.Close, "Close", 36, onClick = onClose)
+    }
+}
+
+/** A row to click in a playlist dialog, lit up under the pointer. */
+@Composable
+private fun SheetRow(label: String, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Row(
-        Modifier.fillMaxWidth().background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
-            .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (hovered) Color.White.copy(alpha = 0.07f) else Color.Transparent)
+            .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/** The bottom of a playlist dialog: a quiet [note] and its buttons. */
+@Composable
+private fun SheetFooter(note: String, buttons: @Composable RowScope.() -> Unit) {
+    HorizontalDivider(Modifier.padding(top = 10.dp), color = Color.White.copy(alpha = 0.07f))
+    Row(
+        Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, top = 14.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = tint)
-        Spacer(Modifier.width(16.dp))
-        Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(note, fontSize = 12.sp, color = Subtle, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        buttons()
+    }
+}
+
+/** A tick in a green circle once [added], a plus in glass before, with a small pop when it changes. */
+@Composable
+private fun AddedMark(added: Boolean) {
+    val on by animateFloatAsState(if (added) 1f else 0f, tween(180), label = "added")
+    val pop = remember { Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(added) {
+        if (first) {
+            first = false
+        } else if (!Motion.calm) {
+            pop.snapTo(0.7f)
+            pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 500f))
+        }
+    }
+    Box(
+        Modifier.size(30.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(CircleShape)
+            .background(lerp(Color.White.copy(alpha = 0.08f), Accent, on))
+            .border(1.dp, Color.White.copy(alpha = 0.2f * (1 - on)), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(if (added) Icons.Rounded.Check else Icons.Rounded.Add, null, Modifier.size(18.dp), tint = lerp(Color.White, Color.Black, on))
     }
 }
 
@@ -828,14 +949,28 @@ internal fun PlaylistDialog(
     }
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
+    val picture = rememberCover(Playlist("", "", emptyList(), cover = cover), 120)
+    val first = rememberArt(songs.firstOrNull(), 120)
+    val naming = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { naming.requestFocus() } }
+    fun done() {
+        if (name.isBlank()) return
+        if (start != null && start.cover != cover) Covers.delete(start.cover) // the picture it had before
+        onDone(name.trim(), description.trim(), cover)
+    }
     Dialog(onDismissRequest = ::cancel) {
-        Column(Modifier.width(620.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).padding(26.dp)) {
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(18.dp))
-            Row {
+        PlaylistSheet((picture ?: first)?.color ?: DefaultArtColor, 660.dp) {
+            Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 16.dp, top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("PLAYLIST", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Color.White.copy(alpha = 0.6f))
+                    Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                }
+                RoundButton(Icons.Rounded.Close, "Close without saving", 36, onClick = ::cancel)
+            }
+            Row(Modifier.padding(horizontal = 26.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
-                        Modifier.size(180.dp).shadow(18.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).hoverable(hover).bounceClick(::choose)
+                        Modifier.size(190.dp).shadow(22.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).hoverable(hover).bounceClick(::choose)
                             .semantics { contentDescription = if (cover.isEmpty()) "Choose a picture" else "Change the picture" },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -843,7 +978,8 @@ internal fun PlaylistDialog(
                         if (importing) CircularProgressIndicator(Modifier.size(36.dp), color = Color.White, strokeWidth = 3.dp)
                         androidx.compose.animation.AnimatedVisibility(hovered || (cover.isEmpty() && songs.isEmpty()), enter = fadeIn(), exit = fadeOut()) {
                             Column(
-                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)),
+                                // Lighter over the empty tile, so it still reads as a picture waiting to be chosen.
+                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (cover.isEmpty() && songs.isEmpty()) 0.2f else 0.5f)),
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
@@ -853,43 +989,92 @@ internal fun PlaylistDialog(
                             }
                         }
                     }
-                    if (cover.isNotEmpty()) TextButton({ useCover("") }) { Text("Remove picture", color = DangerText) }
-                }
-                Spacer(Modifier.width(22.dp))
-                Column(Modifier.weight(1f)) {
-                    GlassField(name, "Playlist name", Modifier.height(48.dp), singleLine = true) { name = it.take(60) }
                     Spacer(Modifier.height(12.dp))
-                    GlassField(description, "Add a description (optional)", Modifier.height(120.dp), singleLine = false) { description = it.take(300) }
+                    if (cover.isNotEmpty()) {
+                        SmallGlassButton(Icons.Rounded.Delete, "Remove picture") { useCover("") }
+                    } else {
+                        Text(if (songs.isEmpty()) "Or its songs will make one" else "Made from its songs", fontSize = 12.sp, color = Subtle)
+                    }
+                }
+                Spacer(Modifier.width(24.dp))
+                Column(Modifier.weight(1f)) {
+                    FieldLabel("Name", "${name.length}/60")
+                    GlassField(name, "My playlist", Modifier.height(54.dp), singleLine = true, big = true, focus = naming, onSubmit = ::done) { name = it.take(60) }
+                    Spacer(Modifier.height(16.dp))
+                    FieldLabel("Description", "${description.length}/300")
+                    GlassField(description, "A mood, a trip, a workout", Modifier.height(104.dp), singleLine = false) { description = it.take(300) }
                     problem?.let { Text(it, color = DangerText, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp)) }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TextButton(::cancel) { Text("Cancel") }
-                TextButton({
-                    if (name.isNotBlank()) {
-                        if (start != null && start.cover != cover) Covers.delete(start.cover) // the picture it had before
-                        onDone(name.trim(), description.trim(), cover)
-                    }
-                }) { Text(confirm, color = if (name.isBlank()) Subtle else Accent, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(10.dp))
+            SheetFooter(if (name.isBlank()) "Give it a name first" else "") {
+                GlassPill("Cancel", Icons.Rounded.Close, onClick = ::cancel)
+                PillButton(confirm, Icons.Rounded.Check, if (name.isBlank()) Accent.copy(alpha = 0.35f) else Accent, Color.Black, onClick = ::done)
             }
         }
     }
 }
 
+/** What a text box is for, with how much of it is used on the right. */
+@Composable
+private fun FieldLabel(label: String, used: String) {
+    Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 6.dp)) {
+        Text(
+            label.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp,
+            color = Color.White.copy(alpha = 0.6f), modifier = Modifier.weight(1f),
+        )
+        Text(used, fontSize = 11.sp, color = Subtle)
+    }
+}
+
+/** A small glass button with an icon and a few words, in red for taking something away. */
+@Composable
+private fun SmallGlassButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.bounceClick(onClick).height(32.dp).liquidGlass(RoundedCornerShape(10.dp)).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = DangerText)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = DangerText)
+    }
+}
+
 /** A text box in glass, showing [placeholder] while it's empty. */
 @Composable
-private fun GlassField(value: String, placeholder: String, modifier: Modifier, singleLine: Boolean, onChange: (String) -> Unit) {
+private fun GlassField(
+    value: String,
+    placeholder: String,
+    modifier: Modifier,
+    singleLine: Boolean,
+    big: Boolean = false,
+    focus: FocusRequester? = null,
+    onSubmit: (() -> Unit)? = null,
+    onChange: (String) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val ring by animateColorAsState(if (focused) Accent.copy(alpha = 0.8f) else Color.Transparent, tween(160), label = "ring")
+    val size = if (big) 20.sp else 15.sp
+    val weight = if (big) FontWeight.SemiBold else FontWeight.Normal
     Box(
-        modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = if (singleLine) 0.dp else 12.dp),
+        modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(14.dp)).border(1.5.dp, ring, RoundedCornerShape(14.dp))
+            .padding(horizontal = 16.dp, vertical = if (singleLine) 0.dp else 12.dp),
         contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
     ) {
-        if (value.isEmpty()) Text(placeholder, color = Subtle, fontSize = 15.sp)
+        if (value.isEmpty()) Text(placeholder, color = Subtle, fontSize = size, fontWeight = weight)
         BasicTextField(
             value, onChange,
             singleLine = singleLine,
-            textStyle = TextStyle(color = Color.White, fontSize = 15.sp, lineHeight = 21.sp),
+            textStyle = TextStyle(color = Color.White, fontSize = size, lineHeight = if (big) 26.sp else 21.sp, fontWeight = weight),
             cursorBrush = SolidColor(Accent),
-            modifier = if (singleLine) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+            modifier = (if (singleLine) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+                .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                .onFocusChanged { focused = it.isFocused }
+                .onPreviewKeyEvent {
+                    val enter = onSubmit != null && it.type == KeyEventType.KeyDown && it.key == Key.Enter
+                    if (enter) onSubmit?.invoke()
+                    enter
+                },
         )
     }
 }
@@ -903,41 +1088,58 @@ private fun pickPicture(): File? {
     return dialog.files.firstOrNull()
 }
 
+/** Adding songs to an open playlist: search the library and tick songs in or out. */
 @Composable
-private fun SongPickerDialog(playlist: Playlist, all: List<Song>, onClose: () -> Unit) {
+internal fun SongPickerDialog(playlist: Playlist, all: List<Song>, onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val current = UserLibrary.playlists.firstOrNull { it.id == playlist.id } ?: playlist
+    val before = remember { current.songPaths.toSet() }
+    val inList = songsIn(current, all)
     val shown = remember(all, query) {
         sortSongs(all.filter { s -> query.isBlank() || listOf(s.title, s.artist, s.album).any { it.contains(query.trim(), ignoreCase = true) } }, SortOrder.TitleAz)
     }
+    val picture = rememberCover(current, 120)
+    val first = rememberArt(inList.firstOrNull(), 120)
+    val addedNow = current.songPaths.count { it !in before }
     Dialog(onDismissRequest = onClose) {
-        Column(Modifier.width(520.dp).heightIn(max = 640.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).padding(vertical = 18.dp)) {
-            Row(Modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Add songs to ${playlist.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton(onClose) { Text("Done", color = Accent, fontWeight = FontWeight.Bold) }
+        PlaylistSheet((picture ?: first)?.color ?: DefaultArtColor, 580.dp, Modifier.heightIn(max = 700.dp)) {
+            SheetHeader("ADD SONGS TO", current.name, "${songCount(inList.size)} · ${totalLength(inList)}", onClose) {
+                PlaylistCover(inList, Modifier.fillMaxSize(), current)
             }
-            SearchField(query, "Find a song", Modifier.padding(horizontal = 22.dp, vertical = 10.dp).fillMaxWidth()) { query = it }
+            SearchField(query, "Find a song, artist or album", Modifier.padding(start = 22.dp, end = 22.dp, bottom = 10.dp).fillMaxWidth()) { query = it }
+            if (shown.isEmpty()) {
+                Text(
+                    if (all.isEmpty()) "Your library is empty. Add some music first." else "No songs match \u201c${query.trim()}\u201d.",
+                    fontSize = 13.sp, color = Subtle, modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
+                )
+            }
             val picks = rememberLazyListState()
-            Box {
+            Box(Modifier.weight(1f, fill = false)) {
                 LazyColumn(state = picks) {
                     items(shown, key = { it.path }) { song ->
                         val added = song.path in current.songPaths
-                        Row(
-                            Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand).clickable { UserLibrary.toggleSong(playlist.id, song.path) }
-                                .padding(horizontal = 22.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ArtImage(rememberArt(song, 120), Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)))
+                        SheetRow(if (added) "Take ${song.title} out" else "Add ${song.title}", onClick = { UserLibrary.toggleSong(playlist.id, song.path) }) {
+                            ArtImage(rememberArt(song, 120), Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(song.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(song.artist, fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    song.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (added) Accent else Color.White,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "),
+                                    fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            Icon(if (added) Icons.Rounded.CheckCircle else Icons.Rounded.Add, if (added) "In this playlist" else "Add to this playlist", tint = if (added) Accent else Subtle)
+                            Text(formatTime(song.durationMs), fontSize = 12.sp, color = Subtle, modifier = Modifier.padding(horizontal = 12.dp))
+                            AddedMark(added)
                         }
                     }
                 }
                 Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(picks), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) } // as tall as the list, not the dialog's limit
+            }
+            SheetFooter(if (addedNow > 0) "Added ${songCount(addedNow)}" else "Tap a song to add it") {
+                PillButton("Done", Icons.Rounded.Check, Accent, Color.Black, onClick = onClose)
             }
         }
     }
@@ -953,7 +1155,6 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
     var licences by remember { mutableStateOf(false) }
     var erasing by remember { mutableStateOf(false) }
     var closeToTray by remember { mutableStateOf(Store.closeToTray) }
-    var miniOnClose by remember { mutableStateOf(Store.miniOnClose) }
     val scope = rememberCoroutineScope()
     fun close() {
         AppUi.showSettings = false
@@ -1006,9 +1207,9 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                         AppUi.notice = "Looking for new music"
                     }
                 }
-                SettingsGroup("When you close Kiku") {
+                SettingsGroup("While music plays") {
                     ToggleLine(
-                        Icons.Rounded.Schedule, "Keep playing",
+                        Icons.Rounded.Schedule, "Keep playing when closed",
                         if (closeToTray) "The music carries on, and Kiku waits in the tray by the clock" else "Closing the window quits Kiku",
                         closeToTray,
                     ) { on ->
@@ -1018,15 +1219,10 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                     }
                     SettingsDivider()
                     ToggleLine(
-                        Icons.Rounded.PictureInPictureAlt, "Show the mini player",
-                        if (closeToTray) "A small player stays on top of other windows while music plays" else "Turn on Keep playing first",
-                        miniOnClose && closeToTray,
-                        enabled = closeToTray,
-                    ) { on ->
-                        miniOnClose = on
-                        Store.miniOnClose = on
-                        Store.save()
-                    }
+                        Icons.Rounded.CallToAction, "Player in the taskbar",
+                        "The song, play and skip, beside the clock. Click the song for the rest",
+                        TaskbarUi.enabled,
+                    ) { on -> TaskbarUi.switch(on) }
                 }
                 Soulseek.account?.let { account ->
                     SettingsGroup("Shared music") {

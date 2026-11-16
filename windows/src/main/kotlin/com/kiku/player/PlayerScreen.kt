@@ -1,5 +1,16 @@
 package com.kiku.player
 
+import androidx.compose.material.icons.rounded.MovieFilter
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.PI
+import kotlin.math.sin
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -61,7 +72,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.CallToAction
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.TooltipPlacement
@@ -140,7 +151,7 @@ internal fun rememberPosition(): State<Long> = produceState(Player.positionMs) {
 
 @Composable
 fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
-    var showSound by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
     val position = rememberPosition()
     Box(
         Modifier.padding(12.dp).fillMaxWidth().height(80.dp)
@@ -167,14 +178,14 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 VolumeControl()
                 Spacer(Modifier.width(4.dp))
-                IconLabel(Icons.Rounded.Equalizer, "Sound") { showSound = true }
-                IconLabel(Icons.Rounded.PictureInPictureAlt, "Mini player") { AppUi.miniPlayer() }
+                IconLabel(Icons.Rounded.Equalizer, "Equalizer") { showEqualizer = true }
+                IconLabel(Icons.Rounded.CallToAction, "Play from the taskbar") { AppUi.toTaskbar() }
                 Spacer(Modifier.width(2.dp))
                 IconLabel(Icons.Rounded.KeyboardArrowUp, "Open the player") { AppUi.showPlayer = true }
             }
         }
     }
-    if (showSound) SoundDialog { showSound = false }
+    if (showEqualizer) EqualizerDialog { showEqualizer = false }
 }
 
 /** Whether icon buttons say what they do when the pointer rests on them. Off in small windows, which would cut the hint off. */
@@ -231,12 +242,12 @@ internal fun Controls(compact: Boolean) {
 
 // ---------- The full player ----------
 
-private enum class PlayerView { Cover, Visual }
+private enum class PlayerView { Cover, Canvas, Visual }
 
 @Composable
 fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
     var stage by remember { mutableStateOf(PlayerView.Cover) }
-    var showSound by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
     val position = rememberPosition()
     val glass = remember { HazeState() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) { // nothing reaches the library underneath
@@ -249,7 +260,10 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                 RoundButton(Icons.Rounded.KeyboardArrowDown, "Close player", 44, glass = glass) { AppUi.showPlayer = false }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("PLAYING FROM", fontSize = 11.sp, letterSpacing = 1.6.sp, color = Color.White.copy(0.7f))
-                    Text(song.online?.source ?: if (song.arriving != null) "Online" else "Your Library", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        Player.from ?: song.online?.source ?: if (song.arriving != null) "Online" else "Your Library",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Heart(song, 24)
             }
@@ -259,6 +273,9 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                     AnimatedContent(stage, transitionSpec = { (fadeIn(tween(400, 90)) + scaleIn(tween(450), 0.96f)) togetherWith fadeOut(tween(200)) }, label = "stage") { shown ->
                         when (shown) {
                             PlayerView.Visual -> VisualizerStage(art, color, Player.isPlaying, Modifier.size(side))
+                            PlayerView.Canvas -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+                                CoverCanvas(art, Modifier.fillMaxSize(0.9f))
+                            }
                             PlayerView.Cover -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
                                 val scale by animateFloatAsState(if (Player.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
                                 if (!Motion.calm) Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
@@ -296,6 +313,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
             Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StageChip("Cover", Icons.Rounded.Album, stage == PlayerView.Cover, glass) { stage = PlayerView.Cover }
+                    StageChip("Canvas", Icons.Rounded.MovieFilter, stage == PlayerView.Canvas, glass) { stage = PlayerView.Canvas }
                     StageChip("Visual", Icons.Rounded.GraphicEq, stage == PlayerView.Visual, glass) { stage = PlayerView.Visual }
                 }
                 Row(
@@ -304,18 +322,66 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                 Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
                     VolumeControl()
                     Spacer(Modifier.width(10.dp))
-                    GlassPill("Sound", Icons.Rounded.Equalizer, state = glass) { showSound = true }
+                    GlassPill("Equalizer", Icons.Rounded.Equalizer, state = glass) { showEqualizer = true }
                 }
             }
         }
     }
-    if (showSound) SoundDialog { showSound = false }
+    if (showEqualizer) EqualizerDialog { showEqualizer = false }
 }
 
 @Composable
 private fun StageChip(label: String, icon: ImageVector, selected: Boolean, glass: HazeState, onClick: () -> Unit) {
     if (selected) PillButton(label, icon, Color.White, Color.Black, onClick = onClick) else GlassPill(label, icon, state = glass, onClick = onClick)
 }
+
+/**
+ * The cover as a short film on a loop, like the moving pictures some apps show behind a song: the picture drifts and
+ * turns slowly, leans in on the beat, and light passes over it now and then. Every movement repeats exactly every
+ * [CANVAS_LOOP_MS], so the loop never jumps. It's the song's own cover, so it works offline and for every song.
+ */
+@Composable
+internal fun CoverCanvas(art: Art?, modifier: Modifier) {
+    val shape = RoundedCornerShape(18.dp)
+    if (art == null) return ArtImage(null, modifier.shadow(30.dp, shape).clip(shape), live = true)
+    val loop = if (Motion.calm) null else rememberInfiniteTransition(label = "canvas").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(CANVAS_LOOP_MS, easing = LinearEasing)), label = "canvasLoop",
+    )
+    val glow = art.palette.getOrElse(1) { art.color }
+    Canvas(modifier.shadow(30.dp, shape).clip(shape)) {
+        val at = loop?.value ?: 0f
+        val turn = (2 * PI * at).toFloat()
+        val beat = if (Motion.calm) 0f else Spectrum.bass()
+        // A crop of the middle of the picture, as wide as the stage, so the drift never shows an edge.
+        val image = art.image
+        val side = minOf(image.width, image.height)
+        val src = IntSize(side, side)
+        val srcAt = IntOffset((image.width - side) / 2, (image.height - side) / 2)
+        val zoom = 1.32f + 0.07f * sin(turn) + 0.06f * beat
+        withTransform({
+            translate(size.width * 0.06f * sin(turn), size.height * 0.05f * sin(2 * turn))
+            rotate(2.2f * sin(turn + 1f))
+            scale(zoom, zoom)
+        }) {
+            drawImage(image, srcAt, src, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        }
+        // The cover's second colour, glowing up from below with the bass.
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, glow.copy(alpha = 0.18f + 0.35f * beat)), startY = size.height * 0.45f))
+        // Light passes over in the first third of each loop, and is off the picture when the loop starts again.
+        if (at < 0.33f) {
+            val x = -0.5f * size.width + 2f * size.width * (at / 0.33f)
+            drawRect(
+                Brush.linearGradient(
+                    listOf(Color.Transparent, Color.White.copy(alpha = 0.13f), Color.Transparent),
+                    start = Offset(x - size.width * 0.25f, 0f), end = Offset(x + size.width * 0.25f, size.height),
+                ),
+            )
+        }
+        drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.4f)), center, size.maxDimension * 0.72f))
+    }
+}
+
+private const val CANVAS_LOOP_MS = 16_000
 
 @Composable
 private fun TitleText(song: Song) {
@@ -329,7 +395,12 @@ private fun TitleText(song: Song) {
             )
             if (song.lossless) {
                 Spacer(Modifier.width(10.dp))
-                Text("Lossless", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.liquidGlass(RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+                // A fixed height and a line as tall as the letters, so the word sits in the middle of its pill.
+                Row(Modifier.height(24.dp).liquidGlass(RoundedCornerShape(8.dp)).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.GraphicEq, null, Modifier.size(13.dp), tint = Color.White.copy(alpha = 0.85f))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Lossless", fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp)
+                }
             }
         }
         // Creative Commons music asks to be credited where it plays, so its source and licence show; a station shows where it's from.
@@ -487,17 +558,26 @@ internal fun SeekBar(position: State<Long>, duration: Long, compact: Boolean, ac
 private fun hzLabel(hz: Float) = if (hz < 1000) "${hz.toInt()}" else "%.1f".format(hz / 1000f).removeSuffix(".0") + "k"
 
 /** Equalizer and loudness boost, with the live spectrum moving behind the band sliders. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SoundDialog(onClose: () -> Unit) {
+internal fun EqualizerDialog(onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {
-        Column(Modifier.width(560.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).padding(26.dp)) {
-            Text("Equalizer", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(Eq.presets) { index, (name, _) -> GlassChip(name, index == Eq.activePreset) { Eq.usePreset(index) } }
+        Column(Modifier.width(760.dp).heightIn(max = 760.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).verticalScroll(rememberScrollState()).padding(horizontal = 26.dp, vertical = 22.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Equalizer", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                RoundButton(Icons.Rounded.Close, "Close the equalizer", 36, onClick = onClose)
             }
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth().height(200.dp)) {
+            // Every preset in view at once, in two kinds, rather than a row that hides most of them past its edge.
+            listOf("GENRES" to true, "TONE" to false).forEach { (heading, genres) ->
+                Text(heading, fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = Subtle, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Eq.presets.forEachIndexed { index, preset ->
+                        if (preset.genre == genres) GlassChip(preset.name, index == Eq.activePreset) { Eq.usePreset(index) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth().height(160.dp)) {
                 SpectrumBars(Modifier.matchParentSize(), bars = SPECTRUM_BANDS, brush = SolidColor(Color.White.copy(alpha = 0.07f)))
                 Row(Modifier.fillMaxSize()) {
                     val range = Eq.MAX_LEVEL - Eq.MIN_LEVEL
@@ -514,7 +594,7 @@ private fun SoundDialog(onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 Eq.bandsHz.forEach { hz -> Text(hzLabel(hz), fontSize = 12.sp, color = Subtle, textAlign = TextAlign.Center, modifier = Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Loudness boost", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
@@ -526,9 +606,8 @@ private fun SoundDialog(onClose: () -> Unit) {
                 "Going above 100% can distort the sound, and long listening at high volume can damage your hearing. It goes back to 100% each time Kiku starts.",
                 fontSize = 12.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.6f),
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClose) { Text("Done", color = Accent, fontWeight = FontWeight.Bold) }
-            }
+            Spacer(Modifier.height(12.dp))
+            PillButton("Done", Icons.Rounded.Check, Accent, Color.Black, Modifier.align(Alignment.End), onClose)
         }
     }
 }
