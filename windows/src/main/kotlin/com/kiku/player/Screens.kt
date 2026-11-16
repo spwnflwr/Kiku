@@ -28,6 +28,10 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -159,6 +163,8 @@ object AppUi {
     var toTop by mutableIntStateOf(0)
     /** The main window, so Windows' own dialogs can sit on top of it. */
     var windowHandle: Long? = null
+    /** Swaps the window for the mini player; set by whoever owns the windows. */
+    var miniPlayer: () -> Unit = {}
 
     /** Opens a page; asking for the one already open scrolls it back to the top instead. */
     fun open(next: Page) {
@@ -179,7 +185,8 @@ fun MainScreen(name: String, onRename: () -> Unit) {
     val glass = remember { HazeState() }
     LaunchedEffect(Unit) { MusicLibrary.reload() }
     LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) }
-    LaunchedEffect(current?.path) { current?.let { fetchLyrics(it) } } // saved even if the lyrics never open
+    // Saved even if the lyrics never open. A station has none to look up.
+    LaunchedEffect(current?.path) { current?.takeUnless { it.online?.live == true }?.let { fetchLyrics(it) } }
     LaunchedEffect(Player.problem) { Player.problem?.let { AppUi.notice = it } }
     LaunchedEffect(AppUi.notice) {
         if (AppUi.notice != null) {
@@ -615,7 +622,7 @@ internal fun BoxScope.BackToTop(list: LazyListState, bottom: Dp) {
 }
 
 // A paused song's row still shows which one it is, without looking like a glitch.
-private val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
+internal val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -946,73 +953,108 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
     var licences by remember { mutableStateOf(false) }
     var erasing by remember { mutableStateOf(false) }
     var closeToTray by remember { mutableStateOf(Store.closeToTray) }
+    var miniOnClose by remember { mutableStateOf(Store.miniOnClose) }
     val scope = rememberCoroutineScope()
     fun close() {
         AppUi.showSettings = false
     }
     Dialog(onDismissRequest = ::close) {
-        Column(Modifier.width(520.dp).heightIn(max = 680.dp).clip(RoundedCornerShape(24.dp)).background(SheetBg).verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
-            Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 22.dp, bottom = 8.dp))
-            MenuLine(Icons.Rounded.Person, "Your name: $name") {
-                close()
-                onRename()
+        // Apple's grouped settings: each kind of setting in a card of its own under a quiet heading.
+        Column(Modifier.width(560.dp).heightIn(max = 720.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg)) {
+            Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 16.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.weight(1f))
+                RoundButton(Icons.Rounded.Close, "Close settings", 36) { close() }
             }
-            Text("MUSIC FOLDERS", fontSize = 11.sp, letterSpacing = 1.2.sp, color = Subtle, modifier = Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp))
-            Text(Folders.music.path, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
-            folders.forEach { folder ->
-                Row(Modifier.padding(horizontal = 22.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(folder, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton({
-                        folders = folders - folder
-                        Store.folders = folders
-                        Store.save()
-                        MusicLibrary.reload()
-                    }) { Text("Remove", color = DangerText) }
-                }
-            }
-            MenuLine(Icons.Rounded.Add, "Add a music folder", Accent) {
-                scope.launch {
-                    val path = pickFolder("Choose a folder with music in it", Folders.music, AppUi.windowHandle)?.absolutePath ?: return@launch
-                    if (path !in folders) {
-                        folders = folders + path
-                        Store.folders = folders
-                        Store.save()
-                        MusicLibrary.reload()
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+                SettingsGroup(null) {
+                    SettingsRow(Icons.Rounded.Person, "Your name", name, chevron = true) {
+                        close()
+                        onRename()
                     }
                 }
+                SettingsGroup("Music folders") {
+                    SettingsRow(Icons.Rounded.LibraryMusic, Folders.music.path, "Your Music folder, always included")
+                    folders.forEach { folder ->
+                        SettingsDivider()
+                        SettingsRow(
+                            Icons.Rounded.FolderOpen, folder,
+                            trailing = {
+                                IconLabel(Icons.Rounded.RemoveCircleOutline, "Stop playing music from this folder", DangerText) {
+                                    folders = folders - folder
+                                    Store.folders = folders
+                                    Store.save()
+                                    MusicLibrary.reload()
+                                }
+                            },
+                        )
+                    }
+                    SettingsDivider()
+                    SettingsRow(Icons.Rounded.Add, "Add a music folder", tint = Accent) {
+                        scope.launch {
+                            val path = pickFolder("Choose a folder with music in it", Folders.music, AppUi.windowHandle)?.absolutePath ?: return@launch
+                            if (path !in folders) {
+                                folders = folders + path
+                                Store.folders = folders
+                                Store.save()
+                                MusicLibrary.reload()
+                            }
+                        }
+                    }
+                    SettingsDivider()
+                    SettingsRow(Icons.Rounded.Refresh, "Look for new music now") {
+                        MusicLibrary.reload()
+                        AppUi.notice = "Looking for new music"
+                    }
+                }
+                SettingsGroup("When you close Kiku") {
+                    ToggleLine(
+                        Icons.Rounded.Schedule, "Keep playing",
+                        if (closeToTray) "The music carries on, and Kiku waits in the tray by the clock" else "Closing the window quits Kiku",
+                        closeToTray,
+                    ) { on ->
+                        closeToTray = on
+                        Store.closeToTray = on
+                        Store.save()
+                    }
+                    SettingsDivider()
+                    ToggleLine(
+                        Icons.Rounded.PictureInPictureAlt, "Show the mini player",
+                        if (closeToTray) "A small player stays on top of other windows while music plays" else "Turn on Keep playing first",
+                        miniOnClose && closeToTray,
+                        enabled = closeToTray,
+                    ) { on ->
+                        miniOnClose = on
+                        Store.miniOnClose = on
+                        Store.save()
+                    }
+                }
+                Soulseek.account?.let { account ->
+                    SettingsGroup("Shared music") {
+                        val sending = Soulseek.sendingNow
+                        ToggleLine(
+                            Icons.Rounded.IosShare, "Share my downloads",
+                            when {
+                                !Soulseek.sharing -> "Let others download the songs Kiku saved for you"
+                                sending != null -> "Sending “$sending” to someone"
+                                else -> "${songCount(Soulseek.sharedCount)} shared, while Kiku is open"
+                            },
+                            Soulseek.sharing,
+                        ) { on -> if (on) askingToShare = true else Soulseek.switchSharing(false) }
+                        SettingsDivider()
+                        SettingsRow(Icons.AutoMirrored.Rounded.Logout, "Sign out", "Signed in as $account") { signingOut = true }
+                    }
+                }
+                SettingsGroup("About") {
+                    SettingsRow(Icons.Rounded.Category, "Terms and privacy", chevron = true) { reading = true }
+                    SettingsDivider()
+                    SettingsRow(Icons.Rounded.Gavel, "Open-source licences", chevron = true) { licences = true }
+                    SettingsDivider()
+                    SettingsRow(Icons.Rounded.Info, "About Kiku", chevron = true) { about = true }
+                }
+                SettingsGroup(null) {
+                    SettingsRow(Icons.Rounded.DeleteForever, "Erase Kiku's data", tint = DangerText) { erasing = true }
+                }
             }
-            MenuLine(Icons.Rounded.Refresh, "Look for new music now") {
-                MusicLibrary.reload()
-                AppUi.notice = "Looking for new music"
-            }
-            Soulseek.account?.let { account ->
-                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.08f))
-                val sending = Soulseek.sendingNow
-                ToggleLine(
-                    Icons.Rounded.IosShare, "Share my downloads",
-                    when {
-                        !Soulseek.sharing -> "Let others download the songs Kiku saved for you"
-                        sending != null -> "Sending “$sending” to someone"
-                        else -> "${songCount(Soulseek.sharedCount)} shared, while Kiku is open"
-                    },
-                    Soulseek.sharing,
-                ) { on -> if (on) askingToShare = true else Soulseek.switchSharing(false) }
-                MenuLine(Icons.AutoMirrored.Rounded.Logout, "Sign out of Online ($account)") { signingOut = true }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.08f))
-            ToggleLine(
-                Icons.Rounded.Schedule, "Keep playing when closed",
-                if (closeToTray) "Closing the window leaves Kiku in the tray by the clock" else "Closing the window quits Kiku",
-                closeToTray,
-            ) { on ->
-                closeToTray = on
-                Store.closeToTray = on
-                Store.save()
-            }
-            MenuLine(Icons.Rounded.Category, "Terms and privacy") { reading = true }
-            MenuLine(Icons.Rounded.Gavel, "Open-source licences") { licences = true }
-            MenuLine(Icons.Rounded.Info, "About Kiku") { about = true }
-            MenuLine(Icons.Rounded.DeleteForever, "Erase Kiku's data", DangerText) { erasing = true }
         }
     }
     if (reading) TermsDialog { reading = false }
@@ -1066,6 +1108,8 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                     "Made by hannya-man\n\n" +
                         "A personal project: free, open source under the MIT License, and offered as is, with no warranty.\n\n" +
                         "Lyrics come from LRCLIB and are saved in Documents\\Kiku\\Lyrics.\n\n" +
+                        "Free songs from Audius and, through Openverse, Jamendo, ccMixter, Wikimedia Commons and Freesound. " +
+                        "Radio stations listed by radio-browser.info.\n\n" +
                         "Plays audio with FFmpeg, used under the LGPL 2.1.",
                     textAlign = TextAlign.Center,
                 )
@@ -1075,19 +1119,75 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
     }
 }
 
+/** One card of settings under its heading. Rows inside are divided by [SettingsDivider]. */
 @Composable
-private fun ToggleLine(icon: ImageVector, label: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SettingsGroup(title: String?, content: @Composable ColumnScope.() -> Unit) {
+    if (title != null) {
+        Text(title.uppercase(), fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = Subtle, modifier = Modifier.padding(start = 34.dp, top = 20.dp, bottom = 7.dp))
+    } else {
+        Spacer(Modifier.height(14.dp))
+    }
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(shape).background(Color.White.copy(alpha = 0.05f)).border(1.dp, Color.White.copy(alpha = 0.06f), shape),
+        content = content,
+    )
+}
+
+/** A hairline between two rows, starting where their words do, as in Apple's lists. */
+@Composable
+private fun SettingsDivider() = HorizontalDivider(Modifier.padding(start = 54.dp), color = Color.White.copy(alpha = 0.07f))
+
+/** A setting that opens something, or shows something when [onClick] is null. */
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    label: String,
+    detail: String? = null,
+    tint: Color = Color.White,
+    chevron: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
     Row(
-        Modifier.fillMaxWidth().pointerHoverIcon(PointerIcon.Hand).clickable { onChange(!checked) }.padding(horizontal = 22.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .then(
+                if (onClick == null) Modifier
+                else Modifier.background(if (hovered) Color.White.copy(alpha = 0.05f) else Color.Transparent).hoverable(hover)
+                    .pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick),
+            )
+            .padding(start = 16.dp, end = if (trailing != null) 6.dp else 14.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null)
+        Icon(icon, null, Modifier.size(22.dp), tint = if (tint == Color.White) Color.White.copy(alpha = 0.85f) else tint)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, fontSize = 12.sp, color = Subtle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        trailing?.invoke()
+        if (chevron) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Subtle)
+    }
+}
+
+@Composable
+private fun ToggleLine(icon: ImageVector, label: String, detail: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand).clickable { onChange(!checked) } else Modifier)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = Color.White.copy(alpha = 0.85f))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text(detail, fontSize = 12.sp, color = Subtle, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Color.Black))
+        Switch(checked, onCheckedChange = null, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Color.Black))
     }
 }
 

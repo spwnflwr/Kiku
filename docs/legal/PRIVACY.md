@@ -1,6 +1,6 @@
 # Privacy notice
 
-Last updated: 16 November 2026
+Last updated: 17 November 2026
 
 Kiku has no servers, no accounts with its maker, no analytics, no tracking and no advertising. Its maker receives nothing about you or your music. The only data that leaves your device is what's listed here, and it goes directly to the services named.
 
@@ -15,7 +15,7 @@ Kiku has no servers, no accounts with its maker, no analytics, no tracking and n
 ## What leaves your device
 
 - Lyrics lookups: a song's title, artist, album and length go to LRCLIB (lrclib.net) the first time it plays.
-- Free songs and radio on the Online page, on Android: what you search for goes to Audius (audius.co), Openverse (openverse.org) and radio-browser.info. What you play comes straight from the site that holds it: Audius, Jamendo, ccMixter, Wikimedia Commons, Freesound or the radio station. Like any website, each of them sees your IP address. To list your country's popular stations, your phone's region setting goes to radio-browser.info, and Kiku tells it when you play a station, as it asks apps to, so its list knows what's popular.
+- Free songs and radio on the Online page, on Android and Windows: what you search for goes to Audius (audius.co), Openverse (openverse.org) and radio-browser.info. What you play comes straight from the site that holds it: Audius, Jamendo, ccMixter, Wikimedia Commons, Freesound or the radio station. Like any website, each of them sees your IP address. To list your country's popular stations, your device's region setting goes to radio-browser.info, and Kiku tells it when you play a station, as it asks apps to, so its list knows what's popular.
 - Covers on the Online page: the names of songs and albums in your results go to Apple's iTunes search, to show their covers.
 - Genre lookups, only if you accept them: the title and artist of songs whose files don't name a genre go to Apple's iTunes search.
 - Music of the Day, only if you turn it on: see Your location, below. Your country goes to Apple's public chart.

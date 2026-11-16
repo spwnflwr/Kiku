@@ -46,6 +46,8 @@ object Store {
     var toldAboutTray = false
     /** Whether closing the window leaves Kiku playing in the tray, rather than quitting. */
     var closeToTray = true
+    /** Whether closing the window while music plays brings out the mini player, rather than hiding in the tray. */
+    var miniOnClose = true
     /** Kiku's own volume, 0 to 1 as its slider shows it. */
     var volume = 1f
 
@@ -65,6 +67,7 @@ object Store {
         shareOn = json.optBoolean("shareOn")
         toldAboutTray = json.optBoolean("toldAboutTray")
         closeToTray = json.optBoolean("closeToTray", true)
+        miniOnClose = json.optBoolean("miniOnClose", true)
         volume = json.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
         playlists = json.optJSONArray("playlists")?.let { array ->
             List(array.length()) { i ->
@@ -88,6 +91,7 @@ object Store {
             .put("shareOn", shareOn)
             .put("toldAboutTray", toldAboutTray)
             .put("closeToTray", closeToTray)
+            .put("miniOnClose", miniOnClose)
             .put("volume", volume.toDouble())
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))
         runCatching {

@@ -202,11 +202,18 @@ object Player {
             val song = next
             if (song != null) {
                 decoder?.close()
-                val arriving = song.arriving?.let { download -> Arriving(File(song.path), download.total, { download.active }, ::hasRequest) }
-                val opened = runCatching { Decoder.open(File(song.path), arriving) }.getOrNull()
+                val opened = runCatching {
+                    val online = song.online
+                    if (online != null) {
+                        Decoder.open(Remote(online.streamUrl, ::hasRequest))
+                    } else {
+                        Decoder.open(File(song.path), song.arriving?.let { download -> Arriving(File(song.path), download.total, { download.active }, ::hasRequest) })
+                    }
+                }.getOrNull()
                 decoder = opened
                 if (opened == null) {
-                    if (!hasRequest()) problem = "“${song.title}” couldn't be played." // not when it was only cut short
+                    // Not when it was only cut short to make way for something else.
+                    if (!hasRequest()) problem = if (song.online != null) "“${song.title}” couldn't be reached. Try again in a moment." else "“${song.title}” couldn't be played."
                     synchronized(lock) { if (opening == null) step(1, userAsked = false) }
                     continue
                 }

@@ -1,7 +1,11 @@
 package com.kiku.player
 
+import com.sun.net.httpserver.HttpServer
 import org.junit.Test
 import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,6 +54,53 @@ class MediaTest {
             }
         }
         return out.toFloatArray()
+    }
+
+    @Test
+    fun aSongPlaysStraightFromAWebAddress() {
+        val song = wav(2.0).readBytes()
+        // A web server on this PC's loopback only: the same path a free song takes, without the internet.
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/song.wav") { exchange ->
+            exchange.sendResponseHeaders(200, song.size.toLong())
+            exchange.responseBody.use { it.write(song) }
+        }
+        server.start()
+        try {
+            Decoder.open(Remote("http://127.0.0.1:${server.address.port}/song.wav") { false }).use { decoder ->
+                assertTrue(abs(decoder.durationMs - 2_000) < 50, "its length is known: ${decoder.durationMs} ms")
+                val chunk = FloatArray(2048)
+                var frames = 0L
+                var peak = 0f
+                while (true) {
+                    val got = decoder.read(chunk)
+                    if (got == 0) break
+                    frames += got
+                    for (i in 0 until got * 2) peak = maxOf(peak, abs(chunk[i]))
+                }
+                assertTrue(abs(frames - 2 * OUTPUT_RATE) < 400, "all of it plays, got $frames frames")
+                assertTrue(peak > 0.3f, "and it's the real sound, peak $peak")
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun aServerThatNeverAnswersGivesWayAsSoonAsSomethingElseIsAsked() {
+        // Takes the connection and then says nothing, like a stalled radio station.
+        ServerSocket(0, 5, InetAddress.getLoopbackAddress()).use { silent ->
+            val asked = AtomicBoolean(false)
+            thread(isDaemon = true) {
+                Thread.sleep(600)
+                asked.set(true) // the person picks another song
+            }
+            val started = System.nanoTime()
+            val failed = runCatching { Decoder.open(Remote("http://127.0.0.1:${silent.localPort}/live") { asked.get() }) }.isFailure
+            val waited = (System.nanoTime() - started) / 1_000_000
+            assertTrue(failed, "nothing opened")
+            assertTrue(waited < 5_000, "it let go after $waited ms, not after the 20-second timeout")
+        }
     }
 
     @Test
@@ -155,6 +206,31 @@ class MediaTest {
         assertTrue(position in 1_000..3_000, "about two seconds in, got $position ms")
         assertTrue(Player.durationMs in 7_000..8_500, "the decoder's length wins: ${Player.durationMs}")
         assertTrue(!Player.isPlaying)
+    }
+
+    /** A song from the internet through the whole player, silently, served from this PC so no real catalog is touched. */
+    @Test
+    fun aSongFromTheInternetPlaysThroughThePlayer() {
+        if (javax.sound.sampled.AudioSystem.getMixerInfo().isEmpty()) return
+        val bytes = silentMp3(300).readBytes()
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/silence.mp3") { exchange ->
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val track = FreeTrack("test:silence", "Silence online", UNKNOWN_ARTIST, "", 7_800, "http://127.0.0.1:${server.address.port}/silence.mp3", null, "Test")
+            Player.play(FreeMusic.asSongs(listOf(track)), 0)
+            Thread.sleep(2_000)
+            val position = Player.positionMs
+            val playing = Player.current
+            Player.toggle()
+            assertEquals(track, playing?.online)
+            assertTrue(position in 1_000..3_000, "about two seconds in, got $position ms")
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

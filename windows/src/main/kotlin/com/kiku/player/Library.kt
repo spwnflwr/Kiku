@@ -45,9 +45,13 @@ data class Song(
     val dateAdded: Long,
     /** Set while the song is still coming in from Online, to be heard before (or without) downloading it. */
     val arriving: Download? = null,
+    /** Set for a song or station playing from the internet, whose [path] is then its https address. */
+    val online: FreeTrack? = null,
 ) {
     val id get() = path
-    val lossless get() = path.substringAfterLast('.').lowercase() in setOf("flac", "wav", "aiff", "aif")
+    val lossless get() = online == null && path.substringAfterLast('.').lowercase() in setOf("flac", "wav", "aiff", "aif")
+    /** Neither in the library nor going to be: heard from Online only, so there's nothing to like or file away. */
+    val passing get() = arriving != null || online != null
 }
 
 private val windows1252: Charset = Charset.forName("windows-1252")
@@ -201,7 +205,11 @@ object ArtStore {
 
     fun forget(song: Song) = synchronized(cache) { cache.keys.removeAll { it.startsWith(song.path + "@") } }
 
-    suspend fun load(path: String, size: Int): Art? = remembered(path, size) { picture(File(path)) }
+    /** A song from the internet has its catalog's picture instead of a file to look in. */
+    suspend fun load(path: String, size: Int): Art? = remembered(path, size) {
+        val online = FreeMusic.songOf(path)?.online
+        if (online != null) online.artUrl?.let(::downloadPicture) else picture(File(path))
+    }
 
     /** A picture file of its own, such as the one chosen for a playlist. */
     suspend fun loadPicture(file: File, size: Int): Art? = remembered(file.path, size) { runCatching { file.readBytes() }.getOrNull() }

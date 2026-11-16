@@ -2,6 +2,17 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.7.1 (17 November 2026)
+
+**Windows**
+
+- Free songs and radio come to Windows, as in Android's 1.7: Stream and Radio shelves on the Online page, playing straight away with no account. Searching shared music is quicker the same way.
+- A mini player: Kiku's player bar on its own, floating above other windows, which you can drag anywhere. Open it with the new button in the player bar or from the tray panel. While music plays, closing the window brings it out too, which Settings can turn off.
+- The tray panel is redrawn. The song sits under its cover's colour, with even spacing, a smooth seek bar and Mini player, Open Kiku and Quit along the bottom. It slides up as it opens.
+- Right-clicking the tray icon opens the panel too. A click anywhere outside it now closes it, even when Windows keeps the focus on the taskbar.
+- Settings is grouped the Apple way: cards for your name, music folders, what closing does, shared music and the rest, with a close button.
+- Resting the pointer on an icon button says what it does.
+
 ## 1.7 (16 November 2026)
 
 **Android**

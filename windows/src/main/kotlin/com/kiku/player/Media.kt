@@ -4,7 +4,11 @@ import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
 import org.bytedeco.ffmpeg.avformat.AVIOContext
+import org.bytedeco.ffmpeg.avformat.AVIOInterruptCB
 import org.bytedeco.ffmpeg.avformat.AVStream
+import org.bytedeco.ffmpeg.global.avformat.avformat_network_init
+import org.bytedeco.ffmpeg.global.avutil.av_dict_free
+import org.bytedeco.ffmpeg.global.avutil.av_dict_set
 import org.bytedeco.ffmpeg.avformat.Read_packet_Pointer_BytePointer_int
 import org.bytedeco.ffmpeg.avformat.Seek_Pointer_long_int
 import org.bytedeco.ffmpeg.global.avformat.AVSEEK_FORCE
@@ -170,6 +174,46 @@ class Arriving(private val file: File, private val size: Long, private val comin
     }
 }
 
+private val network by lazy { avformat_network_init() }
+
+/**
+ * A song or station playing straight from the internet, which FFmpeg reads from its https address. While FFmpeg waits
+ * on the network it keeps asking [interrupted], so another song, a seek or a stop never waits on a slow server.
+ */
+class Remote(private val url: String, private val interrupted: () -> Boolean) : AutoCloseable {
+    // FFmpeg calls back into this; the field keeps it alive for as long as it might. It only forwards, like Arriving's.
+    private val check = object : AVIOInterruptCB.Callback_Pointer() {
+        override fun call(opaque: Pointer?): Int = shouldStop()
+    }
+
+    private fun shouldStop() = if (interrupted()) 1 else 0
+
+    internal fun open(): AVFormatContext {
+        quiet
+        network
+        val format = avformat_alloc_context()
+        format.interrupt_callback().callback(check)
+        val options = AVDictionary(null)
+        av_dict_set(options, "user_agent", USER_AGENT, 0)
+        av_dict_set(options, "rw_timeout", "20000000", 0) // 20 seconds without an answer, in microseconds
+        av_dict_set(options, "reconnect", "1", 0) // a radio stream that drops picks up again
+        av_dict_set(options, "reconnect_streamed", "1", 0)
+        try {
+            // On failure FFmpeg frees the context itself.
+            if (avformat_open_input(format, BytePointer(url, "UTF-8"), null, options) < 0) throw IOException("can't open the stream")
+        } finally {
+            av_dict_free(options)
+        }
+        if (avformat_find_stream_info(format, null as PointerPointer<*>?) < 0) {
+            avformat_close_input(format)
+            throw IOException("can't read the stream")
+        }
+        return format
+    }
+
+    override fun close() = Unit // FFmpeg's own connection closes with the song
+}
+
 /** What a file says about itself. */
 data class Tags(
     val title: String?,
@@ -222,7 +266,8 @@ class Decoder private constructor(
     private val format: AVFormatContext,
     private val stream: AVStream,
     private val codec: AVCodecContext,
-    private val arriving: Arriving?,
+    /** Where a song still arriving, or one on the internet, is read from; null for an ordinary file. */
+    private val source: AutoCloseable?,
 ) : AutoCloseable {
     private var resampler: SwrContext? = null
     private val packet: AVPacket = av_packet_alloc()
@@ -319,7 +364,7 @@ class Decoder private constructor(
         pendingCount = 0
         draining = false
         done = false
-        if (arriving != null) format.pb().error(0) // a read cut short to make way for this seek isn't a broken file
+        if (source != null) format.pb()?.error(0) // a read cut short to make way for this seek isn't a broken file
     }
 
     override fun close() {
@@ -328,18 +373,22 @@ class Decoder private constructor(
         resampler?.let { swr_free(it) }
         avcodec_free_context(codec)
         avformat_close_input(format)
-        arriving?.close()
+        source?.close()
     }
 
     companion object {
         /** [arriving] reads a file that's still coming in from Online; without it, the file is complete. */
-        fun open(file: File, arriving: Arriving? = null): Decoder {
-            val format = arriving?.open() ?: openFile(file)
+        fun open(file: File, arriving: Arriving? = null): Decoder = from(arriving?.open() ?: openFile(file), file.name, arriving)
+
+        /** A song or station on the internet. */
+        fun open(remote: Remote): Decoder = from(remote.open(), "the stream", remote)
+
+        private fun from(format: AVFormatContext, name: String, source: AutoCloseable?): Decoder {
             val index = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, null as PointerPointer<*>?, 0)
             if (index < 0) {
                 avformat_close_input(format)
-                arriving?.close()
-                throw IOException("no sound in ${file.name}")
+                source?.close()
+                throw IOException("no sound in $name")
             }
             val stream = format.streams(index)
             val decoder = avcodec_find_decoder(stream.codecpar().codec_id())
@@ -347,10 +396,10 @@ class Decoder private constructor(
             if (decoder == null || avcodec_parameters_to_context(codec, stream.codecpar()) < 0 || avcodec_open2(codec, decoder, null as PointerPointer<*>?) < 0) {
                 avcodec_free_context(codec)
                 avformat_close_input(format)
-                arriving?.close()
-                throw IOException("can't decode ${file.name}")
+                source?.close()
+                throw IOException("can't decode $name")
             }
-            return Decoder(format, stream, codec, arriving)
+            return Decoder(format, stream, codec, source)
         }
     }
 }

@@ -578,9 +578,10 @@ object Soulseek {
     }
 
     /** Popular searches trigger hundreds of peers at once; past this limit the extras are simply declined. */
-    private val searchPeers = ThreadPoolExecutor(24, 24, 20, TimeUnit.SECONDS, ArrayBlockingQueue(64)).apply {
+    private val searchPeers = ThreadPoolExecutor(48, 48, 20, TimeUnit.SECONDS, ArrayBlockingQueue(128)).apply {
         allowCoreThreadTimeOut(true)
     }
+    @Volatile private var lastWarmUp = 0L
 
     fun attach() {
         account = Store.netUser.ifEmpty { null }?.takeIf { Store.netPass.isNotEmpty() }
@@ -629,6 +630,18 @@ object Soulseek {
         loginError = null
         results = emptyList()
         lastQuery = ""
+    }
+
+    /**
+     * Signs in ahead of a search, as the Online page opens, so the search itself doesn't wait for it. Not after a refused
+     * sign-in or when the account was taken over elsewhere, and at most every 30 seconds.
+     */
+    fun warmUp() {
+        val now = System.nanoTime()
+        if (server != null || account == null || !mayConnectAlone || now - lastWarmUp < 30_000_000_000L) return
+        lastWarmUp = now
+        lastUsed = now // the idle sign-out counts from here
+        thread(isDaemon = true) { connect() }
     }
 
     private fun connect(): Boolean {
@@ -835,8 +848,9 @@ object Soulseek {
             !mayDial(ip) -> declineDial(token, user)
             type == "F" && forDownload -> thread(isDaemon = true) { receiveFile(user, ip, port, token) }
             type == "P" && forDownload -> thread(isDaemon = true) { answerPeer(user, ip, port, token) }
+            // Someone answering a search is waiting for us right now, so one who can't be reached in 3 seconds won't be.
             type == "P" && (System.nanoTime() < searchUntil || sharingNow) -> try {
-                searchPeers.execute { answerPeer(user, ip, port, token) }
+                searchPeers.execute { answerPeer(user, ip, port, token, connectMs = 3_000) }
             } catch (_: RejectedExecutionException) {
                 declineDial(token, user)
             }
@@ -844,14 +858,14 @@ object Soulseek {
         }
     }
 
-    private fun dial(address: InetSocketAddress) = Socket().apply {
+    private fun dial(address: InetSocketAddress, connectMs: Int = 6_000) = Socket().apply {
         soTimeout = 20_000
-        connect(address, 6_000)
+        connect(address, connectMs)
     }
 
-    private fun answerPeer(user: String, ip: InetAddress, port: Int, token: Int) {
+    private fun answerPeer(user: String, ip: InetAddress, port: Int, token: Int, connectMs: Int = 6_000) {
         val socket = try {
-            dial(InetSocketAddress(ip, port))
+            dial(InetSocketAddress(ip, port), connectMs)
         } catch (_: IOException) {
             declineDial(token, user)
             return
@@ -961,12 +975,17 @@ object Soulseek {
                 u32(token)
                 str(words)
             })
+            val sent = System.nanoTime()
+            var lastNews = sent
             var retried = false
             // Answers trickle in from many peers: refresh in batches so the list doesn't thrash.
             while (searchToken == token && System.nanoTime() < searchUntil) {
                 Thread.sleep(400)
-                publishResults()
-                if (!retried && incoming.isEmpty() && System.nanoTime() - now > 15_000_000_000L) {
+                val time = System.nanoTime()
+                if (publishResults()) lastNews = time
+                // "Still looking" ends once answers dry up, or after 20 seconds. Latecomers still join the list until the end.
+                if (searching && (time - sent > 20_000_000_000L || (incoming.isNotEmpty() && time - lastNews > 5_000_000_000L))) searching = false
+                if (!retried && incoming.isEmpty() && time - sent > 8_000_000_000L) {
                     retried = true
                     fewerWords(words)?.let { fewer ->
                         val second = Random.nextInt(1, Int.MAX_VALUE)
@@ -1000,11 +1019,12 @@ object Soulseek {
         }
     }
 
-    private fun publishResults() {
-        if (incomingChanged) {
-            incomingChanged = false
-            results = incoming.values.sortedWith(BEST_FIRST)
-        }
+    /** True when there was anything new to show. */
+    private fun publishResults(): Boolean {
+        if (!incomingChanged) return false
+        incomingChanged = false
+        results = incoming.values.sortedWith(BEST_FIRST)
+        return true
     }
 
     // ----- Downloading -----

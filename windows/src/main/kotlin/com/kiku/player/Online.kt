@@ -3,6 +3,25 @@ package com.kiku.player
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import java.io.ByteArrayInputStream
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -104,10 +123,17 @@ private val Sky = Color(0xFF4FC3F7)
 
 private enum class ResultTab { Songs, Albums, Lossless }
 
-/** Search other people's shared music and pull songs straight into the library. Just music: no chats, rooms or lists of people. */
+/** Online's three shelves: songs that stream for free, live radio, and music people share for downloading. */
+private enum class Shelf(val label: String) { Stream("Stream"), Radio("Radio"), Shared("Shared") }
+
+/**
+ * Music from the internet: free songs and radio that play straight away, and other people's shared music to pull into
+ * the library. Just music: no chats, rooms or lists of people.
+ */
 @Composable
 fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onRequestHandled: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    var shelf by rememberSaveable { mutableStateOf(Shelf.Stream) }
     var tab by rememberSaveable { mutableStateOf(ResultTab.Songs) }
     var openAlbumKey by rememberSaveable { mutableStateOf<String?>(null) }
     var order by rememberSaveable { mutableStateOf(ResultOrder.BestMatch) }
@@ -118,12 +144,21 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
     val losslessSongs = remember(results, order, searched) { rankSongs(groupSongs(results.filter { it.lossless }), searched, order) }
     val albums = remember(results) { groupAlbums(results) }
     val resultsList = rememberLazyListState()
+    LaunchedEffect(Unit) { FreeMusic.showPopular() }
+    // Signing in as the page opens, instead of when the first search is sent, takes that wait out of searching.
+    LaunchedEffect(Soulseek.account) { if (Soulseek.account != null) Soulseek.warmUp() }
+    fun searchEverywhere(text: String) {
+        FreeMusic.search(text)
+        if (Soulseek.account != null) Soulseek.search(text)
+    }
     LaunchedEffect(request) {
         if (request != null) {
             query = request
             tab = ResultTab.Songs
             openAlbumKey = null
-            if (Soulseek.account != null) Soulseek.search(request)
+            // A song someone already knows by name is most likely among what people share.
+            shelf = if (Soulseek.account != null) Shelf.Shared else Shelf.Stream
+            searchEverywhere(request)
             onRequestHandled()
         }
     }
@@ -156,7 +191,6 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
                     }
                 }
                 when {
-                    Soulseek.account == null -> item(contentType = "signIn") { SignInCard(userName) }
                     openAlbum != null -> {
                         item(contentType = "albumHeader") { AlbumHeader(openAlbum) }
                         items(openAlbum.tracks, key = { it.key }, contentType = { "track" }) { TrackRow(it) }
@@ -164,34 +198,29 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
                     else -> {
                         item(contentType = "search") {
                             SearchField(
-                                query, "Any song, artist or album", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
+                                query, "Songs, artists or stations", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
                                 onSubmit = {
                                     tab = ResultTab.Songs
-                                    Soulseek.search(query)
+                                    searchEverywhere(query)
                                 },
                             ) { query = it }
                         }
-                        item(contentType = "resultsHeader") {
-                            SearchHeader(songs.size, albums.size, losslessSongs.size, tab, order, onOrder = { order = it }) { tab = it }
-                        }
-                        if (Soulseek.lastQuery.isEmpty() && results.isEmpty()) {
-                            item(contentType = "empty") {
-                                EmptyState("Search for any song, and download it straight into your library.", Icons.Rounded.Public)
-                            }
-                        }
-                        if (Soulseek.searching && results.isEmpty()) {
-                            items(4, contentType = { "skeleton" }) { SkeletonCard() }
-                        }
-                        if (tab == ResultTab.Albums && albums.isNotEmpty()) {
-                            items(albums.chunked(4), key = { it.first().key }, contentType = { "albums" }) { row ->
-                                Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    row.forEach { album -> AlbumCard(album, Modifier.weight(1f)) { openAlbumKey = album.key } }
-                                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        item(contentType = "shelves") { Shelves(shelf) { shelf = it } }
+                        when (shelf) {
+                            Shelf.Stream -> freeShelf(radio = false)
+                            Shelf.Radio -> freeShelf(radio = true)
+                            Shelf.Shared -> if (Soulseek.account == null) {
+                                item(contentType = "sharedIntro") {
+                                    Text(
+                                        "Music people share from their own collections, for downloading into your library. " +
+                                            "Most well-known songs are here. Choose a name to start.",
+                                        color = Subtle, fontSize = 14.sp, lineHeight = 20.sp,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                                    )
                                 }
-                            }
-                        } else {
-                            items(if (tab == ResultTab.Lossless) losslessSongs else songs, key = { it.key }, contentType = { "song" }) {
-                                SongCard(it, Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = null))
+                                item(contentType = "signIn") { SignInCard(userName) }
+                            } else {
+                                sharedShelf(songs, losslessSongs, albums, tab, order, { order = it }, { tab = it }) { openAlbumKey = it }
                             }
                         }
                     }
@@ -202,6 +231,191 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
         }
     }
     if (showDownloads) DownloadsDialog { showDownloads = false }
+}
+
+/** People's shared music: songs, albums and lossless copies, each one to download or listen to. */
+private fun LazyListScope.sharedShelf(
+    songs: List<SongGroup>,
+    losslessSongs: List<SongGroup>,
+    albums: List<AlbumGroup>,
+    tab: ResultTab,
+    order: ResultOrder,
+    onOrder: (ResultOrder) -> Unit,
+    onTab: (ResultTab) -> Unit,
+    onOpenAlbum: (String) -> Unit,
+) {
+    val results = Soulseek.results
+    item(contentType = "resultsHeader") {
+        SearchHeader(songs.size, albums.size, losslessSongs.size, tab, order, onOrder) { onTab(it) }
+    }
+    if (Soulseek.lastQuery.isEmpty() && results.isEmpty()) {
+        item(contentType = "empty") {
+            EmptyState("Search for any song, and download it straight into your library.", Icons.Rounded.Public)
+        }
+    }
+    if (Soulseek.searching && results.isEmpty()) {
+        items(4, contentType = { "skeleton" }) { SkeletonCard() }
+    }
+    if (tab == ResultTab.Albums && albums.isNotEmpty()) {
+        items(albums.chunked(4), key = { it.first().key }, contentType = { "albums" }) { row ->
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { album -> AlbumCard(album, Modifier.weight(1f)) { onOpenAlbum(album.key) } }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    } else {
+        items(if (tab == ResultTab.Lossless) losslessSongs else songs, key = { it.key }, contentType = { "song" }) {
+            SongCard(it, Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = null))
+        }
+    }
+}
+
+// ---------- Free songs and radio ----------
+
+/** Apple's segmented control: the choices in one glass capsule, with a pill that glides to the chosen one. */
+@Composable
+private fun Shelves(selected: Shelf, onSelect: (Shelf) -> Unit) {
+    BoxWithConstraints(
+        Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp).widthIn(max = 520.dp).fillMaxWidth().height(42.dp)
+            .liquidGlass(RoundedCornerShape(21.dp)).padding(3.dp),
+    ) {
+        val width = maxWidth / Shelf.entries.size
+        val offset by animateDpAsState(
+            width * selected.ordinal,
+            if (Motion.calm) snap() else spring(dampingRatio = 0.75f, stiffness = 450f),
+            label = "shelf",
+        )
+        Box(Modifier.offset(x = offset).width(width).fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(Accent))
+        Row(Modifier.fillMaxSize()) {
+            Shelf.entries.forEach { shelf ->
+                val on = shelf == selected
+                val ink by animateColorAsState(if (on) Color.Black else Color.White, tween(200), label = "shelfInk")
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(18.dp))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable { onSelect(shelf) }
+                        .semantics {
+                            this.selected = on
+                            role = Role.Tab
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Text(shelf.label, color = ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1) }
+            }
+        }
+    }
+}
+
+/** Free songs or live stations: what's popular until there's a search, then what matches it. */
+private fun LazyListScope.freeShelf(radio: Boolean) {
+    val tracks = if (radio) FreeMusic.stations else FreeMusic.songs
+    val finding = if (radio) FreeMusic.findingStations else FreeMusic.findingSongs
+    val unreachable = if (radio) FreeMusic.stationsUnreachable else FreeMusic.songsUnreachable
+    item(contentType = "freeHeader") { FreeHeader(radio, tracks, finding, unreachable) }
+    if (finding && tracks.isEmpty()) items(4, contentType = { "skeleton" }) { SkeletonCard() }
+    itemsIndexed(tracks, key = { _, track -> track.key }, contentType = { _, _ -> "free" }) { index, track ->
+        FreeCard(track, Player.current?.path == track.streamUrl, Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = null)) {
+            when {
+                Player.current?.path == track.streamUrl -> AppUi.showPlayer = true
+                radio -> {
+                    FreeMusic.countPlay(track)
+                    Player.play(FreeMusic.asSongs(listOf(track)), 0)
+                }
+                else -> Player.play(FreeMusic.asSongs(tracks), index) // a song plays on into the ones listed after it, like an album would
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeHeader(radio: Boolean, tracks: List<FreeTrack>, finding: Boolean, unreachable: Boolean) {
+    val query = FreeMusic.query
+    Column(Modifier.padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 6.dp)) {
+        Text(
+            when {
+                !query.isNullOrEmpty() -> "Results for “$query”"
+                radio -> "Popular stations"
+                else -> "Trending now"
+            },
+            fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when {
+                unreachable -> "Couldn't reach ${if (radio) "the radio directory" else "the music catalogs"}. Check your connection and search again."
+                tracks.isEmpty() && finding -> if (radio) "Tuning in…" else "Looking…"
+                tracks.isEmpty() -> "Nothing found. Try other words."
+                radio -> "Live, and free to play"
+                else -> "Free to play, from " + tracks.map { it.source }.distinct().let { names ->
+                    if (names.size == 1) names[0] else names.dropLast(1).joinToString(", ") + " and " + names.last()
+                }
+            },
+            color = Subtle, fontSize = 13.sp,
+        )
+    }
+}
+
+/** One free song or station. Clicking anywhere on it plays it. */
+@Composable
+private fun FreeCard(track: FreeTrack, playing: Boolean, modifier: Modifier, onPlay: () -> Unit) {
+    Row(
+        modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp))
+            .pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Play", onClick = onPlay).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WebCover(track.artUrl, track.title, if (track.live) Icons.Rounded.Radio else Icons.Rounded.MusicNote, Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (playing) {
+                    SpectrumBars(Modifier.size(14.dp), bars = 4, brush = SolidColor(Accent), rest = { RestBars[it] })
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    track.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (playing) Accent else Color.White,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                if (track.live) listOf(track.artist, track.details).filter { it.isNotEmpty() }.joinToString("  ·  ") else track.artist,
+                fontSize = 13.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (track.live) "LIVE" else track.source, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (track.live) DangerText else Accent, maxLines = 1)
+                val facts = listOfNotNull(track.license, track.durationMs.takeIf { it > 0 }?.let(::formatTime)).joinToString("  ·  ")
+                if (facts.isNotEmpty()) Text("  ·  $facts", fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).background(if (playing) Accent else Color.White.copy(alpha = 0.1f)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(22.dp), tint = if (playing) Color.Black else Color.White) }
+    }
+}
+
+private val webPictures = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>) = size > 120
+}
+private val pictureLoads = Semaphore(4)
+
+/** A free song's cover or a station's logo, fetched from its catalog, or a tile in a colour of its own without one. */
+@Composable
+private fun WebCover(url: String?, seed: String, icon: ImageVector, modifier: Modifier) {
+    val picture by produceState(url?.let { synchronized(webPictures) { webPictures[it] } }, url) {
+        if (url != null && value == null) {
+            value = pictureLoads.withPermit {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        downloadPicture(url)?.let { bytes -> ImageIO.read(ByteArrayInputStream(bytes))?.let { ArtStore.scaled(it, 192).toComposeImageBitmap() } }
+                    }.getOrNull()
+                }
+            }?.also { synchronized(webPictures) { webPictures[url] = it } }
+        }
+    }
+    Crossfade(picture, modifier, animationSpec = tween(350), label = "webCover") { image ->
+        if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else PlaceholderTile(seed, icon)
+    }
 }
 
 /** A result card's shape while people are still answering. */
@@ -740,13 +954,18 @@ private fun Cover(term: String, entity: String, seed: String, modifier: Modifier
         if (image != null) {
             Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
-            val hue = seed.hashCode().mod(360).toFloat()
-            Box(
-                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsv(hue, 0.5f, 0.55f), Color.hsv((hue + 50f) % 360f, 0.6f, 0.2f)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(if (entity == "album") Icons.Rounded.Album else Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.fillMaxSize(0.42f))
-            }
+            PlaceholderTile(seed, if (entity == "album") Icons.Rounded.Album else Icons.Rounded.MusicNote)
         }
+    }
+}
+
+@Composable
+private fun PlaceholderTile(seed: String, icon: ImageVector) {
+    val hue = seed.hashCode().mod(360).toFloat()
+    Box(
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsv(hue, 0.5f, 0.55f), Color.hsv((hue + 50f) % 360f, 0.6f, 0.2f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.fillMaxSize(0.42f))
     }
 }

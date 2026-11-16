@@ -61,6 +61,12 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.TooltipPlacement
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -156,13 +162,14 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
             }
             Column(Modifier.weight(1.3f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Controls(compact = true)
-                SeekBar(position, Player.durationMs, compact = true)
+                if (song.online?.live == true) LiveBar(compact = true) else SeekBar(position, Player.durationMs, compact = true)
             }
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 VolumeControl()
                 Spacer(Modifier.width(4.dp))
                 IconLabel(Icons.Rounded.Equalizer, "Sound") { showSound = true }
-                Spacer(Modifier.width(6.dp))
+                IconLabel(Icons.Rounded.PictureInPictureAlt, "Mini player") { AppUi.miniPlayer() }
+                Spacer(Modifier.width(2.dp))
                 IconLabel(Icons.Rounded.KeyboardArrowUp, "Open the player") { AppUi.showPlayer = true }
             }
         }
@@ -170,14 +177,29 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
     if (showSound) SoundDialog { showSound = false }
 }
 
+/** Whether icon buttons say what they do when the pointer rests on them. Off in small windows, which would cut the hint off. */
+internal val LocalTooltips = staticCompositionLocalOf { true }
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun IconLabel(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
-    Icon(icon, label, Modifier.size(40.dp).clip(CircleShape).bounceClick(onClick).padding(8.dp), tint = tint)
+    val button = @Composable { Icon(icon, label, Modifier.size(40.dp).clip(CircleShape).bounceClick(onClick).padding(8.dp), tint = tint) }
+    if (!LocalTooltips.current) return button()
+    TooltipArea(
+        tooltip = {
+            Text(
+                label, fontSize = 12.sp, color = Color.White,
+                modifier = Modifier.shadow(6.dp, RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A31)).padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        },
+        delayMillis = 500,
+        tooltipPlacement = TooltipPlacement.ComponentRect(anchor = Alignment.TopCenter, alignment = Alignment.TopCenter, offset = DpOffset(0.dp, (-6).dp)),
+    ) { button() }
 }
 
 @Composable
 private fun Heart(song: Song, size: Int) {
-    if (song.arriving != null) return // only heard from Online, not in the library, so there's nothing to keep
+    if (song.passing) return // only heard from Online, not in the library, so there's nothing to keep
     val liked = UserLibrary.isLiked(song)
     val pop by animateFloatAsState(if (liked) 1f else 0.82f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
     Icon(
@@ -190,7 +212,7 @@ private fun Heart(song: Song, size: Int) {
 
 /** Shuffle, back, play, next and repeat. */
 @Composable
-private fun Controls(compact: Boolean) {
+internal fun Controls(compact: Boolean) {
     val big = if (compact) 38 else 64
     Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
         IconLabel(Icons.Rounded.Shuffle, "Shuffle", if (Player.shuffle) Accent else Color.White.copy(alpha = 0.7f)) { Player.toggleShuffle() }
@@ -227,7 +249,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                 RoundButton(Icons.Rounded.KeyboardArrowDown, "Close player", 44, glass = glass) { AppUi.showPlayer = false }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("PLAYING FROM", fontSize = 11.sp, letterSpacing = 1.6.sp, color = Color.White.copy(0.7f))
-                    Text("Your Library", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(song.online?.source ?: if (song.arriving != null) "Online" else "Your Library", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Heart(song, 24)
             }
@@ -266,10 +288,10 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     SongChange(song) { TitleText(it) }
                     Spacer(Modifier.height(12.dp))
-                    LyricsView(song, position, Modifier.weight(1f))
+                    if (song.online?.live == true) LiveNote(Modifier.weight(1f)) else LyricsView(song, position, Modifier.weight(1f))
                 }
             }
-            SeekBar(position, Player.durationMs, compact = false)
+            if (song.online?.live == true) LiveBar(compact = false) else SeekBar(position, Player.durationMs, compact = false)
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -310,6 +332,28 @@ private fun TitleText(song: Song) {
                 Text("Lossless", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.liquidGlass(RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
             }
         }
+        // Creative Commons music asks to be credited where it plays, so its source and licence show; a station shows where it's from.
+        val credit = song.online?.let { track -> if (track.live) track.details else track.license?.let { "${track.source}  ·  $it" } }
+        if (!credit.isNullOrEmpty()) Text(credit, fontSize = 13.sp, color = Color.White.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Where the seek bar goes while a station plays: radio has no beginning or end to move between. */
+@Composable
+internal fun LiveBar(compact: Boolean) {
+    val glow = if (Motion.calm) 1f else rememberInfiniteTransition(label = "live").animateFloat(0.35f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "liveDot").value
+    Row(Modifier.fillMaxWidth().height(if (compact) 24.dp else 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = glow }.clip(CircleShape).background(DangerText))
+        Spacer(Modifier.width(8.dp))
+        Text("LIVE", fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp, color = Color.White.copy(alpha = 0.85f))
+    }
+}
+
+/** Where lyrics would be: a station plays whatever it plays, so there are none to look up. */
+@Composable
+private fun LiveNote(modifier: Modifier) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Text("Live radio. Songs come as the station plays them.", fontSize = 15.sp, color = Color.White.copy(alpha = 0.6f), textAlign = TextAlign.Center)
     }
 }
 

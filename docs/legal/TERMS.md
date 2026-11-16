@@ -1,6 +1,6 @@
 # Terms of use
 
-Last updated: 16 November 2026
+Last updated: 17 November 2026
 
 Kiku is a free, open-source personal project made by one person, hannya-man. There's no company behind it, nothing is sold, and nobody is paid for it. By using Kiku you agree to these terms. If you don't agree, please don't use it.
 
@@ -22,7 +22,7 @@ You alone decide what you play, download and share. You're responsible for those
 
 ## Free songs and radio
 
-On Android, the Online page plays free songs from Audius and from Openverse, which finds Creative Commons music on Jamendo, ccMixter, Wikimedia Commons and Freesound, and radio stations listed by radio-browser.info. Kiku doesn't run, host or choose any of it, and isn't affiliated with or endorsed by those services. Artists put their songs there themselves or share them under Creative Commons licences, which Kiku shows with each song, and stations send out their own broadcasts. Each service has its own terms, and they apply to you when you use it.
+On Android and Windows, the Online page plays free songs from Audius and from Openverse, which finds Creative Commons music on Jamendo, ccMixter, Wikimedia Commons and Freesound, and radio stations listed by radio-browser.info. Kiku doesn't run, host or choose any of it, and isn't affiliated with or endorsed by those services. Artists put their songs there themselves or share them under Creative Commons licences, which Kiku shows with each song, and stations send out their own broadcasts. Each service has its own terms, and they apply to you when you use it.
 
 ## Shared music
 

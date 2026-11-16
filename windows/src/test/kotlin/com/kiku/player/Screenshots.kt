@@ -2,6 +2,7 @@ package com.kiku.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -87,12 +88,26 @@ class Screenshots {
         )
         shot(out, "10-downloads", settle = 4_000) { DownloadsDialog {} }
         Soulseek.downloads.clear()
-        shot(out, "11-tray-idle", width = 360, height = 200) { TrayPanel({}, {}) }
+        fun px(dp: androidx.compose.ui.unit.Dp) = dp.value.toInt()
+        shot(out, "11-tray-idle", width = px(TrayPanelWidth + ShadowRoom * 2), height = px(trayPanelHeight(false) + ShadowRoom * 2)) {
+            TrayPanel({}, {}, {}, Modifier.padding(ShadowRoom))
+        }
         Player.play(listOf(song), 0) // the test songs are silent
         Thread.sleep(400)
         Player.toggle()
-        shot(out, "12-tray-playing", width = 360, height = 320) { TrayPanel({}, {}) }
+        shot(out, "12-tray-playing", width = px(TrayPanelWidth + ShadowRoom * 2), height = px(trayPanelHeight(true) + ShadowRoom * 2)) {
+            TrayPanel({}, {}, {}, Modifier.padding(ShadowRoom))
+        }
         shot(out, "13-licences") { DocumentDialog(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) {} }
+        shot(out, "14-mini-player", width = px(MiniPlayerSize.width + ShadowRoom * 2), height = px(MiniPlayerSize.height + ShadowRoom * 2)) {
+            Box(Modifier.padding(ShadowRoom)) { MiniPlayer({}, {}) }
+        }
+        AppUi.showSettings = true
+        shot(out, "15-settings") { MainScreen("Tester") {} }
+        AppUi.showSettings = false
+        AppUi.page = Page.Online
+        shot(out, "16-online-stream", settle = 8_000) { MainScreen("Tester") {} } // the free catalogs answer over the internet
+        AppUi.page = Page.Library
     }
 }
 

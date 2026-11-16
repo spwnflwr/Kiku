@@ -38,6 +38,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,22 +99,39 @@ fun main() {
         var shown by remember { mutableStateOf(true) }
         var raise by remember { mutableIntStateOf(0) }
         fun open() {
+            MiniUi.shown = false // the window and the mini player are two ways of seeing the same thing
             shown = true
             raise++
         }
         LaunchedEffect(Unit) { OneKiku.onAnotherLaunch(::open, ::exitApplication) }
         val tray = rememberKikuTrayIcon(::open)
-        TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
+        fun tellAboutTray() {
+            if (tray == null || Store.toldAboutTray) return
+            tray.displayMessage("Kiku is still playing", "It's in the tray by the clock. Click its icon for the controls, or to quit.", TrayIcon.MessageType.INFO)
+            Store.toldAboutTray = true
+            Store.save()
+        }
+        fun miniPlayer() {
+            shown = false
+            MiniUi.shown = true
+        }
+        SideEffect { AppUi.miniPlayer = ::miniPlayer }
+        TrayPanelWindow(onOpen = ::open, onMini = ::miniPlayer, onQuit = ::exitApplication)
+        MiniPlayerWindow(onExpand = ::open) {
+            MiniUi.shown = false
+            // The music keeps going in the tray. With no tray to come back from, the window comes back instead.
+            if (!shown) {
+                if (tray == null) open() else tellAboutTray()
+            }
+        }
         Window(
             onCloseRequest = {
-                if (tray == null || !Store.closeToTray) {
-                    exitApplication() // with no tray to come back from, or if the person chose so, closing quits
-                } else {
-                    shown = false // the music keeps going; Quit in the tray panel is what ends Kiku
-                    if (!Store.toldAboutTray) {
-                        tray.displayMessage("Kiku is still playing", "It's in the tray by the clock. Click its icon for the controls, or to quit.", TrayIcon.MessageType.INFO)
-                        Store.toldAboutTray = true
-                        Store.save()
+                when {
+                    tray == null || !Store.closeToTray -> exitApplication() // with no tray to come back from, or if the person chose so, closing quits
+                    Store.miniOnClose && Player.current != null -> miniPlayer()
+                    else -> {
+                        shown = false // the music keeps going; Quit in the tray panel is what ends Kiku
+                        tellAboutTray()
                     }
                 }
             },

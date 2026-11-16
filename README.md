@@ -54,7 +54,9 @@ The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with
 
 The Windows version lives in [`windows/`](windows), built with Compose for Desktop in the same design as the Android app. It has your library, playlists and Liked songs, lyrics, the visualizers, the equalizer and loudness boost, and the Online page.
 
-- **It keeps playing when you close it.** Closing the window leaves Kiku in the tray by the clock (Windows may tuck its icon under the arrow of hidden icons). Clicking the icon opens a small black-and-white panel with the song, its controls and the volume, and Open Kiku and Quit. Opening Kiku again from the Start menu brings back the one that's running, rather than starting a second. If you'd rather closing quit Kiku, turn off Keep playing when closed in Settings.
+- **It keeps playing when you close it.** While music plays, closing the window brings out the mini player: Kiku's player bar on its own, floating above other windows, which you can drag anywhere. Its arrows button brings the window back, and its X leaves Kiku in the tray by the clock (Windows may tuck the icon under the arrow of hidden icons). The mini player button in the player bar swaps the window for it at any time.
+- **The tray panel.** Clicking Kiku's tray icon, with either button, opens a panel with the song, its controls and the volume, tinted by the cover. Underneath are Mini player, Open Kiku and Quit. A click anywhere outside the panel, or Escape, closes it. Opening Kiku again from the Start menu brings back the one that's running, rather than starting a second. Settings has When you close Kiku, to keep the mini player out of the way or to make closing quit Kiku.
+- **Free songs and radio.** The Online page has the same Stream and Radio shelves as the Android app, played straight from the internet through FFmpeg, with no account. Resting the pointer on a button says what it does.
 - **Volume.** The player bar and the full player have Kiku's own volume: drag it, scroll over it, or click the speaker to mute. Kiku remembers it.
 - **Playlists of your own.** Give a playlist a picture and a description when you make it, or later with the pencil button or by clicking its cover. The share button copies the playlist as a list of songs to paste into any chat.
 - **Downloads at a glance.** The Downloads button on the Online page shows how many songs are on their way, and opens a list of everything downloading or downloaded, with progress, who it's waiting for, and a way to retry or find the file.
@@ -64,7 +66,7 @@ The Windows version lives in [`windows/`](windows), built with Compose for Deskt
 - **Leaving no trace.** Uninstalling leaves Kiku's settings and playlists in your AppData folder, in case you come back. Erase Kiku's data, in Settings, deletes them; your music, downloads and lyrics stay.
 - **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
 - **Keys.** Space plays and pauses (except while you're typing), Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Tab moves between buttons, with a white ring showing where you are. Double-click a song to play it, and right-click it for more.
-- **Installing.** Run `Kiku-1.6.0.exe` from the [Kiku 1.6 release](../../releases/tag/v1.6.0). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
+- **Installing.** Run `Kiku-1.7.1.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 
@@ -89,7 +91,7 @@ adb shell am start -n com.kiku.player.debug/com.kiku.player.MainActivity --es ki
 The [privacy notice](docs/legal/PRIVACY.md) has the details. In short:
 
 - **Lyrics lookups:** a song's title, artist, album and length are sent to LRCLIB.
-- **Free songs and radio, on Android:** your searches go to Audius, Openverse and radio-browser.info, and what you play streams from the site that holds it, which sees your IP address like any website. radio-browser.info also gets your phone's region, for local stations, and a count of the stations you play.
+- **Free songs and radio, on Android and Windows:** your searches go to Audius, Openverse and radio-browser.info, and what you play streams from the site that holds it, which sees your IP address like any website. radio-browser.info also gets your phone's region, for local stations, and a count of the stations you play.
 - **Shared music, only if you use it:** your username, password, searches and IP address, as described above. The names of the songs in your results are also looked up on Apple's iTunes search to show their covers.
 - **Sharing, only if you turn it on:** the names and sizes of the songs Kiku downloaded, and the songs themselves to whoever asks for them.
 - **Genre lookups, only if you accept:** the title and artist of songs whose files don't name a genre are sent to Apple's iTunes search.
@@ -125,7 +127,7 @@ The Windows version builds with the same JDK 17, on Windows:
 ./gradlew :windows:run                 # try it
 ./gradlew :windows:test                # its tests, including real decoding and playback
 KIKU_STANDIN=1 ./gradlew :windows:test # also Online end to end, against a stand-in network on this PC (needs Python)
-./gradlew :windows:packageInstaller   # windows/build/installer/Kiku-1.6.0.exe, with Kiku's own installer screens
+./gradlew :windows:packageInstaller   # windows/build/installer/Kiku-1.7.1.exe, with Kiku's own installer screens
 ```
 
 The installer is Kiku's MSI inside a WiX Burn bundle ([`windows/installer/bundle.wxs`](windows/installer/bundle.wxs)) whose screens are Kiku's own: [`Setup.xaml`](windows/installer/Setup.xaml) is the look and [`Setup.cs`](windows/installer/Setup.cs) moves between the pages. They're compiled by the C# compiler that comes with Windows, so building needs nothing extra. The [Windows workflow](.github/workflows/windows.yml) builds the installer on GitHub's machines, and signs it through [SignPath](https://signpath.org) once the project has been accepted there, which is what stops SmartScreen warning.
