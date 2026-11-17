@@ -68,22 +68,26 @@ private struct LiquidGlass<GlassShape: InsettableShape>: ViewModifier {
     let tint: Color?
 
     func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            content.glassEffect(Glass.regular.tint(tint), in: shape)
+        if Effects.lighter {
+            materialGlass(content, blur: false) // still see-through, without the live blur
         } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26, *) {
+                content.glassEffect(Glass.regular.tint(tint), in: shape)
+            } else {
+                materialGlass(content)
+            }
+            #else
             materialGlass(content)
+            #endif
         }
-        #else
-        materialGlass(content)
-        #endif
     }
 
-    private func materialGlass(_ content: Content) -> some View {
+    private func materialGlass(_ content: Content, blur: Bool = true) -> some View {
         content
             .background {
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
+                    if blur { shape.fill(.ultraThinMaterial) } else { shape.fill(Color.white.opacity(0.07)) }
                     if let tint { shape.fill(tint) }
                     shape.fill(glassSheen)
                 }
@@ -103,10 +107,14 @@ extension View {
 
     /// Sheets are real glass by themselves on iOS 26. Before that they'd be solid without this.
     @ViewBuilder func glassSheet() -> some View {
-        if #available(iOS 26, *) {
-            self
+        if Effects.lighter {
+            presentationBackground(Color.kikuBg.opacity(0.94)) // the content behind faded, not blurred
         } else {
-            presentationBackground(.ultraThinMaterial)
+            if #available(iOS 26, *) {
+                self
+            } else {
+                presentationBackground(.ultraThinMaterial)
+            }
         }
     }
 
@@ -337,7 +345,16 @@ struct EmptyState: View {
 /// Whether the phone asks for fewer animations (Reduce Motion), as people do on slow phones and when motion bothers them.
 /// Kiku then stops what moves on its own every frame: the glow behind the pages, the pulsing cover, the turning background.
 /// The visualizer still moves, since showing it is a choice.
-var calmMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+var calmMotion: Bool { UIAccessibility.isReduceMotionEnabled || Effects.lighter }
+
+/// Lighter effects, for slower phones: no live blur behind the glass, nothing moving on its own, and the visualizer drawn
+/// half as often. On by itself on phones with less than 4 GB of memory; Settings can change it.
+enum Effects {
+    static var lighter: Bool {
+        get { UserDefaults.standard.object(forKey: "lighterEffects") as? Bool ?? (ProcessInfo.processInfo.physicalMemory < 4 << 30) }
+        set { UserDefaults.standard.set(newValue, forKey: "lighterEffects") }
+    }
+}
 
 /// A grey stand-in, shaped like what's loading, that pulses gently (or sits still with Reduce Motion on).
 struct Skeleton: View {

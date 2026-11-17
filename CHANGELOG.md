@@ -2,6 +2,48 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.7.6 (18 November 2026)
+
+**All devices**
+
+- Lighter effects, in Settings: no blur behind the glass, nothing moving on its own, and the visualizer drawn half as often, so Kiku runs smoothly on slower phones and PCs. It turns itself on for phones with little memory or few cores, and PCs with 4 cores or under 8 GB.
+- Visual has six looks, changed with a tap or click: Canvas (the song's cover cut into a looping film of close-ups and pans), Orb, Ring, Stars, Bars and Waves, on a wash of the cover's colours that swells with the bass.
+- Visuals stay in time over Bluetooth. On iPhone it's automatic, since iOS says how far Bluetooth headphones and AirPods play behind. On Android and Windows, Bluetooth is noticed by itself and Settings has a Bluetooth delay (200 ms to start with) to match your headphones.
+- The equalizer keeps only its presets for the sound itself; the genre ones are gone. iPhone gets the same 11 as Windows.
+
+**Windows**
+
+- The full player's turning background, and the song's position while paused, no longer keep the whole window redrawing every frame.
+
+**Android**
+
+- The turning background in the full player no longer rebuilds the screen every frame, and the Music of the Day sky stands still with lighter effects.
+
+## 1.7.5 (17 November 2026)
+
+**Windows**
+
+- Fixed Kiku freezing when a song starts, while the music kept playing. The taskbar player and the tray panel were see-through windows, and a see-through window's picture could get stuck on its way to the screen (it happened with RivaTuner's overlay running), holding up every window. They're ordinary windows now, with Windows rounding their corners.
+- Fixed the "Reading a state that was created after the snapshot was taken" error that could follow the freeze.
+
+## 1.7.4 (17 November 2026)
+
+**Windows**
+
+- Starting the first song no longer freezes Kiku for half a second. The taskbar player's window is now made when Kiku opens, instead of right after that click.
+- The taskbar player checks where the taskbar is without holding up the rest of Kiku. It used to make every click wait a few milliseconds, four times a second.
+- If Kiku ever stops answering for two seconds, it writes what it was doing to freeze.txt in its data folder (%APPDATA%\Kiku), so the hang can be found and fixed. The file stays on your PC.
+
+## 1.7.3 (17 November 2026)
+
+**Windows**
+
+- Visual has six looks now, changed with a click: Canvas, Orb, Ring, Stars, Bars and Waves. Orb is a glowing shape that breathes with the music, and Stars flies you through a starfield that speeds up on the beat. Every look sits on a wash of the cover's colours that swells with the bass, and the bars and waves glow.
+- Canvas moved into Visual, as its first look, and plays like a short film: the whole cover pushing in, close-ups panning across it and a pull back out, dissolving one into the next. Before, it drifted so slowly it looked like a still picture. The full player is down to Cover and Visual.
+- In time over Bluetooth. Bluetooth headphones play a little behind what Kiku sends them. When Windows is playing through Bluetooth, the visuals now wait for the sound. Settings, While music plays, has a Bluetooth delay slider (200 ms to start with) to match your headphones.
+- The equalizer keeps only its 11 sound presets; the genre presets are gone.
+- A button no longer keeps a white ring after you click it. The ring is for finding your place with the Tab key, and now only shows then.
+
 ## 1.7.2 (17 November 2026)
 
 **Windows**

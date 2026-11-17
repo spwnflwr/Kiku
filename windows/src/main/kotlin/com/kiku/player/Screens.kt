@@ -45,6 +45,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CallToAction
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Speed
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -1223,6 +1226,33 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                         "The song, play and skip, beside the clock. Click the song for the rest",
                         TaskbarUi.enabled,
                     ) { on -> TaskbarUi.switch(on) }
+                    SettingsDivider()
+                    ToggleLine(
+                        Icons.Rounded.Speed, "Lighter effects",
+                        "Smoother on slower PCs: no blur behind the glass and nothing moving on its own",
+                        Motion.lighter,
+                    ) { on -> Motion.switchLighter(on) }
+                    SettingsDivider()
+                    var radio by remember { mutableIntStateOf(Store.bluetoothDelayMs) }
+                    fun pick(fraction: Float) {
+                        radio = (fraction * MAX_BLUETOOTH_DELAY_MS / 10).roundToInt() * 10
+                        Store.bluetoothDelayMs = radio // at once, so the bars below show the change while dragging
+                    }
+                    SettingsRow(
+                        Icons.Rounded.Bluetooth, "Bluetooth delay",
+                        "Visuals wait $radio ms for Bluetooth headphones to catch up" + if (Spectrum.bluetooth) ". Playing through Bluetooth now" else "",
+                        trailing = {
+                            Box(Modifier.width(160.dp).padding(end = 10.dp)) {
+                                ThinSlider(
+                                    radio / MAX_BLUETOOTH_DELAY_MS.toFloat(), "Bluetooth delay", onDrag = { it?.let(::pick) },
+                                    onCommit = {
+                                        pick(it)
+                                        Store.save()
+                                    },
+                                )
+                            }
+                        },
+                    )
                 }
                 Soulseek.account?.let { account ->
                     SettingsGroup("Shared music") {

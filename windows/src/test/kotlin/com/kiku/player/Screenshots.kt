@@ -97,14 +97,14 @@ class Screenshots {
         shot(out, "10-downloads-finished", settle = 4_000) { DownloadsDialog {} }
         Soulseek.downloads.clear()
         fun px(dp: androidx.compose.ui.unit.Dp) = dp.value.toInt()
-        shot(out, "11-tray-idle", width = px(TrayPanelWidth + ShadowRoom * 2), height = px(trayPanelHeight(false) + ShadowRoom * 2)) {
-            TrayPanel({}, {}, Modifier.padding(ShadowRoom))
+        shot(out, "11-tray-idle", width = px(TrayPanelWidth), height = px(trayPanelHeight(false))) {
+            TrayPanel({}, {})
         }
         Player.play(listOf(song), 0) // the test songs are silent
         Thread.sleep(400)
         Player.toggle()
-        shot(out, "12-tray-playing", width = px(TrayPanelWidth + ShadowRoom * 2), height = px(trayPanelHeight(true) + ShadowRoom * 2)) {
-            TrayPanel({}, {}, Modifier.padding(ShadowRoom))
+        shot(out, "12-tray-playing", width = px(TrayPanelWidth), height = px(trayPanelHeight(true))) {
+            TrayPanel({}, {})
         }
         shot(out, "13-licences") { DocumentDialog(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) {} }
         for (light in listOf(false, true)) {

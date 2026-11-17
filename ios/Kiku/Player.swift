@@ -440,17 +440,19 @@ private enum PlayerProblem: Error {
     static let bandsHz: [Float] = [60, 230, 910, 3600, 14000]
     static let minLevel: Float = -15
     static let maxLevel: Float = 15
+    /// Presets for the sound itself, the same as Kiku's on Windows; the genre ones were taken out.
     static let presets: [(name: String, levels: [Float])] = [
-        ("Normal", [3, 0, 0, 0, 3]),
-        ("Classical", [5, 3, -2, 4, 4]),
-        ("Dance", [6, 0, 2, 4, 1]),
         ("Flat", [0, 0, 0, 0, 0]),
-        ("Folk", [3, 0, 0, 2, -1]),
-        ("Heavy Metal", [4, 1, 9, 3, 0]),
-        ("Hip Hop", [5, 3, 0, 1, 3]),
-        ("Jazz", [4, 2, -2, 2, 5]),
-        ("Pop", [-1, 2, 5, 1, -2]),
-        ("Rock", [5, 3, -1, 3, 5]),
+        ("Normal", [3, 0, 0, 0, 3]),
+        ("Bass Booster", [5, 3, 0.5, 0, 0]),
+        ("Bass Reducer", [-5, -3, -0.5, 0, 0]),
+        ("Treble Booster", [0, 0, 0.5, 3, 5]),
+        ("Treble Reducer", [0, 0, -0.5, -3, -5]),
+        ("Vocal Booster", [-2, 0, 3.5, 2.5, -1]),
+        ("Spoken Word", [-2, 0.5, 4, 4.5, 1]),
+        ("Loudness", [5, 0, -1, -3, 3]),
+        ("Late Night", [3, 1, -1, 1.5, 2]),
+        ("Small Speakers", [5, 2.5, 0.5, -2, -4]),
     ]
 
     private(set) var levels: [Float]

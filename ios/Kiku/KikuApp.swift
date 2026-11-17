@@ -579,6 +579,7 @@ private struct SettingsSheet: View {
     @State private var askingToShare = false
     @State private var readingTerms = false
     @State private var readingLicences = false
+    @State private var lighter = Effects.lighter
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -604,6 +605,16 @@ private struct SettingsSheet: View {
                     set: { GenreSorter.shared.answer(arrange: $0) }
                 )) {
                     toggleLabel("square.on.circle.fill", "Arrange by genre", "Looks up genres your files don't name online")
+                }
+                .plainRow(top: 8, bottom: 8, horizontal: 24)
+                Toggle(isOn: Binding(
+                    get: { lighter },
+                    set: {
+                        lighter = $0
+                        Effects.lighter = $0
+                    }
+                )) {
+                    toggleLabel("speedometer", "Lighter effects", "Smoother on slower phones: no blur behind the glass and nothing moving on its own")
                 }
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
                 if let account = Soulseek.shared.account {

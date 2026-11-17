@@ -1,11 +1,10 @@
 package com.kiku.player
 
-import androidx.compose.material.icons.rounded.MovieFilter
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
-import kotlin.math.PI
-import kotlin.math.sin
+import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.Close
@@ -98,6 +97,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -141,10 +141,16 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Where the song is, updated every frame for whoever draws it. */
+/**
+ * Where the song is, for whoever draws it: every frame while it plays, four times a second while paused. It used to
+ * ask for every frame even when paused, which kept the whole window drawing all the time.
+ */
 @Composable
 internal fun rememberPosition(): State<Long> = produceState(Player.positionMs) {
-    while (true) withFrameNanos { value = Player.positionMs }
+    while (true) {
+        value = Player.positionMs
+        if (Player.isPlaying && !Motion.lighter) withFrameNanos {} else delay(if (Player.isPlaying) 50 else 250)
+    }
 }
 
 // ---------- The bar along the bottom ----------
@@ -242,7 +248,7 @@ internal fun Controls(compact: Boolean) {
 
 // ---------- The full player ----------
 
-private enum class PlayerView { Cover, Canvas, Visual }
+private enum class PlayerView { Cover, Visual }
 
 @Composable
 fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
@@ -272,10 +278,8 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                     val side = minOf(maxWidth, maxHeight)
                     AnimatedContent(stage, transitionSpec = { (fadeIn(tween(400, 90)) + scaleIn(tween(450), 0.96f)) togetherWith fadeOut(tween(200)) }, label = "stage") { shown ->
                         when (shown) {
-                            PlayerView.Visual -> VisualizerStage(art, color, Player.isPlaying, Modifier.size(side))
-                            PlayerView.Canvas -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
-                                CoverCanvas(art, Modifier.fillMaxSize(0.9f))
-                            }
+                            // A bigger cover, so the Canvas's close-ups stay sharp.
+                            PlayerView.Visual -> VisualizerStage(rememberArt(song, 1024) ?: art, color, Player.isPlaying, Modifier.size(side))
                             PlayerView.Cover -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
                                 val scale by animateFloatAsState(if (Player.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
                                 if (!Motion.calm) Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
@@ -313,7 +317,6 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
             Box(Modifier.fillMaxWidth()) {
                 Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StageChip("Cover", Icons.Rounded.Album, stage == PlayerView.Cover, glass) { stage = PlayerView.Cover }
-                    StageChip("Canvas", Icons.Rounded.MovieFilter, stage == PlayerView.Canvas, glass) { stage = PlayerView.Canvas }
                     StageChip("Visual", Icons.Rounded.GraphicEq, stage == PlayerView.Visual, glass) { stage = PlayerView.Visual }
                 }
                 Row(
@@ -336,9 +339,10 @@ private fun StageChip(label: String, icon: ImageVector, selected: Boolean, glass
 }
 
 /**
- * The cover as a short film on a loop, like the moving pictures some apps show behind a song: the picture drifts and
- * turns slowly, leans in on the beat, and light passes over it now and then. Every movement repeats exactly every
- * [CANVAS_LOOP_MS], so the loop never jumps. It's the song's own cover, so it works offline and for every song.
+ * The cover cut into a short film on a loop, like the moving pictures some apps show behind a song: [CANVAS_SHOTS],
+ * each a camera move over the picture, dissolving one into the next. It leans in on the beat, and light passes over it
+ * now and then. The last shot dissolves into the first, so the loop never jumps. It's the song's own cover, so it works
+ * offline and for every song.
  */
 @Composable
 internal fun CoverCanvas(art: Art?, modifier: Modifier) {
@@ -350,21 +354,27 @@ internal fun CoverCanvas(art: Art?, modifier: Modifier) {
     val glow = art.palette.getOrElse(1) { art.color }
     Canvas(modifier.shadow(30.dp, shape).clip(shape)) {
         val at = loop?.value ?: 0f
-        val turn = (2 * PI * at).toFloat()
         val beat = if (Motion.calm) 0f else Spectrum.bass()
-        // A crop of the middle of the picture, as wide as the stage, so the drift never shows an edge.
         val image = art.image
         val side = minOf(image.width, image.height)
-        val src = IntSize(side, side)
-        val srcAt = IntOffset((image.width - side) / 2, (image.height - side) / 2)
-        val zoom = 1.32f + 0.07f * sin(turn) + 0.06f * beat
-        withTransform({
-            translate(size.width * 0.06f * sin(turn), size.height * 0.05f * sin(2 * turn))
-            rotate(2.2f * sin(turn + 1f))
-            scale(zoom, zoom)
-        }) {
-            drawImage(image, srcAt, src, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        // A square crop 1/zoom as wide as the cover, around a point moving from the shot's start to its end; t past 1
+        // carries the move on while the shot dissolves away.
+        fun film(shot: Shot, t: Float, alpha: Float) {
+            val crop = side / (lerp(shot.zoomFrom, shot.zoomTo, t) * (1f + 0.08f * beat))
+            val centre = lerp(shot.from, shot.to, t)
+            val x = ((image.width - side) / 2 + centre.x * side - crop / 2).coerceIn(0f, image.width - crop)
+            val y = ((image.height - side) / 2 + centre.y * side - crop / 2).coerceIn(0f, image.height - crop)
+            drawImage(
+                image, IntOffset(x.roundToInt(), y.roundToInt()), IntSize(crop.roundToInt(), crop.roundToInt()),
+                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), alpha = alpha,
+                filterQuality = FilterQuality.Medium, // smooth when shrinking, so a moving close-up doesn't shimmer
+            )
         }
+        val count = CANVAS_SHOTS.size
+        val shot = (at * count).toInt().coerceAtMost(count - 1)
+        val t = at * count - shot
+        film(CANVAS_SHOTS[shot], t, 1f)
+        if (loop != null && t < DISSOLVE) film(CANVAS_SHOTS[(shot + count - 1) % count], 1f + t, 1f - t / DISSOLVE)
         // The cover's second colour, glowing up from below with the bass.
         drawRect(Brush.verticalGradient(listOf(Color.Transparent, glow.copy(alpha = 0.18f + 0.35f * beat)), startY = size.height * 0.45f))
         // Light passes over in the first third of each loop, and is off the picture when the loop starts again.
@@ -381,7 +391,17 @@ internal fun CoverCanvas(art: Art?, modifier: Modifier) {
     }
 }
 
-private const val CANVAS_LOOP_MS = 16_000
+/** A camera move over the cover: its centre, as fractions of the cover, and how far it's zoomed in, from start to end. */
+private class Shot(val from: Offset, val to: Offset, val zoomFrom: Float, val zoomTo: Float)
+
+private val CANVAS_SHOTS = listOf(
+    Shot(Offset(0.5f, 0.5f), Offset(0.5f, 0.5f), 1.05f, 1.3f), // the whole cover, pushing in
+    Shot(Offset(0.3f, 0.32f), Offset(0.7f, 0.32f), 1.7f, 1.7f), // a close-up panning across the top
+    Shot(Offset(0.68f, 0.75f), Offset(0.58f, 0.45f), 1.6f, 1.9f), // another rising up the right side
+    Shot(Offset(0.45f, 0.55f), Offset(0.5f, 0.5f), 1.8f, 1.15f), // pulling back out
+)
+private const val CANVAS_LOOP_MS = 12_000
+private const val DISSOLVE = 0.18f // of a shot
 
 @Composable
 private fun TitleText(song: Song) {
@@ -434,14 +454,15 @@ private fun LiveNote(modifier: Modifier) {
  */
 @Composable
 private fun AmbientArt(art: Art?) {
-    val spin = if (Motion.calm) 0f else rememberInfiniteTransition(label = "bg").animateFloat(0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin").value
+    // Read only where it's drawn, so the turning redraws the picture without rebuilding the screen every frame.
+    val spin = if (Motion.calm) null else rememberInfiniteTransition(label = "bg").animateFloat(0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin")
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f
         Crossfade(art, Modifier.fillMaxSize(), animationSpec = tween(900), label = "ambient") { a ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (a != null) Image(
                     a.ambient, null, contentScale = ContentScale.Crop, alpha = 0.7f,
-                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = spin; scaleX = cover; scaleY = cover },
+                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = spin?.value ?: 0f; scaleX = cover; scaleY = cover },
                 )
             }
         }
@@ -567,14 +588,10 @@ internal fun EqualizerDialog(onClose: () -> Unit) {
                 Text("Equalizer", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 RoundButton(Icons.Rounded.Close, "Close the equalizer", 36, onClick = onClose)
             }
-            // Every preset in view at once, in two kinds, rather than a row that hides most of them past its edge.
-            listOf("GENRES" to true, "TONE" to false).forEach { (heading, genres) ->
-                Text(heading, fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = Subtle, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Eq.presets.forEachIndexed { index, preset ->
-                        if (preset.genre == genres) GlassChip(preset.name, index == Eq.activePreset) { Eq.usePreset(index) }
-                    }
-                }
+            // Every preset in view at once, rather than a row that hides most of them past its edge.
+            Text("PRESETS", fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = Subtle, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Eq.presets.forEachIndexed { index, preset -> GlassChip(preset.name, index == Eq.activePreset) { Eq.usePreset(index) } }
             }
             Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth().height(160.dp)) {

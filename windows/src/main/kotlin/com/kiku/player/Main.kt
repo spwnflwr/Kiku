@@ -74,6 +74,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.sun.jna.platform.win32.Kernel32
+import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
@@ -92,6 +94,11 @@ fun main() {
     // FFmpeg's DLLs unpack here on first use, instead of into a folder in the person's home.
     System.setProperty("org.bytedeco.javacpp.cachedir", File(System.getenv("LOCALAPPDATA") ?: Folders.data.path, "Kiku/native").path)
     if (!OneKiku.claim()) return // Kiku is already running, maybe in the tray: that one comes back instead
+    watchForFreezes()
+    // Made here, before any screen: made later by the audio thread, its state could turn up in the middle of drawing a
+    // screen and stop it with "Reading a state that was created after the snapshot was taken".
+    Spectrum.reset()
+    Motion.calm // the same for its state
     Soulseek.attach() // with sharing on, it signs in straight away so people can reach what's shared
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp), position = WindowPosition(Alignment.Center))
@@ -213,13 +220,51 @@ internal interface User32Extra : StdCallLibrary {
  * then stops what moves on its own every frame: the glow behind the pages, the bars in the player bar, the turning
  * background. The visualizer still moves, since showing it is a choice.
  */
+/**
+ * When the window stops answering for two seconds, writes what every part of Kiku was doing to freeze.txt in its data
+ * folder, replacing the last one, so a hang someone meets can be found afterwards. The file never leaves the PC.
+ */
+private fun watchForFreezes() = thread(isDaemon = true, name = "Kiku freeze watch") {
+    while (true) {
+        val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val asked = System.currentTimeMillis()
+        SwingUtilities.invokeLater { answered.set(true) }
+        Thread.sleep(2_000)
+        if (answered.get()) continue
+        val threads = Thread.getAllStackTraces().entries.sortedBy { it.key.name != "AWT-EventQueue-0" } // the stuck one first
+        val report = "Kiku ${System.getProperty("jpackage.app-version") ?: ""} stopped answering at ${java.time.LocalDateTime.now()}\n\n" +
+            threads.joinToString("\n\n") { (thread, stack) -> "${thread.name} (${thread.state})\n" + stack.joinToString("\n") { "    at $it" } }
+        runCatching { File(Folders.data, "freeze.txt").writeText(report) }
+        while (!answered.get()) Thread.sleep(200) // one report for each freeze
+        runCatching { File(Folders.data, "freeze.txt").appendText("\n\nIt answered again after ${(System.currentTimeMillis() - asked) / 1000.0} seconds.\n") }
+    }
+}
+
 object Motion {
     // shortcut: read once when Kiku starts; watch WM_SETTINGCHANGE if people expect it to follow the setting live.
-    val calm: Boolean by lazy {
+    private val animationsOff: Boolean by lazy {
         runCatching {
             val on = IntByReference(1)
             Native.load("user32", User32Extra::class.java).SystemParametersInfoW(0x1042, 0, on, 0) && on.value == 0 // SPI_GETCLIENTAREAANIMATION
         }.getOrDefault(false)
+    }
+
+    /**
+     * Lighter effects, for slower PCs: no live blur behind the glass, nothing moving on its own, and the visualizer
+     * drawn half as often. On by itself with 4 cores or fewer, or under 8 GB of memory; Settings can change it.
+     */
+    var lighter by mutableStateOf(Store.lighterEffects ?: slowPc()); private set
+    val calm get() = animationsOff || lighter
+
+    fun switchLighter(on: Boolean) {
+        lighter = on
+        Store.lighterEffects = on
+        Store.save()
+    }
+
+    private fun slowPc(): Boolean {
+        val memory = runCatching { WinBase.MEMORYSTATUSEX().also { Kernel32.INSTANCE.GlobalMemoryStatusEx(it) }.ullTotalPhys.toLong() }.getOrDefault(0L)
+        return Runtime.getRuntime().availableProcessors() <= 4 || memory in 1 until (8L shl 30)
     }
 }
 
@@ -254,6 +299,15 @@ private fun darkTitleBar(handle: Long) = runCatching {
     val window = WinDef.HWND(Pointer(handle))
     dwm.DwmSetWindowAttribute(window, 20, IntByReference(1).pointer, 4) // immersive dark mode
     dwm.DwmSetWindowAttribute(window, 35, IntByReference(0x000F0D0D).pointer, 4) // caption colour, as 0x00BBGGRR
+}
+
+/**
+ * Windows 11 rounds [handle]'s corners itself. Kiku's small windows used to be see-through to look rounded, but a
+ * see-through window's frames could get stuck on their way to the screen (with RivaTuner's overlay running, at least),
+ * and every window waited behind it: the whole of Kiku froze while the music played on.
+ */
+internal fun roundCorners(handle: Long) = runCatching {
+    Native.load("dwmapi", Dwm::class.java).DwmSetWindowAttribute(WinDef.HWND(Pointer(handle)), 33, IntByReference(2).pointer, 4) // corner preference: round
 }
 
 /** Compose's own scrollbars are black, which can't be seen on Kiku's dark pages. */

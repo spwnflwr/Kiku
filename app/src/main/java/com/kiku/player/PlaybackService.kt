@@ -182,6 +182,12 @@ object Loudness {
     }
 }
 
+/** Preset names phones give their equalizers for kinds of music, in lower case. */
+private val GENRE_PRESETS = setOf(
+    "classical", "dance", "folk", "heavy metal", "hip hop", "hip-hop", "jazz", "pop", "rock", "r&b", "latin", "electronic",
+    "acoustic", "blues", "country", "reggae", "lounge", "piano", "metal", "soul", "rap", "edm", "k-pop",
+)
+
 /** The platform's equalizer on the player's audio. Unlike the boost, it stays how you left it. */
 object Eq {
     private var equalizer: Equalizer? = null
@@ -189,6 +195,7 @@ object Eq {
     /** Centre frequency of each band in Hz. Empty when the device has no equalizer. */
     var bandsHz by mutableStateOf(emptyList<Int>()); private set
     var presets by mutableStateOf(emptyList<String>()); private set
+    private var presetIds = emptyList<Short>() // the phone's own number for each of [presets]
     var activePreset by mutableIntStateOf(-1); private set
     /** Each band's level in millibels. */
     val levels = mutableStateListOf<Int>()
@@ -203,7 +210,10 @@ object Eq {
         minLevel = eq.bandLevelRange[0].toInt()
         maxLevel = eq.bandLevelRange[1].toInt()
         bandsHz = List(bands) { eq.getCenterFreq(it.toShort()) / 1000 }
-        presets = List(eq.numberOfPresets.toInt()) { eq.getPresetName(it.toShort()) }
+        // Only presets for the sound itself (Normal, Flat, bass and the like): the genre ones were taken out.
+        val kept = (0 until eq.numberOfPresets).map { it.toShort() }.filter { eq.getPresetName(it).lowercase() !in GENRE_PRESETS }
+        presetIds = kept
+        presets = kept.map { eq.getPresetName(it) }
         val saved = prefs?.getString("eq", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == bands }
         levels.clear()
         levels.addAll(saved ?: List(bands) { 0 })
@@ -221,7 +231,7 @@ object Eq {
 
     fun usePreset(index: Int) {
         val eq = equalizer ?: return
-        eq.usePreset(index.toShort())
+        eq.usePreset(presetIds.getOrNull(index) ?: return)
         for (band in levels.indices) levels[band] = eq.getBandLevel(band.toShort()).toInt()
         activePreset = index
         eq.enabled = levels.any { it != 0 }

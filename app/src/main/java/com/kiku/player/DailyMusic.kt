@@ -384,9 +384,9 @@ private fun PickRow(pick: DailyPick, songs: List<Song>, onPlaySong: (Song) -> Un
 private fun WeatherScene(weather: Weather?, isDay: Boolean, modifier: Modifier) {
     // A gentle 20 frames a second: this sits on the home screen and shouldn't work the phone hard.
     val time = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(Motion.calm) {
         val start = System.nanoTime()
-        while (true) {
+        while (!Motion.calm) { // with lighter effects or no animations, the sky stands still
             time.floatValue = (System.nanoTime() - start) / 1e9f
             delay(50)
         }

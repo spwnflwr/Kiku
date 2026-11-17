@@ -50,6 +50,10 @@ object Store {
     var taskbarPlayer = true
     /** Kiku's own volume, 0 to 1 as its slider shows it. */
     var volume = 1f
+    /** How far a Bluetooth speaker plays behind what Kiku sends it, which the visuals wait for. Windows doesn't say. */
+    var bluetoothDelayMs = 200
+    /** Lighter effects as chosen in Settings, or null to go by how fast the PC is. */
+    var lighterEffects: Boolean? = null
 
     init {
         load()
@@ -69,6 +73,8 @@ object Store {
         closeToTray = json.optBoolean("closeToTray", true)
         taskbarPlayer = json.optBoolean("taskbarPlayer", true)
         volume = json.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
+        bluetoothDelayMs = json.optInt("bluetoothDelayMs", 200).coerceIn(0, MAX_BLUETOOTH_DELAY_MS)
+        lighterEffects = if (json.has("lighterEffects")) json.optBoolean("lighterEffects") else null
         playlists = json.optJSONArray("playlists")?.let { array ->
             List(array.length()) { i ->
                 val p = array.getJSONObject(i)
@@ -93,6 +99,8 @@ object Store {
             .put("closeToTray", closeToTray)
             .put("taskbarPlayer", taskbarPlayer)
             .put("volume", volume.toDouble())
+            .put("bluetoothDelayMs", bluetoothDelayMs)
+            .put("lighterEffects", lighterEffects) // null leaves it out
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))
         runCatching {
             file.parentFile?.mkdirs()
@@ -109,6 +117,7 @@ object Store {
 data class Playlist(val id: String, val name: String, val songPaths: List<String>, val description: String = "", val cover: String = "")
 
 const val LIKED_ID = "liked"
+const val MAX_BLUETOOTH_DELAY_MS = 500
 
 enum class SortOrder(val label: String) {
     TitleAz("A–Z"),

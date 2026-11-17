@@ -443,9 +443,10 @@ private fun LoudnessControl() {
  */
 @Composable
 private fun AmbientArt(art: Art?) {
-    val spin = if (Motion.calm) 0f else rememberInfiniteTransition(label = "bg").animateFloat(
+    // Read only where it's drawn, so the turning redraws the picture without rebuilding the screen every frame.
+    val spin = if (Motion.calm) null else rememberInfiniteTransition(label = "bg").animateFloat(
         0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin",
-    ).value
+    )
     // Clipped because the scaled image overflows the screen, which would show above the player as it slides up.
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f
@@ -454,7 +455,7 @@ private fun AmbientArt(art: Art?) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (a != null) Image(
                     a.ambient, null, contentScale = ContentScale.Crop, alpha = 0.7f,
-                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = spin; scaleX = cover; scaleY = cover },
+                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = spin?.value ?: 0f; scaleX = cover; scaleY = cover },
                 )
             }
         }

@@ -125,6 +125,8 @@ final class Spectrum {
         let rate = Float(buffer.format.sampleRate)
         guard count > 0, rate > 0 else { return }
         let hopTime = UInt64(Double(hop) / Double(rate) * 1e9)
+        // Bluetooth headphones and AirPods play a little behind what the phone sends them, and iOS says by how much.
+        let latency = UInt64(max(AVAudioSession.sharedInstance().outputLatency, 0) * 1e9)
         showAt = max(showAt, time)
         if showAt > time + 500_000_000 { showAt = time + 500_000_000 }
         for frame in 0..<frames {
@@ -136,7 +138,7 @@ final class Spectrum {
                 showAt += hopTime
                 lock.lock()
                 analyzer.analyze(block, sampleRate: rate, into: &queue[head])
-                queueTimes[head] = showAt
+                queueTimes[head] = showAt + latency
                 head = (head + 1) % queue.count
                 if head == tail { tail = (tail + 1) % queue.count }
                 lock.unlock()
@@ -188,7 +190,7 @@ struct LiveCanvas: View {
     let draw: (inout GraphicsContext, CGSize) -> Void
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !visible || !Player.shared.visualsAwake)) { timeline in
+        TimelineView(.animation(minimumInterval: Effects.lighter ? 1.0 / 30 : 1.0 / 60, paused: !visible || !Player.shared.visualsAwake)) { timeline in
             Canvas { context, size in
                 _ = timeline.date
                 Spectrum.shared.advance()
@@ -271,22 +273,27 @@ struct LiveArt: View {
 }
 
 private enum VisualStyle: String, CaseIterable {
-    case ring = "Ring", bars = "Bars", waves = "Waves"
+    case canvas = "Canvas", orb = "Orb", ring = "Ring", stars = "Stars", bars = "Bars", waves = "Waves"
 }
 
-/// The big visualizer in the player. Tap it to change style.
+/// The big visualizer in the player, in the colours of the song's cover when it has one. Tap it to change style.
 struct VisualizerStage: View {
     let art: Art?
     let color: Color
-    @State private var style = VisualStyle.ring
+    @State private var style = VisualStyle.canvas
 
     var body: some View {
         ZStack(alignment: .bottom) {
+            Wash(colors: colors)
             ZStack {
                 switch style {
+                case .canvas:
+                    if let art { CoverFilm(image: art.image, glow: colors[1]) } else { LiveArt() }
+                case .orb: Glowing { Orb(colors: colors) }
                 case .ring: ringView
-                case .bars: MirrorBars(colors: colors)
-                case .waves: Waves(colors: colors)
+                case .stars: Stars(colors: colors)
+                case .bars: Glowing { MirrorBars(colors: colors) }
+                case .waves: Glowing { Waves(colors: colors) }
                 }
             }
             .id(style)
@@ -342,6 +349,176 @@ private struct SpinningCover: View {
                 .overlay(Image(uiImage: image).resizable().scaledToFill())
                 .clipShape(Circle())
                 .rotationEffect(.degrees(Player.shared.position * 20))
+        }
+    }
+}
+
+/// The cover's colours washed across the stage, swelling with the bass, so no style sits on bare black.
+private struct Wash: View {
+    let colors: [Color]
+
+    var body: some View {
+        LiveCanvas { context, size in
+            let all = Path(CGRect(origin: .zero, size: size))
+            context.fill(all, with: .linearGradient(Gradient(colors: colors.map { $0.opacity(0.55) }), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
+            context.fill(all, with: .color(.black.opacity(0.45)))
+            let beat = CGFloat(Spectrum.shared.bass())
+            let radius = min(size.width, size.height) * (0.45 + 0.25 * beat)
+            let hub = CGPoint(x: size.width / 2, y: size.height / 2)
+            context.fill(all, with: .radialGradient(Gradient(colors: [colors[0].opacity(0.1 + 0.4 * Double(beat)), .clear]), center: hub, startRadius: 0, endRadius: radius))
+        }
+    }
+}
+
+/// Drawn twice: blurred underneath, for the glow of neon, then sharp on top. Not with lighter effects: a second, blurred
+/// copy every frame is real work for a slow phone.
+private struct Glowing<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            if !Effects.lighter { content().blur(radius: 14) }
+            content()
+        }
+    }
+}
+
+/// A soft shape breathing out from the middle, each direction one part of the music, in three layers turning apart.
+private struct Orb: View {
+    let colors: [Color]
+
+    var body: some View {
+        LiveCanvas { context, size in
+            let points = 36
+            let beat = CGFloat(Spectrum.shared.bass())
+            let spin = calmMotion ? 0 : CGFloat(Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 40) / 40 * 2 * Double.pi)
+            let side = min(size.width, size.height)
+            let hub = CGPoint(x: size.width / 2, y: size.height / 2)
+            for layer in stride(from: 2, through: 0, by: -1) { // the widest, faintest one at the back
+                let base = side * (0.15 + 0.06 * CGFloat(layer)) * (1 + 0.12 * beat)
+                let reach = side * (0.2 - 0.04 * CGFloat(layer))
+                let spots: [CGPoint] = (0..<points).map { i in
+                    // Mirrored, so bass and treble each sit on both sides.
+                    let level = CGFloat(Spectrum.shared.band(i < points / 2 ? i : points - 1 - i, of: points / 2))
+                    let angle = 2 * CGFloat.pi * CGFloat(i) / CGFloat(points) + (layer == 1 ? -spin : spin) + CGFloat(layer) * 0.7
+                    return CGPoint(x: hub.x + cos(angle) * (base + reach * level), y: hub.y + sin(angle) * (base + reach * level))
+                }
+                // Through the middle of each pair of neighbours, curving at the points, so the outline has no corners.
+                func middle(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+                var path = Path()
+                path.move(to: middle(spots[points - 1], spots[0]))
+                for i in 0..<points { path.addQuadCurve(to: middle(spots[i], spots[(i + 1) % points]), control: spots[i]) }
+                path.closeSubpath()
+                let color = colors[layer % colors.count]
+                var shape = context
+                shape.opacity = 0.4 + 0.25 * Double(2 - layer)
+                shape.fill(path, with: .radialGradient(Gradient(colors: [color, color.opacity(0.2)]), center: hub, startRadius: 0, endRadius: base + reach))
+            }
+        }
+    }
+}
+
+private final class StarField {
+    var angles: [CGFloat]
+    var depths: [CGFloat] // 0 in the middle, 1 at the edge
+    var last: UInt64 = 0
+
+    init(count: Int) {
+        angles = (0..<count).map { _ in CGFloat.random(in: 0..<(2 * .pi)) }
+        depths = (0..<count).map { _ in CGFloat.random(in: 0..<1) }
+    }
+}
+
+/// Flying through stars: they stream out from the middle, faster when the bass hits, and stop when the music does.
+private struct Stars: View {
+    let colors: [Color]
+    @State private var field = StarField(count: Effects.lighter ? 90 : 180)
+
+    var body: some View {
+        LiveCanvas { context, size in
+            let beat = CGFloat(Spectrum.shared.bass())
+            let time = DispatchTime.now().uptimeNanoseconds
+            let seconds = field.last == 0 || time < field.last ? 0 : min(CGFloat(time - field.last) / 1e9, 0.1)
+            field.last = time
+            let reach = max(size.width, size.height) * 0.75
+            let hub = CGPoint(x: size.width / 2, y: size.height / 2)
+            for i in 0..<field.depths.count {
+                field.depths[i] += seconds * (0.06 + 0.9 * beat) * (0.4 + field.depths[i]) // quicker as they come closer
+                if field.depths[i] > 1 {
+                    field.depths[i] = 0.02
+                    field.angles[i] = CGFloat.random(in: 0..<(2 * .pi))
+                }
+                let depth = field.depths[i]
+                let far = depth * depth * reach // squared, so they gather in the distance like real perspective
+                let near = far * (0.93 - 0.12 * beat) // longer streaks at speed
+                let way = CGPoint(x: cos(field.angles[i]), y: sin(field.angles[i]))
+                var streak = Path()
+                streak.move(to: CGPoint(x: hub.x + way.x * near, y: hub.y + way.y * near))
+                streak.addLine(to: CGPoint(x: hub.x + way.x * far, y: hub.y + way.y * far))
+                let color = colors[i % colors.count].opacity(Double(min(max(depth, 0.15), 1)))
+                context.stroke(streak, with: .color(color), style: StrokeStyle(lineWidth: 1.5 * (0.5 + 2.5 * depth), lineCap: .round))
+            }
+        }
+    }
+}
+
+/// A camera move over the cover: its centre, as fractions of the cover, and how far it's zoomed in, from start to end.
+private struct Shot {
+    let from: CGPoint
+    let to: CGPoint
+    let zoomFrom: CGFloat
+    let zoomTo: CGFloat
+}
+
+private let canvasShots = [
+    Shot(from: CGPoint(x: 0.5, y: 0.5), to: CGPoint(x: 0.5, y: 0.5), zoomFrom: 1.05, zoomTo: 1.3), // the whole cover, pushing in
+    Shot(from: CGPoint(x: 0.3, y: 0.32), to: CGPoint(x: 0.7, y: 0.32), zoomFrom: 1.7, zoomTo: 1.7), // a close-up panning across the top
+    Shot(from: CGPoint(x: 0.68, y: 0.75), to: CGPoint(x: 0.58, y: 0.45), zoomFrom: 1.6, zoomTo: 1.9), // another rising up the right side
+    Shot(from: CGPoint(x: 0.45, y: 0.55), to: CGPoint(x: 0.5, y: 0.5), zoomFrom: 1.8, zoomTo: 1.15), // pulling back out
+]
+private let canvasLoopSeconds = 12.0
+private let dissolve: CGFloat = 0.18 // of a shot
+
+/// The cover cut into a short film on a loop: four camera moves over the picture, dissolving one into the next. It leans
+/// in on the beat, and light passes over it now and then. The last shot dissolves into the first, so the loop never
+/// jumps. It's the song's own cover, so it works offline and for every song.
+private struct CoverFilm: View {
+    let image: UIImage
+    let glow: Color
+
+    var body: some View {
+        LiveCanvas { context, size in
+            let at = calmMotion ? 0 : CGFloat(Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: canvasLoopSeconds) / canvasLoopSeconds)
+            let beat = calmMotion ? 0 : CGFloat(Spectrum.shared.bass())
+            let picture = context.resolve(Image(uiImage: image))
+            let width = image.size.width, height = image.size.height
+            let side = min(width, height)
+            let stage = max(size.width, size.height)
+            // A square crop 1/zoom as wide as the cover, around a point moving from the shot's start to its end; t past
+            // 1 carries the move on while the shot dissolves away.
+            func film(_ shot: Shot, _ t: CGFloat, _ alpha: Double) {
+                let crop = side / ((shot.zoomFrom + (shot.zoomTo - shot.zoomFrom) * t) * (1 + 0.08 * beat))
+                let x = min(max((width - side) / 2 + (shot.from.x + (shot.to.x - shot.from.x) * t) * side - crop / 2, 0), width - crop)
+                let y = min(max((height - side) / 2 + (shot.from.y + (shot.to.y - shot.from.y) * t) * side - crop / 2, 0), height - crop)
+                let scale = stage / crop
+                var frame = context
+                frame.opacity = alpha
+                frame.draw(picture, in: CGRect(x: -x * scale, y: -y * scale, width: width * scale, height: height * scale))
+            }
+            let count = canvasShots.count
+            let shot = min(Int(at * CGFloat(count)), count - 1)
+            let t = at * CGFloat(count) - CGFloat(shot)
+            film(canvasShots[shot], t, 1)
+            if !calmMotion && t < dissolve { film(canvasShots[(shot + count - 1) % count], 1 + t, Double(1 - t / dissolve)) }
+            let all = Path(CGRect(origin: .zero, size: size))
+            // The cover's second colour, glowing up from below with the bass.
+            context.fill(all, with: .linearGradient(Gradient(colors: [.clear, glow.opacity(0.18 + 0.35 * Double(beat))]), startPoint: CGPoint(x: 0, y: size.height * 0.45), endPoint: CGPoint(x: 0, y: size.height)))
+            // Light passes over in the first third of each loop, and is off the picture when the loop starts again.
+            if at < 0.33 {
+                let x = -0.5 * size.width + 2 * size.width * (at / 0.33)
+                context.fill(all, with: .linearGradient(Gradient(colors: [.clear, .white.opacity(0.13), .clear]), startPoint: CGPoint(x: x - size.width * 0.25, y: 0), endPoint: CGPoint(x: x + size.width * 0.25, y: size.height)))
+            }
+            context.fill(all, with: .radialGradient(Gradient(colors: [.clear, .black.opacity(0.4)]), center: CGPoint(x: size.width / 2, y: size.height / 2), startRadius: 0, endRadius: stage * 0.72))
         }
     }
 }

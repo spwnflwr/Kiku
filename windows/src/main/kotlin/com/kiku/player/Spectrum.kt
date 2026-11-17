@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +51,13 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.concurrent.thread
+import kotlin.random.Random
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 
 const val SPECTRUM_BANDS = 48
 internal const val FFT_SIZE = 2048
@@ -153,6 +161,23 @@ object Spectrum {
     private var tail = 0
     private val fresh = FloatArray(SPECTRUM_BANDS)
 
+    /**
+     * True while Windows plays through Bluetooth. The radio link adds a delay Windows doesn't report, so the visuals
+     * wait [Store.bluetoothDelayMs] longer to stay with what's heard.
+     */
+    @Volatile var bluetooth = false; private set // plain, not screen state: other threads set and read it
+
+    init {
+        // shortcut: asks Windows every 2 seconds while something draws the music; listen for device changes
+        // (IMMNotificationClient) if a switch of speakers needs catching sooner.
+        thread(isDaemon = true, name = "Kiku speaker check") {
+            while (true) {
+                if (System.nanoTime() - lastUiFrame < 2_000_000_000L) bluetooth = speakerIsBluetooth()
+                Thread.sleep(2_000)
+            }
+        }
+    }
+
     /** A new song or a jump: what was queued will never be heard. */
     fun reset() {
         filled = 0
@@ -162,12 +187,13 @@ object Spectrum {
     /** Interleaved stereo at [OUTPUT_RATE]; the first frame is heard at [heardAt] (System.nanoTime). */
     fun feed(samples: FloatArray, frames: Int, heardAt: Long) {
         if (System.nanoTime() - lastUiFrame > 1_000_000_000L) return // nobody's looking: save the work
+        val radio = if (bluetooth) Store.bluetoothDelayMs * 1_000_000L else 0L
         for (f in 0 until frames) {
             block[filled++] = (samples[f * 2] + samples[f * 2 + 1]) * 0.5f
             if (filled == FFT_SIZE) {
                 synchronized(queue) {
                     analyzer.analyze(block, OUTPUT_RATE, queue[head])
-                    queueTimes[head] = heardAt + f * 1_000_000_000L / OUTPUT_RATE
+                    queueTimes[head] = heardAt + radio + f * 1_000_000_000L / OUTPUT_RATE
                     head = (head + 1) % queue.size
                     if (head == tail) tail = (tail + 1) % queue.size
                 }
@@ -186,6 +212,7 @@ object Spectrum {
                 advance(if (last == 0L) 0f else (frame - last) / 1e9f)
                 last = frame
             }
+            if (Motion.lighter) delay(20) // about 30 frames a second instead of every one the screen can show
         }
     }
 
@@ -286,12 +313,12 @@ fun SpectrumArt(
     }
 }
 
-private enum class VisualStyle(val label: String) { Ring("Ring"), Bars("Bars"), Waves("Waves") }
+private enum class VisualStyle(val label: String) { Canvas("Canvas"), Orb("Orb"), Ring("Ring"), Stars("Stars"), Bars("Bars"), Waves("Waves") }
 
 /** The big visualizer in the player, in the colours of the song's cover when it has one. Click it to change style. */
 @Composable
 fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifier = Modifier) {
-    var style by rememberSaveable { mutableStateOf(VisualStyle.Ring) }
+    var style by rememberSaveable { mutableStateOf(VisualStyle.Canvas) }
     val colors = art?.palette?.takeIf { it.size > 1 } ?: listOf(color, lerp(color, Color.White, 0.4f), Color.White)
     Box(
         modifier.clip(RoundedCornerShape(24.dp)).clickable(interactionSource = null, indication = null, onClickLabel = "Change visualizer") {
@@ -299,13 +326,25 @@ fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifie
         },
         contentAlignment = Alignment.Center,
     ) {
+        // The cover's colours washed across the stage, swelling with the bass, so no style sits on bare black. Its
+        // colours, not a blurred copy of it: the blur kept lettering and edges as smudges.
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.linearGradient(colors.map { it.copy(alpha = 0.55f) }))
+            drawRect(Color.Black.copy(alpha = 0.45f))
+            val beat = Spectrum.bass()
+            val radius = size.minDimension * (0.45f + 0.25f * beat)
+            drawCircle(Brush.radialGradient(listOf(colors.first().copy(alpha = 0.1f + 0.4f * beat), Color.Transparent), center, radius), radius)
+        }
         Crossfade(style, Modifier.fillMaxSize(), animationSpec = tween(450), label = "visualStyle") { current ->
             when (current) {
+                VisualStyle.Canvas -> CoverCanvas(art, Modifier.fillMaxSize())
+                VisualStyle.Orb -> Glowing { Orb(colors, it) }
                 VisualStyle.Ring -> SpectrumArt(Modifier.fillMaxSize(), if (art != null) Brush.sweepGradient(colors + colors.first()) else ringBrush) {
                     if (art != null) SpinningCover(art, playing) else LogoMark(Modifier.fillMaxWidth(0.3f))
                 }
-                VisualStyle.Bars -> MirrorBars(colors, Modifier.fillMaxSize())
-                VisualStyle.Waves -> Waves(colors, Modifier.fillMaxSize())
+                VisualStyle.Stars -> Stars(colors, Modifier.fillMaxSize())
+                VisualStyle.Bars -> Glowing { MirrorBars(colors, it) }
+                VisualStyle.Waves -> Glowing { Waves(colors, it) }
             }
         }
         Text(
@@ -327,6 +366,79 @@ private fun SpinningCover(art: Art, playing: Boolean) {
         art.image, null, contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(0.5f).graphicsLayer { rotationZ = turn.value }.clip(CircleShape),
     )
+}
+
+/** [draw] twice: blurred underneath, for the glow of neon, then sharp on top. Not with lighter effects. */
+@Composable
+private fun Glowing(draw: @Composable (Modifier) -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        if (!Motion.lighter) draw(Modifier.fillMaxSize().blur(18.dp, BlurredEdgeTreatment.Unbounded))
+        draw(Modifier.fillMaxSize())
+    }
+}
+
+/** A soft shape breathing out from the middle, each direction one part of the music, in three layers turning apart. */
+@Composable
+private fun Orb(colors: List<Color>, modifier: Modifier) {
+    val turn = rememberInfiniteTransition(label = "orb").animateFloat(0f, 2 * PI.toFloat(), infiniteRepeatable(tween(40_000, easing = LinearEasing)), label = "orbTurn")
+    val path = remember { Path() }
+    Canvas(modifier) {
+        val points = 36
+        val beat = Spectrum.bass()
+        val spin = if (Motion.calm) 0f else turn.value
+        for (layer in 2 downTo 0) { // the widest, faintest one at the back
+            val base = size.minDimension * (0.15f + 0.06f * layer) * (1f + 0.12f * beat)
+            val reach = size.minDimension * (0.2f - 0.04f * layer)
+            val spots = List(points) { i ->
+                // Mirrored, so bass and treble each sit on both sides.
+                val level = Spectrum.band(if (i < points / 2) i else points - 1 - i, points / 2)
+                val angle = 2 * PI.toFloat() * i / points + (if (layer == 1) -spin else spin) + layer * 0.7f
+                center + Offset(cos(angle), sin(angle)) * (base + reach * level)
+            }
+            // Through the middle of each pair of neighbours, curving at the points, so the outline has no corners.
+            path.reset()
+            val start = (spots.last() + spots[0]) / 2f
+            path.moveTo(start.x, start.y)
+            for (i in spots.indices) {
+                val middle = (spots[i] + spots[(i + 1) % points]) / 2f
+                path.quadraticBezierTo(spots[i].x, spots[i].y, middle.x, middle.y)
+            }
+            path.close()
+            val color = colors[layer % colors.size]
+            drawPath(path, Brush.radialGradient(listOf(color, color.copy(alpha = 0.2f)), center, base + reach), alpha = 0.4f + 0.25f * (2 - layer))
+        }
+    }
+}
+
+/** Flying through stars: they stream out from the middle, faster when the bass hits, and stop when the music does. */
+@Composable
+private fun Stars(colors: List<Color>, modifier: Modifier) {
+    val count = 180
+    val angles = remember { FloatArray(count) { Random.nextFloat() * 2 * PI.toFloat() } }
+    val depths = remember { FloatArray(count) { Random.nextFloat() } } // 0 in the middle, 1 at the edge
+    val last = remember { LongArray(1) }
+    Canvas(modifier) {
+        val beat = Spectrum.bass() // read here, so this draws again every frame the music moves
+        val now = System.nanoTime()
+        val seconds = if (last[0] == 0L) 0f else ((now - last[0]) / 1e9f).coerceAtMost(0.1f)
+        last[0] = now
+        val reach = size.maxDimension * 0.75f
+        val width = 1.5.dp.toPx()
+        for (i in 0 until count) {
+            if (!Motion.calm) depths[i] += seconds * (0.06f + 0.9f * beat) * (0.4f + depths[i]) // quicker as they come closer
+            if (depths[i] > 1f) {
+                depths[i] = 0.02f
+                angles[i] = Random.nextFloat() * 2 * PI.toFloat()
+            }
+            val depth = depths[i]
+            val way = Offset(cos(angles[i]), sin(angles[i]))
+            val far = depth * depth * reach // squared, so they gather in the distance like real perspective
+            drawLine(
+                colors[i % colors.size], center + way * (far * (0.93f - 0.12f * beat)), center + way * far, // longer streaks at speed
+                strokeWidth = width * (0.5f + 2.5f * depth), cap = StrokeCap.Round, alpha = depth.coerceIn(0.15f, 1f),
+            )
+        }
+    }
 }
 
 @Composable

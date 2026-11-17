@@ -30,13 +30,14 @@ private val Sheen = Brush.verticalGradient(
 
 /**
  * Liquid glass: a see-through surface with a bright rim and a soft sheen along its top, so it reads as curved glass
- * catching the light. Given a [state] it also blurs what's behind it on Android 12+. Surfaces over the app's soft
- * gradients have nothing to blur, so they skip the state.
+ * catching the light. Given a [state] it also blurs what's behind it on Android 12+, unless effects are lighter: then
+ * it stays see-through, as on older Android. Surfaces over the app's soft gradients have nothing to blur, so they skip
+ * the state.
  */
 fun Modifier.liquidGlass(shape: Shape, state: HazeState? = null, tint: Color = Color.White.copy(alpha = 0.07f)): Modifier =
     clip(shape)
         .then(
-            if (state == null || Build.VERSION.SDK_INT < 31) {
+            if (state == null || Build.VERSION.SDK_INT < 31 || Motion.lighter) {
                 Modifier.background(tint)
             } else {
                 Modifier.hazeChild(

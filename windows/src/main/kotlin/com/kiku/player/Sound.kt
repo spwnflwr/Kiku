@@ -91,13 +91,12 @@ internal fun softClip(x: Float): Float {
 
 private const val SOFT_KNEE = 0.6f
 
-/** A ready-made equalizer setting: for a kind of music, or for the sound itself ([genre] false). */
-class Preset(val name: String, val levels: List<Float>, val genre: Boolean)
+/** A ready-made equalizer setting for the sound itself. */
+class Preset(val name: String, val levels: List<Float>)
 
-private fun genre(name: String, vararg db: Float) = Preset(name, db.toList(), genre = true)
-private fun tone(name: String, vararg db: Float) = Preset(name, db.toList(), genre = false)
+private fun tone(name: String, vararg db: Float) = Preset(name, db.toList())
 
-/** The equalizer and loudness boost. The phones' presets, and those of Apple Music and Spotify, on the same five bands. */
+/** The equalizer and loudness boost. The phones' sound presets, on the same five bands. */
 object Eq {
     val bandsHz = listOf(60f, 230f, 910f, 3_600f, 14_000f)
     const val MIN_LEVEL = -15f
@@ -114,21 +113,6 @@ object Eq {
         tone("Loudness", 5f, 0f, -1f, -3f, 3f),
         tone("Late Night", 3f, 1f, -1f, 1.5f, 2f),
         tone("Small Speakers", 5f, 2.5f, 0.5f, -2f, -4f),
-        genre("Acoustic", 5f, 2.5f, 2f, 4f, 3f),
-        genre("Classical", 5f, 3f, -2f, 4f, 4f),
-        genre("Dance", 6f, 0f, 2f, 4f, 1f),
-        genre("Deep", 4f, 1.5f, 2.5f, -0.5f, -4f),
-        genre("Electronic", 4f, 0.5f, 0f, 1f, 4.5f),
-        genre("Folk", 3f, 0f, 0f, 2f, -1f),
-        genre("Heavy Metal", 4f, 1f, 9f, 3f, 0f),
-        genre("Hip Hop", 5f, 3f, 0f, 1f, 3f),
-        genre("Jazz", 4f, 2f, -2f, 2f, 5f),
-        genre("Latin", 4f, 0f, -1.5f, -0.5f, 4f),
-        genre("Lounge", -2f, 1f, 3f, -0.5f, 1.5f),
-        genre("Piano", 2.5f, 1f, 2f, 4f, 3f),
-        genre("Pop", -1f, 2f, 5f, 1f, -2f),
-        genre("R&B", 5f, 3f, -2f, 2.5f, 3.5f),
-        genre("Rock", 5f, 3f, -1f, 3f, 5f),
     )
     const val MAX_BOOST = 300
 

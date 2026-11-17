@@ -74,6 +74,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -171,6 +175,7 @@ class MainActivity : ComponentActivity() {
         Soulseek.attach(this)
         UserLibrary.attach(this)
         Motion.attach(this)
+        Spectrum.attach(applicationContext)
         GenreSorter.attach(this)
         DailyMusic.attach(this)
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
@@ -462,11 +467,28 @@ private fun MainScreen(player: Player?) {
  * the pages, the pulsing cover, the turning background. The visualizer still moves, since showing it is a choice.
  */
 object Motion {
-    var calm by mutableStateOf(false); private set
+    private var animationsOff by mutableStateOf(false)
+    /**
+     * Lighter effects, for slower phones: no live blur behind the glass, nothing moving on its own, and the visualizer
+     * drawn half as often. On by itself on phones with little memory or few cores; Settings can change it.
+     */
+    var lighter by mutableStateOf(false); private set
+    val calm get() = animationsOff || lighter
+    private var prefs: android.content.SharedPreferences? = null
 
     fun attach(context: Context) {
         // shortcut: read once when Kiku starts; watch the setting if people expect it to follow live.
-        calm = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        animationsOff = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        prefs = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
+        val activity = context.getSystemService(android.app.ActivityManager::class.java)
+        val memory = android.app.ActivityManager.MemoryInfo().also { activity?.getMemoryInfo(it) }
+        val slow = activity?.isLowRamDevice == true || memory.totalMem in 1 until (4L shl 30) || Runtime.getRuntime().availableProcessors() <= 4
+        lighter = prefs?.getBoolean("lighterEffects", slow) ?: slow
+    }
+
+    fun switchLighter(on: Boolean) {
+        lighter = on
+        prefs?.edit()?.putBoolean("lighterEffects", on)?.apply()
     }
 }
 
@@ -537,6 +559,12 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
                 if (on) askLocation.launch(Manifest.permission.ACCESS_COARSE_LOCATION) else DailyMusic.hide()
             }
             ToggleRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online", GenreSorter.arranged, GenreSorter::answer)
+            ToggleRow(
+                Icons.Rounded.Speed, "Lighter effects",
+                "Smoother on slower phones: no blur behind the glass and nothing moving on its own",
+                Motion.lighter, Motion::switchLighter,
+            )
+            BluetoothDelayRow()
             Soulseek.account?.let { account ->
                 val sending = Soulseek.sendingNow
                 ToggleRow(
@@ -575,6 +603,33 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
         ) {
             signingOut = false
             Soulseek.signOut()
+        }
+    }
+}
+
+/** How long the visuals wait for Bluetooth headphones, which play a little behind what the phone sends them. */
+@Composable
+private fun BluetoothDelayRow() {
+    var delay by remember { mutableIntStateOf(Spectrum.bluetoothDelayMs) }
+    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp), verticalAlignment = Alignment.Top) {
+        Icon(Icons.Rounded.Bluetooth, null)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Bluetooth delay", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(
+                "Visuals wait $delay ms for Bluetooth headphones to catch up" + if (Spectrum.bluetooth) ". Connected now" else "",
+                fontSize = 12.sp, lineHeight = 16.sp, color = Subtle,
+            )
+            Slider(
+                delay.toFloat(),
+                onValueChange = {
+                    delay = (it / 10).roundToInt() * 10
+                    Spectrum.bluetoothDelayMs = delay // at once, so the bars show the change while dragging
+                },
+                valueRange = 0f..500f,
+                onValueChangeFinished = Spectrum::saveDelay,
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Accent),
+            )
         }
     }
 }

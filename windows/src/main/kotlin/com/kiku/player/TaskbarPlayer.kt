@@ -51,7 +51,9 @@ import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.ptr.IntByReference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.awt.Point
 
 /** Whether the taskbar player is wanted, as Settings has it. Store itself isn't watched by the screens. */
@@ -137,47 +139,58 @@ internal val TaskbarPlayerSize = DpSize(300.dp, 40.dp)
  */
 @Composable
 fun TaskbarPlayerWindow() {
-    if (!TaskbarUi.enabled || Player.current == null) return
+    // Made when Kiku starts and only shown once a song is on: making the window held everything up for half a second,
+    // right after the click that started the first song.
+    if (!TaskbarUi.enabled) return
     var placed by remember { mutableStateOf(false) }
     var light by remember { mutableStateOf(taskbarIsLight()) }
     DialogWindow(
         onCloseRequest = {},
         state = rememberDialogState(WindowPosition(0.dp, 0.dp), TaskbarPlayerSize),
-        visible = placed,
+        visible = placed && Player.current != null,
         title = "Kiku",
         undecorated = true,
-        transparent = true,
         resizable = false,
         focusable = false,
     ) {
         LaunchedEffect(Unit) {
             val user = User32.INSTANCE
             var tick = 0
+            var rounded = false
             while (true) {
+                if (Player.current == null) {
+                    delay(250)
+                    continue
+                }
                 // Every quarter of a second: the taskbar can move, change size or theme, and it rises over everything
-                // whenever it's clicked, so the player has to be put back on top of it.
-                if (tick++ % 8 == 0) light = taskbarIsLight()
+                // whenever it's clicked, so the player has to be put back on top of it. Asking Windows happens off
+                // the thread that draws and takes clicks, which it held up for a few milliseconds every time.
+                if (tick++ % 8 == 0) light = withContext(Dispatchers.IO) { taskbarIsLight() }
                 val scale = window.graphicsConfiguration.defaultTransform.scaleX
-                val spot = runCatching {
-                    if (somethingFullScreen()) return@runCatching null
-                    val (bar, tray, monitor) = readTaskbar() ?: return@runCatching null
-                    taskbarSpot(
-                        bar, tray, monitor,
-                        width = (TaskbarPlayerSize.width.value * scale).toInt(), height = (TaskbarPlayerSize.height.value * scale).toInt(),
-                        gap = (8 * scale).toInt(),
-                    )
-                }.getOrNull()
+                val handle = runCatching { window.windowHandle }.getOrDefault(0L)
+                if (handle != 0L && !rounded) rounded = roundCorners(handle).isSuccess // there's a handle once it has shown
+                val spot = withContext(Dispatchers.IO) {
+                    val found = runCatching {
+                        if (somethingFullScreen()) return@runCatching null
+                        val (bar, tray, monitor) = readTaskbar() ?: return@runCatching null
+                        taskbarSpot(
+                            bar, tray, monitor,
+                            width = (TaskbarPlayerSize.width.value * scale).toInt(), height = (TaskbarPlayerSize.height.value * scale).toInt(),
+                            gap = (8 * scale).toInt(),
+                        )
+                    }.getOrNull()
+                    if (found != null && handle != 0L) runCatching {
+                        val hwnd = WinDef.HWND(Pointer(handle))
+                        val style = user.GetWindowLong(hwnd, WinUser.GWL_EXSTYLE)
+                        val wanted = style or WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE
+                        if (wanted != style) user.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, wanted)
+                        user.SetWindowPos(hwnd, HWND_TOPMOST, found.x, found.y, 0, 0, SWP_NOSIZE or SWP_NOACTIVATE)
+                    }
+                    found
+                }
                 // Until it has been shown once there's no window handle yet, so the first move is Java's own.
                 if (spot != null && !placed) window.setLocation((spot.x / scale).toInt(), (spot.y / scale).toInt())
                 placed = spot != null
-                val handle = runCatching { window.windowHandle }.getOrDefault(0L)
-                if (spot != null && handle != 0L) runCatching {
-                    val hwnd = WinDef.HWND(Pointer(handle))
-                    val style = user.GetWindowLong(hwnd, WinUser.GWL_EXSTYLE)
-                    val wanted = style or WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE
-                    if (wanted != style) user.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, wanted)
-                    user.SetWindowPos(hwnd, HWND_TOPMOST, spot.x, spot.y, 0, 0, SWP_NOSIZE or SWP_NOACTIVATE)
-                }
                 delay(250)
             }
         }
@@ -188,7 +201,10 @@ fun TaskbarPlayerWindow() {
     }
 }
 
-/** What sits in the taskbar: a rounded pill like the search box, with the song and three buttons. */
+/**
+ * What sits in the taskbar: a box like the search box, with the song and three buttons. Its window is solid, in the
+ * taskbar's own colours, and Windows rounds its corners.
+ */
 @Composable
 internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
     val song = Player.current ?: return
@@ -196,11 +212,10 @@ internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
     val ink = if (light) Color(0xFF1A1A1A) else Color.White
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val shape = RoundedCornerShape(50)
     Row(
-        Modifier.fillMaxSize().clip(shape)
+        Modifier.fillMaxSize()
+            .background(if (light) Color(0xFFEEEEEE) else Color(0xFF1F1F1F)) // Windows 11's taskbar, light and dark
             .background(if (light) Color.White.copy(alpha = if (hovered) 0.85f else 0.6f) else Color.White.copy(alpha = if (hovered) 0.13f else 0.08f))
-            .border(1.dp, ink.copy(alpha = 0.1f), shape)
             .padding(start = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

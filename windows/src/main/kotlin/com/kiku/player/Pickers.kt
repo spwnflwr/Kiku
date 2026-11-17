@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.WString
@@ -135,6 +136,65 @@ internal class FileOpenDialog private constructor(p: Pointer) : ComObject(p) {
         }
     }
 }
+
+private inline fun <T> ComObject.use(block: (ComObject) -> T): T = try {
+    block(this)
+} finally {
+    Release()
+}
+
+/**
+ * Whether Windows' default speaker is Bluetooth. Its properties name the Bluetooth bus (BTHENUM, or BTHLE for LE
+ * Audio): as its own with Windows' driver, or as the device behind it with Intel's Bluetooth audio.
+ */
+internal fun speakerIsBluetooth(): Boolean = runCatching {
+    inComApartment {
+        val ref = PointerByReference()
+        ok(Ole32.INSTANCE.CoCreateInstance(DEVICE_ENUMERATOR, null, WTypes.CLSCTX_INPROC_SERVER, DEVICE_ENUMERATOR_IID, ref).toInt())
+        ComObject(ref.value).use { devices ->
+            val device = PointerByReference()
+            ok(devices.call(GET_DEFAULT_AUDIO_ENDPOINT, 0, 0, device)) // speakers, the "console" one Java's sound plays to
+            ComObject(device.value).use { it.isBluetooth() }
+        }
+    }
+}.getOrDefault(false)
+
+/** For an IMMDevice: whether it plays over Bluetooth. Must run inside [inComApartment]. */
+internal fun ComObject.isBluetooth(): Boolean {
+    val store = PointerByReference()
+    ok(call(OPEN_PROPERTY_STORE, 0, store)) // read only
+    return ComObject(store.value).use { properties ->
+        BUS_PROPERTIES.any { key -> properties.text(key)?.let { "BTHENUM" in it || "BTHLE" in it } == true }
+    }
+}
+
+/** A text property (PROPVARIANT of type VT_LPWSTR), or null for any other kind or none. */
+private fun ComObject.text(key: Memory): String? {
+    val value = Memory(24).apply { clear() }
+    if (call(GET_VALUE, key, value) < 0 || value.getShort(0).toInt() != VT_LPWSTR) return null
+    val text = value.getPointer(8) ?: return null
+    return text.getWideString(0).also { Ole32.INSTANCE.CoTaskMemFree(text) }
+}
+
+/** A PROPERTYKEY: a GUID and a number. */
+private fun propertyKey(guid: String, id: Int) = Memory(20).apply {
+    val g = Guid.GUID.fromString(guid).apply { write() }
+    write(0, g.pointer.getByteArray(0, 16), 0, 16)
+    setInt(16, id)
+}
+
+private val DEVICE_ENUMERATOR = Guid.CLSID("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+private val DEVICE_ENUMERATOR_IID = Guid.IID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+private const val GET_DEFAULT_AUDIO_ENDPOINT = 4 // IMMDeviceEnumerator
+private const val OPEN_PROPERTY_STORE = 4 // IMMDevice
+private const val GET_VALUE = 5 // IPropertyStore
+private const val VT_LPWSTR = 31
+// The bus the device is on, the device behind the endpoint, and Intel's Bluetooth device; seen on this PC's outputs.
+private val BUS_PROPERTIES = listOf(
+    propertyKey("{a45c254e-df1c-4efd-8020-67d146a850e0}", 24),
+    propertyKey("{b3f8fa53-0004-438e-9003-51a46e139bfc}", 2),
+    propertyKey("{b3f8fa53-0004-438e-9003-51a46e139bfc}", 39),
+)
 
 internal interface Shell : StdCallLibrary {
     @Suppress("FunctionName")

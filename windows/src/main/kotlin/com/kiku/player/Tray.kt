@@ -148,8 +148,6 @@ private fun shrink(source: BufferedImage, size: Int): BufferedImage {
     }
 }
 
-/** Transparent room around the panel, for its shadow. */
-internal val ShadowRoom = 14.dp
 internal val TrayPanelWidth = 340.dp
 
 /** How tall the tray panel is, playing something or not. Its insides are laid out to fill exactly this. */
@@ -163,14 +161,13 @@ internal fun trayPanelHeight(playing: Boolean) = if (playing) 300.dp else 164.dp
 fun TrayPanelWindow(onOpen: () -> Unit, onQuit: () -> Unit) {
     val at = TrayUi.panelAt ?: return
     val playing = Player.current != null
-    val size = DpSize(TrayPanelWidth + ShadowRoom * 2, trayPanelHeight(playing) + ShadowRoom * 2)
+    val size = DpSize(TrayPanelWidth, trayPanelHeight(playing))
     val corner = remember(at) { panelCorner(at, size) }
     DialogWindow(
         onCloseRequest = TrayUi::close,
         state = rememberDialogState(WindowPosition(corner.x.dp, corner.y.dp), size),
         title = "Kiku",
         undecorated = true,
-        transparent = true,
         resizable = false,
         onKeyEvent = {
             val escape = it.type == KeyEventType.KeyDown && it.key == Key.Escape
@@ -179,6 +176,7 @@ fun TrayPanelWindow(onOpen: () -> Unit, onQuit: () -> Unit) {
         },
     ) {
         LaunchedEffect(Unit) {
+            roundCorners(window.windowHandle)
             window.isAlwaysOnTop = true
             window.toFront()
             // Windows lets the app that owns a clicked tray icon take the focus, so Escape reaches the panel.
@@ -187,39 +185,27 @@ fun TrayPanelWindow(onOpen: () -> Unit, onQuit: () -> Unit) {
         }
         // Watches the mouse itself rather than waiting for the panel to lose the focus: after a right-click on the tray,
         // Windows keeps the focus on the taskbar, so the panel would never have had it to lose.
-        LaunchedEffect(Unit) { closeOnClickOutside(window.windowHandle, window.graphicsConfiguration.defaultTransform.scaleX, ShadowRoom, TrayUi::close) }
-        val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+        LaunchedEffect(Unit) { closeOnClickOutside(window.windowHandle, TrayUi::close) }
         CompositionLocalProvider(LocalContentColor provides Color.White, LocalTooltips provides false) {
-            AnimatedVisibility(
-                shown,
-                enter = if (Motion.calm) fadeIn(tween(120)) else fadeIn(tween(160)) + slideInVertically(tween(260, easing = PageEasing)) { it / 14 },
-            ) {
-                TrayPanel(
-                    onOpen = {
-                        TrayUi.close()
-                        onOpen()
-                    },
-                    onQuit = onQuit,
-                    modifier = Modifier.padding(ShadowRoom),
-                )
-            }
+            TrayPanel(
+                onOpen = {
+                    TrayUi.close()
+                    onOpen()
+                },
+                onQuit = onQuit,
+            )
         }
     }
 }
 
-/**
- * Calls [close] as soon as a mouse button goes down anywhere outside the window [windowHandle], whichever app has the
- * focus. [inset] is the transparent room around what's drawn, where a click passes through to whatever is behind;
- * [scale] is the display's zoom, to turn it into real pixels.
- */
-internal suspend fun closeOnClickOutside(windowHandle: Long, scale: Double, inset: Dp, close: () -> Unit) {
+/** Calls [close] as soon as a mouse button goes down anywhere outside the window [windowHandle], whichever app has the focus. */
+internal suspend fun closeOnClickOutside(windowHandle: Long, close: () -> Unit) {
     val handle = WinDef.HWND(Pointer(windowHandle))
-    val room = (inset.value * scale).roundToInt()
     var wasDown = true // a button still held from the click that opened it doesn't count
     while (true) {
         delay(30)
         val down = mouseButtonDown()
-        if (down && !wasDown && !cursorOver(handle, room)) return close()
+        if (down && !wasDown && !cursorOver(handle)) return close()
         wasDown = down
     }
 }
@@ -227,11 +213,11 @@ internal suspend fun closeOnClickOutside(windowHandle: Long, scale: Double, inse
 private fun mouseButtonDown() = runCatching { listOf(0x01, 0x02, 0x04).any { User32.INSTANCE.GetAsyncKeyState(it) < 0 } }.getOrDefault(false)
 
 /** Both in the screen's real pixels, so it holds at any display scaling. When either can't be read, it counts as inside. */
-private fun cursorOver(window: WinDef.HWND, room: Int): Boolean = runCatching {
+private fun cursorOver(window: WinDef.HWND): Boolean = runCatching {
     val cursor = WinDef.POINT()
     val box = WinDef.RECT()
     if (!User32.INSTANCE.GetCursorPos(cursor) || !User32.INSTANCE.GetWindowRect(window, box)) return@runCatching true
-    cursor.x in box.left + room until box.right - room && cursor.y in box.top + room until box.bottom - room
+    cursor.x in box.left until box.right && cursor.y in box.top until box.bottom
 }.getOrDefault(true)
 
 /** Above the click when the taskbar is at the bottom (and below it when it's at the top), kept on that screen. */
@@ -258,9 +244,9 @@ private fun panelCorner(at: Point, size: DpSize): Point {
 internal fun TrayPanel(onOpen: () -> Unit, onQuit: () -> Unit, modifier: Modifier = Modifier) {
     val song = Player.current
     val art = rememberArt(song, 160)
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(8.dp) // as Windows rounds the window's corners
     Column(
-        modifier.size(TrayPanelWidth, trayPanelHeight(song != null)).shadow(18.dp, shape).clip(shape)
+        modifier.size(TrayPanelWidth, trayPanelHeight(song != null)).clip(shape)
             .background(Brush.verticalGradient(listOf((art?.color ?: DefaultArtColor).darken(0.62f), Color(0xFF111114))))
             .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
     ) {

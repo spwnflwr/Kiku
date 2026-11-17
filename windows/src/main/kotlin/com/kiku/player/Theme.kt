@@ -56,7 +56,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -127,7 +131,7 @@ private val Sheen = Brush.verticalGradient(
 fun Modifier.liquidGlass(shape: Shape, state: HazeState? = null, tint: Color = Color.White.copy(alpha = 0.07f)): Modifier =
     clip(shape)
         .then(
-            if (state == null) Modifier.background(tint)
+            if (state == null || Motion.lighter) Modifier.background(tint) // lighter effects: see-through, without the blur
             else Modifier.hazeChild(state, HazeStyle(backgroundColor = Bg, tints = listOf(HazeTint(tint)), blurRadius = 28.dp, noiseFactor = 0.05f))
         )
         .drawBehind { drawRect(Sheen) }
@@ -143,12 +147,20 @@ fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
     val pressed by source.collectIsPressedAsState()
     val hovered by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
+    // A click focuses the button too, which left the ring on whatever was clicked last; only the keyboard's focus shows it.
+    var clicked by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) { if (!focused) clicked = false }
     val scale by animateFloatAsState(if (pressed) 0.93f else if (hovered) 1.03f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) clicked = true
+            }
+        }
         .drawWithContent {
             drawContent()
-            if (focused) {
+            if (focused && !clicked) {
                 val inset = 1.dp.toPx()
                 drawRoundRect(
                     Color.White,
