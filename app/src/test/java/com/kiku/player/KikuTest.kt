@@ -15,6 +15,15 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 class KikuTest {
+    @Test
+    fun theVisualizerAlwaysHasTwoColoursToLightItsStage() {
+        val red = androidx.compose.ui.graphics.Color(0xFFE02020)
+        val second = stageColors(null, red)[1]
+        assertTrue("a cover of one colour gets its neighbour round the wheel: orange from red", second.green > second.blue && second.red > 0.7f)
+        val grey = stageColors(null, androidx.compose.ui.graphics.Color(0xFF808080))
+        assertTrue("a grey cover gets a lighter grey, not a colour it doesn't have", abs(grey[1].red - grey[1].blue) < 0.02f && grey[1].red > grey[0].red)
+    }
+
     // ---------- Lyrics ----------
 
     @Test

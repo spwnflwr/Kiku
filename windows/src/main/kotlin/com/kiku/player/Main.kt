@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import org.jetbrains.skiko.GraphicsApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -125,6 +127,7 @@ fun main() {
             tellAboutTray()
         }
         SideEffect { AppUi.toTaskbar = ::toTaskbar }
+        LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) } // here, not in a window: the taskbar player moves while the window's hidden
         TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
         TaskbarPlayerWindow()
         Window(
@@ -147,6 +150,14 @@ fun main() {
                 window.minimumSize = Dimension(1000, 660)
                 darkTitleBar(window.windowHandle)
                 AppUi.windowHandle = window.windowHandle
+                AppUi.drawing = {
+                    when (window.renderApi) {
+                        GraphicsApi.DIRECT3D -> "Direct3D"
+                        GraphicsApi.OPENGL -> "OpenGL"
+                        GraphicsApi.SOFTWARE_FAST, GraphicsApi.SOFTWARE_COMPAT -> "Software"
+                        else -> null
+                    }
+                }
             }
             LaunchedEffect(raise) {
                 if (raise == 0) return@LaunchedEffect
@@ -250,21 +261,23 @@ object Motion {
     }
 
     /**
-     * Lighter effects, for slower PCs: no live blur behind the glass, nothing moving on its own, and the visualizer
-     * drawn half as often. On by itself with 4 cores or fewer, or under 8 GB of memory; Settings can change it.
+     * The effects in use, as chosen in Settings. Until something is chosen, whatever suits this PC, with nothing moving
+     * on its own if Windows' own animations are off.
      */
-    var lighter by mutableStateOf(Store.lighterEffects ?: slowPc()); private set
-    val calm get() = animationsOff || lighter
+    var effects by mutableStateOf(Store.effects ?: Machine.read().suits().effects.let { if (animationsOff) it.copy(moving = false) else it }); private set
 
-    fun switchLighter(on: Boolean) {
-        lighter = on
-        Store.lighterEffects = on
+    /** Nothing moving on its own, as chosen in Settings. */
+    val calm get() = !effects.moving
+
+    fun choose(next: Effects) {
+        effects = next
+        Store.effects = next
         Store.save()
     }
 
-    private fun slowPc(): Boolean {
-        val memory = runCatching { WinBase.MEMORYSTATUSEX().also { Kernel32.INSTANCE.GlobalMemoryStatusEx(it) }.ullTotalPhys.toLong() }.getOrDefault(0L)
-        return Runtime.getRuntime().availableProcessors() <= 4 || memory in 1 until (8L shl 30)
+    /** Shows [next] without keeping it, while a slider is dragged. */
+    fun preview(next: Effects) {
+        effects = next
     }
 }
 
@@ -282,6 +295,7 @@ internal fun shortcut(event: KeyEvent): Boolean {
     when {
         event.isCtrlPressed && event.key == Key.DirectionRight -> Player.next()
         event.isCtrlPressed && event.key == Key.DirectionLeft -> Player.previous()
+        event.isAltPressed && event.key == Key.DirectionLeft -> AppUi.back()
         event.key == Key.Escape && AppUi.showPlayer -> AppUi.showPlayer = false
         else -> return false
     }

@@ -2,6 +2,40 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.0 (18 November 2026)
+
+**All devices**
+
+- The visualizer is redrawn: six looks on a dark stage lit by the colours of the song's cover, drawn as lines of light.
+  - **Vinyl:** the cover as the label of a record that turns while the music plays, with the arm lifting off when you pause. It replaces Canvas.
+  - **Orb:** a glowing core ringed by light the music pushes out, rippling on the kick drum.
+  - **Halo:** the cover ringed by fine bars of the music. It replaces Ring.
+  - **Stars:** a star field drifting with the music that streaks into warp when a kick drum stands out.
+  - **Bars:** a skyline with reflections, and caps that hang on at the peaks before dropping.
+  - **Waves:** ribbons of light flowing with the music.
+- The looks keep moving with lighter effects on (Lightest, on Windows); they draw fewer lines and no glow instead. On Windows the stars had stood still.
+- Playlists and genres have a play button on their cover, to play them without opening them.
+- Smoother on slower phones and PCs, as playing music no longer keeps the screen redrawing:
+  - The visualizer draws at most 60 frames a second, and the glow and bars elsewhere 30, only while they're on screen. They used to redraw everything as often as the screen could show, up to 144 times a second.
+  - The visualizer's glow is no longer a second, blurred copy of it.
+  - With lighter effects on a phone, or Lightest on Windows, the lines of lyrics around the current one aren't blurred, the "Searching for lyrics" message doesn't pulse, and nothing is recorded for glass that doesn't blur.
+  - On Windows, playing a song with the library open now takes a quarter to a third of the processor time it did, measured on a test PC.
+
+**Windows**
+
+- A Home page, where Kiku now opens: a greeting, then shelves of what you played lately (Jump back in), what was added lately, your playlists and your genres, each a click from playing, and Shuffle everything.
+- The music bar along the bottom wears the song's colours, washing in from the left and flaring a little on each kick, with a glow behind the cover and a line saying what it's playing from.
+- Genres: songs whose files name none can be looked up online by artist and title (Kiku asks first, on the Playlists page, and Settings, Music folders, can switch it), and the many spellings of one genre meet under one name: "Hip-Hop/Rap", "rap" and "Hip Hop" are all Hip-Hop, and a tag naming several genres files the song under its first.
+- The taskbar player no longer blinks: a passing moment when Windows can't say where the taskbar is no longer hides it, and it's back above the taskbar within an eighth of a second after a click on the taskbar. The cover at its end fades into the colours properly, where it could show a hard edge.
+- The taskbar player has the album's cover at its right end, with the gradient of the album's colours running into it. It moves with the music: on every kick drum the colours flare and a light in the album's colour swells, drifting along the player, and the cover leans in. Settings can turn the cover or the beat off.
+- Settings is redrawn as a window of its own: General, Music folders, Taskbar player, Effects, Sharing and About down the side, and each one's settings beside them, with sliders given a full line.
+- Effects in Settings replaces Lighter effects, and says what the PC has: its processor, memory, graphics card and screen, how much of the processor Kiku is using right now (it changes within seconds as effects are switched), and which preset suits it. The presets are Best look, Balanced (everything but the live blur) and Lightest, and each effect can be set on its own: the glass blur, the beat glow and how strong it is, moving backgrounds, a smooth (60 frames a second) or 30-frame visualizer, the visualizer's glow, and the lyrics' depth. Lighter effects on becomes Balanced, which brings back the beat glow and moving backgrounds but keeps the blur off.
+- The glow behind the pages, the cover's pulse and the visualizer's lights now flare on every kick drum, so the beat shows even in songs whose bass never lets up.
+- Playlist and genre pages have a back button, and Alt+Left goes back too.
+- The taskbar player keeps moving with the music while Kiku's window is hidden.
+- Fixed the taskbar player never showing. It was there all along, but underneath the taskbar: Kiku asked Windows to keep it on top with a wrong value, and Windows refused every time. It now sits on the taskbar beside the clock, and comes back on top within a quarter of a second when the taskbar is clicked.
+- Kiku no longer stops answering for a second or two just after it opens, while the taskbar player loads what it needs from Windows.
+
 ## 1.7.7 (18 November 2026)
 
 **Windows**

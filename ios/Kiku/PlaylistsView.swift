@@ -143,6 +143,37 @@ private struct CollectionCard: View {
         }
         .buttonStyle(BounceStyle())
         .accessibilityLabel("\(name), \(songCount(songs.count))")
+        .overlay {
+            // Over the cover's corner, outside the card's own button, so a tap plays rather than opens.
+            if !songs.isEmpty {
+                GeometryReader { geometry in
+                    let side = geometry.size.width - 20
+                    CardPlayButton(name: name, songs: songs).position(x: 10 + side - 29, y: 10 + side - 29)
+                }
+            }
+        }
+    }
+}
+
+/// Plays a playlist or genre straight from its card, from the top as its page sorts it, without opening it.
+private struct CardPlayButton: View {
+    let name: String
+    let songs: [Song]
+
+    var body: some View {
+        Button {
+            Player.shared.play(sortSongs(songs, UserLibrary.shared.sortOrder), start: 0)
+        } label: {
+            Image(systemName: "play.fill")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.black)
+                .offset(x: 1)
+                .frame(width: 42, height: 42)
+                .background(Circle().fill(Color.kikuGreen))
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+        }
+        .buttonStyle(BounceStyle())
+        .accessibilityLabel("Play \(name)")
     }
 }
 

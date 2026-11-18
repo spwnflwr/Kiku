@@ -93,6 +93,32 @@ class KikuTest {
         assertEquals(null, taskbarSpot(Area(0, 1048, 1680, 1096), Area(1303, 1048, 1680, 1096), screen, 300, 40, 8), "a taskbar hidden away")
         assertEquals(null, taskbarSpot(Area(0, 720, 1024, 768), Area(700, 720, 1024, 768), Area(0, 0, 1024, 768), 300, 40, 8), "no room beside the clock")
         assertEquals(1006, taskbarSpot(bar, null, screen, 300, 40, 8)?.y, "centred in the taskbar's height")
+        // 0xFFFFFFFF instead made every move and raise fail as "invalid window handle", leaving it under the taskbar.
+        assertEquals(-1L, com.sun.jna.Pointer.nativeValue(HWND_TOPMOST.pointer), "Windows' HWND_TOPMOST is -1 in all 64 bits")
+    }
+
+    @Test
+    fun genreTagsMeetUnderOneName() {
+        assertEquals("Hip-Hop", cleanGenre("Hip-Hop/Rap"))
+        assertEquals("Hip-Hop", cleanGenre("rap"))
+        assertEquals("Hip-Hop", cleanGenre("Hip Hop"))
+        assertEquals("R&B", cleanGenre("R&B/Soul"))
+        assertEquals("Trap", cleanGenre("trap; Hip-Hop"), "the first of several")
+        assertEquals("Singer-Songwriter", cleanGenre("Singer/Songwriter"), "not cut at its slash")
+        assertEquals("", cleanGenre("(17)"), "an old numeric ID3 code")
+        assertEquals("", cleanGenre("Unknown"))
+        assertEquals("Indie Pop", cleanGenre("indie pop"))
+    }
+
+    @Test
+    fun theVisualizerAlwaysHasTwoColoursToLightItsStage() {
+        val red = Color(0xFFE02020)
+        val second = stageColors(null, red)[1]
+        assertTrue(second.green > second.blue && second.red > 0.7f, "a cover of one colour gets its neighbour round the wheel: orange from red")
+        val grey = stageColors(null, Color(0xFF808080))
+        assertTrue(abs(grey[1].red - grey[1].blue) < 0.02f && grey[1].red > grey[0].red, "a grey cover gets a lighter grey, not a colour it doesn't have")
+        val turned = Color(0xFF3060E0).turned(0f)
+        assertTrue(turned.blue > turned.red && turned.blue > turned.green, "turning by nothing keeps the hue")
     }
 
     @Test
@@ -144,7 +170,7 @@ class KikuTest {
         assertEquals("", cleanGenre("(17)"))
         assertEquals("", cleanGenre("Unknown"))
         assertEquals("Synthwave", cleanGenre(" Synthwave "))
-        assertEquals("Hip Hop", cleanGenre("hip hop"))
+        assertEquals("Hip-Hop", cleanGenre("hip hop"))
         assertEquals("R&B", cleanGenre("R&B"))
     }
 

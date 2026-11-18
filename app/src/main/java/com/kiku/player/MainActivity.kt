@@ -146,7 +146,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -347,7 +346,7 @@ private fun MainScreen(player: Player?) {
     val bottomPadding by animateDpAsState(navBottom + NavHeight + if (current != null) MiniPlayerHeight else 0.dp, label = "pageBottom")
     Box(Modifier.fillMaxSize()) {
         // Everything in here shows through the glass at the bottom.
-        Box(Modifier.fillMaxSize().haze(glass)) {
+        Box(Modifier.fillMaxSize().glassSource(glass)) {
             AppBackground(artColor)
             // Each tab is its own page with its own list. Sharing one list let rows recycled from one tab draw over the other.
             AnimatedContent(tab, transitionSpec = { pageTransition(forward = targetState > initialState) }, label = "tab") { page ->

@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 
 val Bg = Color(0xFF0D0D0F) // the logo's panel colour
@@ -125,13 +126,18 @@ private val Sheen = Brush.verticalGradient(
 )
 
 /**
+ * What the glass above blurs. With the blur off in Settings, the content isn't recorded a second time for it.
+ */
+fun Modifier.glassSource(state: HazeState): Modifier = if (Motion.effects.glassBlur) haze(state) else this
+
+/**
  * Liquid glass: a see-through surface with a bright rim and a soft sheen along its top, so it reads as curved glass
  * catching the light. Given a [state] it also blurs what's behind it.
  */
 fun Modifier.liquidGlass(shape: Shape, state: HazeState? = null, tint: Color = Color.White.copy(alpha = 0.07f)): Modifier =
     clip(shape)
         .then(
-            if (state == null || Motion.lighter) Modifier.background(tint) // lighter effects: see-through, without the blur
+            if (state == null || !Motion.effects.glassBlur) Modifier.background(tint) // the blur off in Settings: see-through, without it
             else Modifier.hazeChild(state, HazeStyle(backgroundColor = Bg, tints = listOf(HazeTint(tint)), blurRadius = 28.dp, noiseFactor = 0.05f))
         )
         .drawBehind { drawRect(Sheen) }
@@ -245,7 +251,7 @@ fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
     Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
         when {
             a != null -> Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            live -> SpectrumArt(Modifier.fillMaxSize(), still = Motion.calm)
+            live -> SpectrumArt(Modifier.fillMaxSize(), still = Motion.effects.beatGlow == 0f)
             else -> Box(
                 Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B3552), Color(0xFF17161C)))),
                 contentAlignment = Alignment.Center,
@@ -363,16 +369,19 @@ fun EmptyState(message: String, icon: ImageVector) {
     }
 }
 
-/** The colour of what's playing washes down from the top, and swells with the bass. */
+/**
+ * The colour of what's playing washes down from the top, and glows from there with the beat: it swells and brightens
+ * on every kick and settles between them, as strongly as Settings' beat glow says.
+ */
 @Composable
 fun AppBackground(color: Color) {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to color.darken(0.35f), 0.55f to Bg)))
-    if (!Motion.calm) Canvas(Modifier.fillMaxSize()) {
-        val beat = Spectrum.bass()
-        if (beat > 0.02f) {
-            val hub = androidx.compose.ui.geometry.Offset(size.width / 2, 0f)
-            val radius = size.width * (0.5f + 0.3f * beat)
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.5f * beat), Color.Transparent), hub, radius), radius, hub)
-        }
+    val strength = Motion.effects.beatGlow
+    if (strength > 0f) Canvas(Modifier.fillMaxSize()) {
+        val beat = Spectrum.bass() // the bass line's swell
+        val kick = Spectrum.kick() // and a flare on every kick
+        val hub = androidx.compose.ui.geometry.Offset(size.width / 2, 0f)
+        val radius = size.width * (0.55f + 0.2f * beat + 0.25f * kick)
+        drawCircle(Brush.radialGradient(listOf(color.copy(alpha = strength * (0.08f + 0.3f * beat + 0.55f * kick)), Color.Transparent), hub, radius), radius, hub)
     }
 }

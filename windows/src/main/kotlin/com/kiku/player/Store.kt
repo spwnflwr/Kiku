@@ -48,14 +48,18 @@ object Store {
     var closeToTray = true
     /** Whether a small player sits in the taskbar beside the clock while music plays. */
     var taskbarPlayer = true
+    /** Paths of the songs played lately, newest first. */
+    var recent = emptyList<String>()
+    /** Whether genres the files don't name may be looked up online, or null until the person is asked. */
+    var genreLookup: Boolean? = null
     /** Its background colours. */
     var taskbarLook = TaskbarLook()
     /** Kiku's own volume, 0 to 1 as its slider shows it. */
     var volume = 1f
     /** How far a Bluetooth speaker plays behind what Kiku sends it, which the visuals wait for. Windows doesn't say. */
     var bluetoothDelayMs = 200
-    /** Lighter effects as chosen in Settings, or null to go by how fast the PC is. */
-    var lighterEffects: Boolean? = null
+    /** Kiku's effects as chosen in Settings, or null to go by what the PC can do. */
+    var effects: Effects? = null
 
     init {
         load()
@@ -74,6 +78,8 @@ object Store {
         toldAboutTray = json.optBoolean("toldAboutTray")
         closeToTray = json.optBoolean("closeToTray", true)
         taskbarPlayer = json.optBoolean("taskbarPlayer", true)
+        recent = json.optJSONArray("recent")?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
+        genreLookup = if (json.has("genreLookup")) json.optBoolean("genreLookup") else null
         taskbarLook = json.optJSONObject("taskbarLook")?.let { look ->
             val fallback = TaskbarLook()
             val hues = look.optJSONArray("hues")
@@ -81,11 +87,18 @@ object Store {
                 look.optDouble("strength", fallback.strength.toDouble()).toFloat().coerceIn(0f, 1f),
                 look.optBoolean("own"),
                 fallback.hues.mapIndexed { i, hue -> (hues?.optDouble(i, hue.toDouble()) ?: hue.toDouble()).toFloat().coerceIn(0f, 1f) },
+                look.optBoolean("cover", fallback.cover),
             )
         } ?: TaskbarLook()
         volume = json.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
         bluetoothDelayMs = json.optInt("bluetoothDelayMs", 200).coerceIn(0, MAX_BLUETOOTH_DELAY_MS)
-        lighterEffects = if (json.has("lighterEffects")) json.optBoolean("lighterEffects") else null
+        effects = json.optJSONObject("effects")?.let(Effects::fromJson) ?: when {
+            !json.has("lighterEffects") -> null
+            // The one switch there was before: on, it meant no blur and nothing moving, the beat's glow included. Its
+            // nearest is Balanced, which keeps the blur off but lets the beat glow again.
+            json.optBoolean("lighterEffects") -> EffectsPreset.Balanced.effects
+            else -> EffectsPreset.Best.effects
+        }
         playlists = json.optJSONArray("playlists")?.let { array ->
             List(array.length()) { i ->
                 val p = array.getJSONObject(i)
@@ -109,10 +122,12 @@ object Store {
             .put("toldAboutTray", toldAboutTray)
             .put("closeToTray", closeToTray)
             .put("taskbarPlayer", taskbarPlayer)
-            .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })))
+            .put("recent", JSONArray(recent))
+            .put("genreLookup", genreLookup) // null leaves it out
+            .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })).put("cover", taskbarLook.cover))
             .put("volume", volume.toDouble())
             .put("bluetoothDelayMs", bluetoothDelayMs)
-            .put("lighterEffects", lighterEffects) // null leaves it out
+            .put("effects", effects?.toJson()) // null leaves it out
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))
         runCatching {
             file.parentFile?.mkdirs()

@@ -90,8 +90,20 @@ object MusicLibrary {
 
     fun folders(): List<File> = (listOf(Folders.music) + Store.folders.map(::File)).distinctBy { it.absolutePath.lowercase() }
 
+    private val lookingUp = Mutex()
+
     fun reload() {
-        scope.launch { scanning.withLock { scan() } }
+        scope.launch {
+            scanning.withLock { scan() }
+            // Then the genres the files don't name, if the person agreed: a few seconds a song, so not under the lock.
+            if (lookingUp.tryLock()) try {
+                GenreFinder.fillIn(songs.orEmpty()) { known ->
+                    songs = songs?.map { song -> if (song.genre.isEmpty()) known[song.path]?.let { song.copy(genre = it) } ?: song else song }
+                }
+            } finally {
+                lookingUp.unlock()
+            }
+        }
     }
 
     private class Entry(val size: Long, val modified: Long, val created: Long, val tags: Tags)
@@ -130,7 +142,7 @@ object MusicLibrary {
             artist = entry.tags.artist?.let(::fixMojibake) ?: fileArtist ?: UNKNOWN_ARTIST,
             album = entry.tags.album?.let(::fixMojibake).orEmpty(),
             durationMs = entry.tags.durationMs,
-            genre = cleanGenre(entry.tags.genre),
+            genre = cleanGenre(entry.tags.genre).ifEmpty { GenreFinder.foundFor(file.absolutePath) },
             dateAdded = entry.created,
         )
     }
@@ -176,15 +188,6 @@ object MusicLibrary {
         }
         return gone
     }
-}
-
-/** Genre tags are often junk: blank, "Unknown", or an old numeric ID3 code. */
-fun cleanGenre(raw: String?): String {
-    val text = raw?.trim().orEmpty()
-    if (text.isEmpty() || text.equals("unknown", true) || text.equals("<unknown>", true) || text.equals("other", true) || text.equals("music", true)) return ""
-    if (text.removeSurrounding("(", ")").all(Char::isDigit)) return ""
-    // "dance" and "Dance" are the same genre; all-lower-case tags get capitals so they read like the rest.
-    return if (text == text.lowercase()) text.split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) } else text
 }
 
 // ---------- Cover art ----------

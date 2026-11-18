@@ -1,5 +1,17 @@
 package com.kiku.player
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import androidx.compose.foundation.layout.width
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -60,9 +72,10 @@ import java.awt.Point
 
 /**
  * The taskbar player's background: a gradient of the album's colours, or of the person's own two [hues] (0 to 1 around
- * the colour wheel), showing over the taskbar as strongly as [strength] says, 0 being the taskbar's own grey.
+ * the colour wheel), showing over the taskbar as strongly as [strength] says, 0 being the taskbar's own grey. With
+ * [cover], the album's cover sits at the right end and the gradient runs into it.
  */
-data class TaskbarLook(val strength: Float = 0.6f, val own: Boolean = false, val hues: List<Float> = listOf(0.6f, 0.85f))
+data class TaskbarLook(val strength: Float = 0.6f, val own: Boolean = false, val hues: List<Float> = listOf(0.6f, 0.85f), val cover: Boolean = true)
 
 /** Whether the taskbar player is wanted, and how it looks, as Settings has it. Store itself isn't watched by the screens. */
 object TaskbarUi {
@@ -130,7 +143,7 @@ private fun somethingFullScreen(): Boolean {
 }
 
 /** Windows' own light or dark taskbar, so the player looks like it belongs there. */
-private fun taskbarIsLight() = runCatching {
+internal fun taskbarIsLight() = runCatching {
     Advapi32Util.registryGetIntValue(WinReg.HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "SystemUsesLightTheme") == 1
 }.getOrDefault(false)
 
@@ -154,7 +167,8 @@ private const val WS_EX_TOOLWINDOW = 0x00000080 // not in Alt+Tab
 private const val WS_EX_NOACTIVATE = 0x08000000 // clicking it doesn't take the focus from what you're doing
 private const val SWP_NOSIZE = 0x0001
 private const val SWP_NOACTIVATE = 0x0010
-private val HWND_TOPMOST = WinDef.HWND(Pointer.createConstant(-1))
+// -1L, not -1: JNA's Int version keeps only the low 32 bits, which Windows rejects as a window that doesn't exist.
+internal val HWND_TOPMOST = WinDef.HWND(Pointer.createConstant(-1L))
 
 internal val TaskbarPlayerSize = DpSize(300.dp, 40.dp)
 
@@ -170,7 +184,7 @@ fun TaskbarPlayerWindow() {
     // right after the click that started the first song.
     if (!TaskbarUi.enabled) return
     var placed by remember { mutableStateOf(false) }
-    var light by remember { mutableStateOf(taskbarIsLight()) }
+    var light by remember { mutableStateOf(false) } // read off this thread before it first shows: loading Windows' functions is slow
     DialogWindow(
         onCloseRequest = {},
         state = rememberDialogState(WindowPosition(0.dp, 0.dp), TaskbarPlayerSize),
@@ -181,44 +195,55 @@ fun TaskbarPlayerWindow() {
         focusable = false,
     ) {
         LaunchedEffect(Unit) {
-            val user = User32.INSTANCE
             var tick = 0
             var rounded = false
+            var spot: Point? = null
+            var misses = 0
             while (true) {
                 if (Player.current == null) {
                     delay(250)
                     continue
                 }
-                // Every quarter of a second: the taskbar can move, change size or theme, and it rises over everything
-                // whenever it's clicked, so the player has to be put back on top of it. Asking Windows happens off
-                // the thread that draws and takes clicks, which it held up for a few milliseconds every time.
-                if (tick++ % 8 == 0) light = withContext(Dispatchers.IO) { taskbarIsLight() }
+                // Asking Windows happens off the thread that draws and takes clicks, which it held up for a few
+                // milliseconds every time.
+                if (tick % 16 == 0) light = withContext(Dispatchers.IO) { taskbarIsLight() }
                 val scale = window.graphicsConfiguration.defaultTransform.scaleX
                 val handle = runCatching { window.windowHandle }.getOrDefault(0L)
-                if (handle != 0L && !rounded) rounded = roundCorners(handle).isSuccess // there's a handle once it has shown
-                val spot = withContext(Dispatchers.IO) {
-                    val found = runCatching {
-                        if (somethingFullScreen()) return@runCatching null
-                        val (bar, tray, monitor) = readTaskbar() ?: return@runCatching null
-                        taskbarSpot(
-                            bar, tray, monitor,
-                            width = (TaskbarPlayerSize.width.value * scale).toInt(), height = (TaskbarPlayerSize.height.value * scale).toInt(),
-                            gap = (8 * scale).toInt(),
-                        )
-                    }.getOrNull()
-                    if (found != null && handle != 0L) runCatching {
+                // Where it goes, every quarter of a second: the taskbar can move or change size. A second of misses in
+                // a row hides it; a single one, as when Windows briefly reports a busy screen, used to make it blink.
+                if (tick++ % 2 == 0) {
+                    val found = withContext(Dispatchers.IO) {
+                        if (handle != 0L && !rounded) rounded = roundCorners(handle).isSuccess // there's a handle once it has shown
+                        runCatching {
+                            if (somethingFullScreen()) return@runCatching null
+                            val (bar, tray, monitor) = readTaskbar() ?: return@runCatching null
+                            taskbarSpot(
+                                bar, tray, monitor,
+                                width = (TaskbarPlayerSize.width.value * scale).toInt(), height = (TaskbarPlayerSize.height.value * scale).toInt(),
+                                gap = (8 * scale).toInt(),
+                            )
+                        }.getOrNull()
+                    }
+                    misses = if (found == null) misses + 1 else 0
+                    if (found != null) spot = found else if (misses >= 4) spot = null
+                    // Until it has been shown once there's no window handle yet, so the first move is Java's own.
+                    if (spot != null && !placed) window.setLocation((spot!!.x / scale).toInt(), (spot!!.y / scale).toInt())
+                    placed = spot != null
+                }
+                // Back on top every eighth of a second: the taskbar rises over everything when it's clicked, and the
+                // player stayed hidden under it until the next check.
+                val at = spot
+                if (at != null && handle != 0L) withContext(Dispatchers.IO) {
+                    runCatching {
+                        val user = User32.INSTANCE
                         val hwnd = WinDef.HWND(Pointer(handle))
                         val style = user.GetWindowLong(hwnd, WinUser.GWL_EXSTYLE)
                         val wanted = style or WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE
                         if (wanted != style) user.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, wanted)
-                        user.SetWindowPos(hwnd, HWND_TOPMOST, found.x, found.y, 0, 0, SWP_NOSIZE or SWP_NOACTIVATE)
+                        user.SetWindowPos(hwnd, HWND_TOPMOST, at.x, at.y, 0, 0, SWP_NOSIZE or SWP_NOACTIVATE)
                     }
-                    found
                 }
-                // Until it has been shown once there's no window handle yet, so the first move is Java's own.
-                if (spot != null && !placed) window.setLocation((spot.x / scale).toInt(), (spot.y / scale).toInt())
-                placed = spot != null
-                delay(250)
+                delay(125)
             }
         }
         TaskbarPill(light) {
@@ -228,42 +253,80 @@ fun TaskbarPlayerWindow() {
     }
 }
 
+private val CoverWidth = 76.dp
+
 /**
  * What sits in the taskbar: the song, then back, play and next, on a gradient of the album's colours (or the person's
- * own, or none), as Settings has it. Its window is solid, and Windows rounds its corners.
+ * own, or none) that runs into the album's cover at the right end, as Settings has it. With the beat on, a light in
+ * the album's colour drifts along it and swells on every beat, and the cover leans in. Its window is solid, and Windows
+ * rounds its corners.
  */
 @Composable
 internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
     val song = Player.current ?: return
-    val art = rememberArt(song, 96)
+    val art = rememberArt(song, 160)
+    val look = TaskbarUi.look
     val base = if (light) Color(0xFFF8F8F8) else Color(0xFF313131) // Windows 11's search box, on a light or dark taskbar
-    val colors = pillColors(TaskbarUi.look, art?.palette ?: listOf(DefaultArtColor), base)
+    val palette = art?.palette ?: listOf(DefaultArtColor)
+    val colors = pillColors(look, palette, base)
     val left by animateColorAsState(colors[0], tween(450), label = "pillLeft") // with the next song's cover
     val right by animateColorAsState(colors[1], tween(450), label = "pillRight")
+    val shine by animateColorAsState(if (look.own) hueColor(look.hues[1]) else palette.getOrElse(1) { palette[0] }, tween(450), label = "pillShine")
     // Black words where the colours are bright, white where they're dark, whichever reads best.
     val ink = if ((colors[0].luminance() + colors[1].luminance()) / 2 > 0.18f) Color(0xFF1A1A1A) else Color.White
+    val beats = Motion.effects.taskbarBeat && look.strength > 0f
+    val cover = if (look.cover) art else null
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    Row(
-        Modifier.fillMaxSize()
-            .background(Brush.horizontalGradient(listOf(left, right)))
-            .background(ink.copy(alpha = if (hovered) 0.08f else 0f))
-            .padding(start = 12.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            Modifier.weight(1f).fillMaxHeight().hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Show the controls", onClick = onOpenPanel),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(song.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, modifier = Modifier.basicMarquee())
-            Text(
-                if (song.online?.live == true) "Live radio" else song.artist,
-                fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, color = ink.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) {
+            // The gradient ends where the cover begins, so the cover can fade in from exactly that colour.
+            drawRect(Brush.horizontalGradient(listOf(left, right), endX = if (cover != null) size.width - CoverWidth.toPx() else size.width))
         }
-        PillIcon("Previous", ink, Player::previous) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(22.dp), tint = ink) }
-        PillIcon(if (Player.isPlaying) "Pause" else "Play", ink, Player::toggle) { PlayPauseIcon(Player.isPlaying, Modifier.size(22.dp), tint = ink) }
-        PillIcon("Next", ink, Player::next) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(22.dp), tint = ink) }
+        if (cover != null) {
+            // The middle of the cover, under a fade from the gradient's last colour, so the colours run into it. An
+            // overlay rather than a blend: on Windows' own windows the blend drew the cover with a hard edge.
+            Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(CoverWidth)) {
+                val image = cover.image
+                val zoom = if (beats) 1f + 0.1f * Spectrum.kick() else 1f // leaning in on each kick
+                val tall = min(image.height.toFloat(), image.width * size.height / size.width) / zoom
+                val wide = tall * size.width / size.height
+                drawImage(
+                    image, IntOffset(((image.width - wide) / 2).roundToInt(), ((image.height - tall) / 2).roundToInt()), IntSize(wide.roundToInt(), tall.roundToInt()),
+                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium,
+                )
+                drawRect(Brush.horizontalGradient(0f to right, 0.15f to right.copy(alpha = 0.85f), 0.75f to right.copy(alpha = 0f)))
+            }
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            if (beats) {
+                // On every kick the colours flare and a light in the album's colour swells where it's drifted to.
+                val kick = Spectrum.kick()
+                drawRect(shine.copy(alpha = look.strength * 0.35f * kick), blendMode = BlendMode.Plus)
+                val at = Offset(size.width * (0.42f + 0.28f * sin(Spectrum.pace() / 1e9f * 0.7f)), size.height / 2)
+                val reach = size.height * (1.8f + 2.6f * kick)
+                drawCircle(Brush.radialGradient(listOf(shine.copy(alpha = look.strength * (0.12f + 0.8f * kick)), Color.Transparent), at, reach), reach, at, blendMode = BlendMode.Plus)
+            }
+            if (hovered) drawRect(ink.copy(alpha = 0.08f))
+        }
+        Row(
+            Modifier.fillMaxSize().padding(start = 12.dp, end = if (cover != null) CoverWidth - 22.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                Modifier.weight(1f).fillMaxHeight().hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Show the controls", onClick = onOpenPanel),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(song.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, modifier = Modifier.basicMarquee())
+                Text(
+                    if (song.online?.live == true) "Live radio" else song.artist,
+                    fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = ink.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PillIcon("Previous", ink, Player::previous) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(24.dp), tint = ink) }
+            PillIcon(if (Player.isPlaying) "Pause" else "Play", ink, Player::toggle) { PlayPauseIcon(Player.isPlaying, Modifier.size(24.dp), tint = ink) }
+            PillIcon("Next", ink, Player::next) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(24.dp), tint = ink) }
+        }
     }
 }
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 
 private val Rim = Brush.linearGradient(
@@ -27,6 +28,12 @@ private val Sheen = Brush.verticalGradient(
     0.85f to Color.Transparent,
     1f to Color.White.copy(alpha = 0.06f),
 )
+
+/**
+ * What the glass above blurs. Where there's no blur (before Android 12, or with lighter effects) the content isn't
+ * recorded a second time for it.
+ */
+fun Modifier.glassSource(state: HazeState): Modifier = if (Build.VERSION.SDK_INT < 31 || Motion.lighter) this else haze(state)
 
 /**
  * Liquid glass: a see-through surface with a bright rim and a soft sheen along its top, so it reads as curved glass

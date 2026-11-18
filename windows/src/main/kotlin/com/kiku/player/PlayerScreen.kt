@@ -136,7 +136,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -144,14 +143,15 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Where the song is, for whoever draws it: every frame while it plays, four times a second while paused. It used to
- * ask for every frame even when paused, which kept the whole window drawing all the time.
+ * Where the song is, for whoever draws it: ten times a second while it plays ([often], for lyrics to keep time), four
+ * otherwise and while paused. Each change redraws the whole window, and a seek bar creeping a few pixels a second
+ * moves less than a pixel a step at four: no smoother at the 144 a fast screen would otherwise ask for.
  */
 @Composable
-internal fun rememberPosition(): State<Long> = produceState(Player.positionMs) {
+internal fun rememberPosition(often: Boolean = true): State<Long> = produceState(Player.positionMs, often) {
     while (true) {
         value = Player.positionMs
-        if (Player.isPlaying && !Motion.lighter) withFrameNanos {} else delay(if (Player.isPlaying) 50 else 250)
+        delay(if (Player.isPlaying && often) 100 else 250)
     }
 }
 
@@ -160,20 +160,33 @@ internal fun rememberPosition(): State<Long> = produceState(Player.positionMs) {
 @Composable
 fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
     var showEqualizer by remember { mutableStateOf(false) }
-    val position = rememberPosition()
+    val position = rememberPosition(often = false)
     Box(
         Modifier.padding(12.dp).fillMaxWidth().height(80.dp)
             .liquidGlass(RoundedCornerShape(22.dp), glass, tint = color.darken(0.45f).copy(alpha = 0.55f)),
     ) {
+        // The cover's colours washing in from the left, flaring a little on each kick when the beat glow's on.
+        val wash = art?.palette ?: listOf(color)
+        val glow = Motion.effects.beatGlow
+        Canvas(Modifier.fillMaxSize()) {
+            val kick = if (glow > 0f) Spectrum.kick() * glow else 0f
+            drawRect(Brush.horizontalGradient(listOf(wash.first().copy(alpha = 0.32f + 0.25f * kick), wash.getOrElse(1) { wash.first() }.copy(alpha = 0.1f), Color.Transparent), endX = size.width * 0.55f))
+        }
         SpectrumBars(Modifier.fillMaxSize(), bars = SPECTRUM_BANDS, brush = SolidColor(Color.White.copy(alpha = 0.07f)))
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                ArtImage(art, Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).bounceClick { AppUi.showPlayer = true }, live = true)
-                Spacer(Modifier.width(12.dp))
+                ArtImage(
+                    art,
+                    Modifier.size(58.dp).shadow(14.dp, RoundedCornerShape(12.dp), ambientColor = color, spotColor = color).clip(RoundedCornerShape(12.dp))
+                        .bounceClick { AppUi.showPlayer = true },
+                    live = true,
+                )
+                Spacer(Modifier.width(14.dp))
                 SongChange(song, Modifier.weight(1f, fill = false)) { shown ->
                     Column {
-                        Text(shown.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.basicMarquee())
-                        Text(shown.artist, fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(shown.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.basicMarquee())
+                        Text(shown.artist, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Player.from?.let { Text("Playing from $it", fontSize = 11.sp, color = Color.White.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
                 Spacer(Modifier.width(10.dp))
@@ -259,7 +272,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
     val position = rememberPosition()
     val glass = remember { HazeState() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) { // nothing reaches the library underneath
-        Box(Modifier.fillMaxSize().haze(glass).background(Brush.verticalGradient(listOf(color.darken(0.15f), color.darken(0.6f), Bg)))) {
+        Box(Modifier.fillMaxSize().glassSource(glass).background(Brush.verticalGradient(listOf(color.darken(0.15f), color.darken(0.6f), Bg)))) {
             AmbientArt(art)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(0.15f), Color.Black.copy(0.6f)))))
         }
@@ -280,22 +293,22 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                     val side = minOf(maxWidth, maxHeight)
                     AnimatedContent(stage, transitionSpec = { (fadeIn(tween(400, 90)) + scaleIn(tween(450), 0.96f)) togetherWith fadeOut(tween(200)) }, label = "stage") { shown ->
                         when (shown) {
-                            // A bigger cover, so the Canvas's close-ups stay sharp.
-                            PlayerView.Visual -> VisualizerStage(rememberArt(song, 1024) ?: art, color, Player.isPlaying, Modifier.size(side))
+                            // A bigger cover, so the record's label and the halo's cover stay sharp.
+                            PlayerView.Visual -> VisualizerStage(rememberArt(song, 600) ?: art, color, Player.isPlaying, Modifier.size(side))
                             PlayerView.Cover -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
                                 val scale by animateFloatAsState(if (Player.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
-                                if (!Motion.calm) Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
+                                val glow = Motion.effects.beatGlow
+                                if (glow > 0f) Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
                                     val beat = Spectrum.bass()
-                                    if (beat > 0.02f) {
-                                        val radius = size.minDimension * (0.62f + 0.14f * beat)
-                                        drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.25f + 0.5f * beat), Color.Transparent), center, radius), radius)
-                                    }
+                                    val kick = Spectrum.kick()
+                                    val radius = size.minDimension * (0.62f + 0.08f * beat + 0.12f * kick)
+                                    drawCircle(Brush.radialGradient(listOf(color.copy(alpha = glow * (0.2f + 0.3f * beat + 0.5f * kick)), Color.Transparent), center, radius), radius)
                                 }
                                 ArtImage(
                                     art,
                                     Modifier.fillMaxSize(0.9f)
                                         .graphicsLayer {
-                                            val pulse = scale * (1f + if (Motion.calm) 0f else Spectrum.bass() * 0.025f) // the cover breathes with the beat
+                                            val pulse = scale * (1f + if (glow == 0f) 0f else (0.015f * Spectrum.bass() + 0.05f * Spectrum.kick()) * glow) // the cover breathes with the beat
                                             scaleX = pulse
                                             scaleY = pulse
                                         }
@@ -339,71 +352,6 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
 private fun StageChip(label: String, icon: ImageVector, selected: Boolean, glass: HazeState, onClick: () -> Unit) {
     if (selected) PillButton(label, icon, Color.White, Color.Black, onClick = onClick) else GlassPill(label, icon, state = glass, onClick = onClick)
 }
-
-/**
- * The cover cut into a short film on a loop, like the moving pictures some apps show behind a song: [CANVAS_SHOTS],
- * each a camera move over the picture, dissolving one into the next. It leans in on the beat, and light passes over it
- * now and then. The last shot dissolves into the first, so the loop never jumps. It's the song's own cover, so it works
- * offline and for every song.
- */
-@Composable
-internal fun CoverCanvas(art: Art?, modifier: Modifier) {
-    val shape = RoundedCornerShape(18.dp)
-    if (art == null) return ArtImage(null, modifier.shadow(30.dp, shape).clip(shape), live = true)
-    val loop = if (Motion.calm) null else rememberInfiniteTransition(label = "canvas").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(CANVAS_LOOP_MS, easing = LinearEasing)), label = "canvasLoop",
-    )
-    val glow = art.palette.getOrElse(1) { art.color }
-    Canvas(modifier.shadow(30.dp, shape).clip(shape)) {
-        val at = loop?.value ?: 0f
-        val beat = if (Motion.calm) 0f else Spectrum.bass()
-        val image = art.image
-        val side = minOf(image.width, image.height)
-        // A square crop 1/zoom as wide as the cover, around a point moving from the shot's start to its end; t past 1
-        // carries the move on while the shot dissolves away.
-        fun film(shot: Shot, t: Float, alpha: Float) {
-            val crop = side / (lerp(shot.zoomFrom, shot.zoomTo, t) * (1f + 0.08f * beat))
-            val centre = lerp(shot.from, shot.to, t)
-            val x = ((image.width - side) / 2 + centre.x * side - crop / 2).coerceIn(0f, image.width - crop)
-            val y = ((image.height - side) / 2 + centre.y * side - crop / 2).coerceIn(0f, image.height - crop)
-            drawImage(
-                image, IntOffset(x.roundToInt(), y.roundToInt()), IntSize(crop.roundToInt(), crop.roundToInt()),
-                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), alpha = alpha,
-                filterQuality = FilterQuality.Medium, // smooth when shrinking, so a moving close-up doesn't shimmer
-            )
-        }
-        val count = CANVAS_SHOTS.size
-        val shot = (at * count).toInt().coerceAtMost(count - 1)
-        val t = at * count - shot
-        film(CANVAS_SHOTS[shot], t, 1f)
-        if (loop != null && t < DISSOLVE) film(CANVAS_SHOTS[(shot + count - 1) % count], 1f + t, 1f - t / DISSOLVE)
-        // The cover's second colour, glowing up from below with the bass.
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, glow.copy(alpha = 0.18f + 0.35f * beat)), startY = size.height * 0.45f))
-        // Light passes over in the first third of each loop, and is off the picture when the loop starts again.
-        if (at < 0.33f) {
-            val x = -0.5f * size.width + 2f * size.width * (at / 0.33f)
-            drawRect(
-                Brush.linearGradient(
-                    listOf(Color.Transparent, Color.White.copy(alpha = 0.13f), Color.Transparent),
-                    start = Offset(x - size.width * 0.25f, 0f), end = Offset(x + size.width * 0.25f, size.height),
-                ),
-            )
-        }
-        drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.4f)), center, size.maxDimension * 0.72f))
-    }
-}
-
-/** A camera move over the cover: its centre, as fractions of the cover, and how far it's zoomed in, from start to end. */
-private class Shot(val from: Offset, val to: Offset, val zoomFrom: Float, val zoomTo: Float)
-
-private val CANVAS_SHOTS = listOf(
-    Shot(Offset(0.5f, 0.5f), Offset(0.5f, 0.5f), 1.05f, 1.3f), // the whole cover, pushing in
-    Shot(Offset(0.3f, 0.32f), Offset(0.7f, 0.32f), 1.7f, 1.7f), // a close-up panning across the top
-    Shot(Offset(0.68f, 0.75f), Offset(0.58f, 0.45f), 1.6f, 1.9f), // another rising up the right side
-    Shot(Offset(0.45f, 0.55f), Offset(0.5f, 0.5f), 1.8f, 1.15f), // pulling back out
-)
-private const val CANVAS_LOOP_MS = 12_000
-private const val DISSOLVE = 0.18f // of a shot
 
 @Composable
 private fun TitleText(song: Song) {
@@ -456,15 +404,17 @@ private fun LiveNote(modifier: Modifier) {
  */
 @Composable
 private fun AmbientArt(art: Art?) {
-    // Read only where it's drawn, so the turning redraws the picture without rebuilding the screen every frame.
-    val spin = if (Motion.calm) null else rememberInfiniteTransition(label = "bg").animateFloat(0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin")
+    // A turn every 50 seconds, moved on in the frames the beat's glow already draws, rather than asking for frames of
+    // its own: every frame of a fast screen redrew the whole window, and the glass blurring it, 144 times a second.
+    // Read only where it's drawn, so the turning redraws the picture without rebuilding the screen.
+    val spin = !Motion.calm
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f
         Crossfade(art, Modifier.fillMaxSize(), animationSpec = tween(900), label = "ambient") { a ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (a != null) Image(
                     a.ambient, null, contentScale = ContentScale.Crop, alpha = 0.7f,
-                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = spin?.value ?: 0f; scaleX = cover; scaleY = cover },
+                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = if (spin) Spectrum.pace() / 1e9f * 7.2f % 360f else 0f; scaleX = cover; scaleY = cover },
                 )
             }
         }
@@ -692,8 +642,8 @@ private fun LyricsView(song: Song, position: State<Long>, modifier: Modifier) {
     ) {
         when (val l = lyrics) {
             Lyrics.Loading -> {
-                val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulseAlpha")
-                LyricsMessage("Searching for lyrics…", Modifier.graphicsLayer { alpha = pulse })
+                val pulse = if (Motion.calm) null else rememberInfiniteTransition(label = "pulse").animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulseAlpha")
+                LyricsMessage("Searching for lyrics…", Modifier.graphicsLayer { alpha = pulse?.value ?: 0.6f })
             }
             Lyrics.NotFound -> LyricsMessage("No lyrics found for this song")
             Lyrics.Failed -> LyricsMessage("Couldn’t reach the lyrics service.\nCheck your connection.")
@@ -742,8 +692,9 @@ private fun LyricLineText(text: String, distance: Int, onClick: () -> Unit) {
     val isActive = distance == 0
     val alpha by animateFloatAsState(if (isActive) 1f else 0.36f, tween(450), label = "lineAlpha")
     val scale by animateFloatAsState(if (isActive) 1f else 0.94f, spring(dampingRatio = 0.8f, stiffness = 200f), label = "lineScale")
-    // Apple-style depth: lines further from the current one get softer.
-    val blur by animateDpAsState(if (isActive) 0.dp else (min(abs(distance), 4) * 0.7f).dp, label = "lineBlur")
+    // Apple-style depth: lines further from the current one get softer, unless Settings turns it off: every blurred
+    // line is blurred again each time the window draws.
+    val blur by animateDpAsState(if (isActive || !Motion.effects.lyricDepth) 0.dp else (min(abs(distance), 4) * 0.7f).dp, label = "lineBlur")
     Text(
         text.ifBlank { "♪" },
         fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp, color = Color.White,

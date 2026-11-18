@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.RowScope
@@ -84,6 +85,8 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -150,7 +153,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Shell32Util
 import java.awt.FileDialog
@@ -163,6 +165,7 @@ import java.time.LocalTime
 import kotlin.system.exitProcess
 
 sealed interface Page {
+    data object Home : Page
     data object Library : Page
     data object Playlists : Page
     data object Online : Page
@@ -172,7 +175,7 @@ sealed interface Page {
 
 /** What's open, shared by everything that can change it. */
 object AppUi {
-    var page by mutableStateOf<Page>(Page.Library)
+    var page by mutableStateOf<Page>(Page.Home)
     var showPlayer by mutableStateOf(false)
     var notice by mutableStateOf<String?>(null)
     var songToDelete by mutableStateOf<Song?>(null)
@@ -184,11 +187,31 @@ object AppUi {
     var windowHandle: Long? = null
     /** Swaps the window for the player in the taskbar; set by whoever owns the windows. */
     var toTaskbar: () -> Unit = {}
+    /** How the main window is drawn ("Direct3D", "OpenGL" or "Software"), for Settings to say. */
+    var drawing: () -> String? = { null }
+    private val history = ArrayDeque<Page>()
 
     /** Opens a page; asking for the one already open scrolls it back to the top instead. */
     fun open(next: Page) {
         if (next == page && !showPlayer) toTop++
+        else if (next != page) {
+            history.addLast(page)
+            if (history.size > 50) history.removeFirst()
+        }
         page = next
+        showPlayer = false
+    }
+
+    /** Back to the page before this one, past any playlist deleted since, or to Playlists when there's none. */
+    fun back() {
+        while (true) {
+            val before = history.removeLastOrNull() ?: break
+            if (before is Page.Playlist && before.id != LIKED_ID && UserLibrary.playlists.none { it.id == before.id }) continue
+            page = before
+            showPlayer = false
+            return
+        }
+        page = Page.Playlists
         showPlayer = false
     }
 }
@@ -203,7 +226,6 @@ fun MainScreen(name: String, onRename: () -> Unit) {
     val artColor by animateColorAsState(art?.color ?: DefaultArtColor, tween(900), label = "artColor")
     val glass = remember { HazeState() }
     LaunchedEffect(Unit) { MusicLibrary.reload() }
-    LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) }
     // Saved even if the lyrics never open. A station has none to look up.
     LaunchedEffect(current?.path) { current?.takeUnless { it.online?.live == true }?.let { fetchLyrics(it) } }
     LaunchedEffect(Player.problem) { Player.problem?.let { AppUi.notice = it } }
@@ -217,13 +239,14 @@ fun MainScreen(name: String, onRename: () -> Unit) {
     val bottom = if (current != null) BarHeight + 12.dp else 12.dp
 
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().haze(glass)) {
+        Box(Modifier.fillMaxSize().glassSource(glass)) {
             AppBackground(artColor)
             Row(Modifier.fillMaxSize()) {
                 Sidebar(Modifier.padding(start = 12.dp, top = 12.dp, bottom = bottom))
                 AnimatedContent(AppUi.page, Modifier.weight(1f).fillMaxHeight(), transitionSpec = { pageTransition(forward = true) }, label = "page") { page ->
                     when (page) {
-                        Page.Library -> LibraryPage(songs, name, bottom)
+                        Page.Home -> HomePage(songs, name, bottom)
+                        Page.Library -> LibraryPage(songs, bottom)
                         Page.Playlists -> PlaylistsPage(songs.orEmpty(), bottom)
                         Page.Online -> FindMusicScreen(name, null, bottom) {}
                         is Page.Playlist -> PlaylistPage(page.id, songs.orEmpty(), bottom)
@@ -274,6 +297,7 @@ private fun Sidebar(modifier: Modifier) {
             Spacer(Modifier.width(12.dp))
             Text("Kiku", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
         }
+        NavItem(Icons.Rounded.Home, "Home", page == Page.Home) { AppUi.open(Page.Home) }
         NavItem(Icons.Rounded.LibraryMusic, "Library", page == Page.Library) { AppUi.open(Page.Library) }
         NavItem(Icons.AutoMirrored.Rounded.QueueMusic, "Playlists", page == Page.Playlists) { AppUi.open(Page.Playlists) }
         NavItem(Icons.Rounded.Favorite, "Liked songs", page == Page.Playlist(LIKED_ID)) { AppUi.open(Page.Playlist(LIKED_ID)) }
@@ -318,21 +342,14 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, small: 
 // ---------- Pages ----------
 
 @Composable
-private fun LibraryPage(songs: List<Song>?, name: String, bottom: Dp) {
-    val greeting = remember {
-        when (LocalTime.now().hour) {
-            in 5..11 -> "Good morning"
-            in 12..17 -> "Good afternoon"
-            else -> "Good evening"
-        }
-    }
+private fun LibraryPage(songs: List<Song>?, bottom: Dp) {
     SongListPage(
         songs.orEmpty(), songs == null, null, "Your Library", bottom,
         emptyText = "No music found yet.\nKiku looks in your Music folder. You can add more folders in Settings.",
     ) {
         item {
             Column(Modifier.padding(start = 28.dp, top = 30.dp, bottom = 8.dp)) {
-                Text("$greeting, $name", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Library", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
                 Text(if (songs == null) "Looking through your music…" else "${songCount(songs.size)} on this PC", color = Subtle, fontSize = 14.sp)
             }
         }
@@ -359,8 +376,10 @@ private fun PlaylistsPage(all: List<Song>, bottom: Dp) {
                 item { EmptyState("Make a playlist, or like a song with the heart in the player.", Icons.AutoMirrored.Rounded.QueueMusic) }
             }
             cardGrid(playlists.map { Card(it.name, songsIn(it, all), Page.Playlist(it.id), it) })
-            if (genres.isNotEmpty()) {
+            val untagged = all.count { it.genre.isEmpty() }
+            if (genres.isNotEmpty() || untagged > 0) {
                 item { Text("By genre", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp, bottom = 12.dp)) }
+                item { GenreNote(untagged) }
                 cardGrid(genres.map { (genre, songs) -> Card(genre, songs, Page.Genre(genre)) })
             }
         }
@@ -375,6 +394,29 @@ private fun PlaylistsPage(all: List<Song>, bottom: Dp) {
 
 private class Card(val name: String, val songs: List<Song>, val page: Page, val playlist: Playlist? = null)
 
+/** Songs whose files name no genre: an offer to look them up, or how far that's got. */
+@Composable
+private fun GenreNote(untagged: Int) {
+    when {
+        GenreFinder.remaining > 0 -> Text("Finding genres online, ${GenreFinder.remaining} left…", color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(bottom = 12.dp))
+        untagged > 0 && GenreFinder.allowed == null -> Row(
+            Modifier.padding(bottom = 14.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Category, null, Modifier.size(26.dp), tint = Accent)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("${songCount(untagged)} ${if (untagged == 1) "has" else "have"} no genre", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Kiku can look them up by artist and title on Apple's music search, and file them under Pop, Hip-Hop and the rest.", fontSize = 13.sp, color = Subtle)
+            }
+            Spacer(Modifier.width(12.dp))
+            GlassPill("Not now", Icons.Rounded.Close) { GenreFinder.answer(false) }
+            Spacer(Modifier.width(8.dp))
+            PillButton("Look them up", Icons.Rounded.Search, Accent, Color.Black) { GenreFinder.answer(true) }
+        }
+    }
+}
+
 /** Covers in rows of four, like an album shelf. */
 private fun LazyListScope.cardGrid(cards: List<Card>) {
     items(cards.chunked(4)) { row ->
@@ -388,11 +430,29 @@ private fun LazyListScope.cardGrid(cards: List<Card>) {
 @Composable
 private fun CollectionCard(card: Card, modifier: Modifier) {
     Column(modifier.bounceClick { AppUi.open(card.page) }.liquidGlass(RoundedCornerShape(20.dp)).padding(12.dp)) {
-        PlaylistCover(card.songs, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)), card.playlist)
+        Box {
+            PlaylistCover(card.songs, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)), card.playlist)
+            if (card.songs.isNotEmpty()) CardPlayButton(card, Modifier.align(Alignment.BottomEnd).padding(10.dp))
+        }
         Spacer(Modifier.height(10.dp))
         Text(card.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(songCount(card.songs.size), fontSize = 13.sp, color = Subtle)
     }
+}
+
+/**
+ * Plays a playlist or genre straight from its card, from the top as its page sorts it, without opening it. While it's
+ * what's playing, it pauses instead.
+ */
+@Composable
+private fun CardPlayButton(card: Card, modifier: Modifier) {
+    val playing = Player.isPlaying && Player.from == card.name
+    Box(
+        modifier.size(44.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(Accent)
+            .bounceClick { if (playing) Player.toggle() else Player.play(sortSongs(card.songs, UserLibrary.sortOrder), 0, from = card.name) }
+            .semantics { contentDescription = if (playing) "Pause ${card.name}" else "Play ${card.name}" },
+        contentAlignment = Alignment.Center,
+    ) { PlayPauseIcon(playing, Modifier.size(26.dp), tint = Color.Black) }
 }
 
 /** A square cover: the picture chosen for [playlist], or else four songs' art as a mosaic once there are enough, otherwise the first song's. */
@@ -497,7 +557,8 @@ private fun CollectionHeader(kind: String, title: String, songs: List<Song>, pla
     val first = rememberArt(songs.firstOrNull(), 200)
     val tint = (picture ?: first)?.color ?: DefaultArtColor
     Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.45f), Color.Transparent)))) {
-        Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 36.dp, bottom = 18.dp), verticalAlignment = Alignment.Bottom) {
+        Box(Modifier.padding(start = 22.dp, top = 16.dp)) { RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", 40) { AppUi.back() } }
+        Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 68.dp, bottom = 18.dp), verticalAlignment = Alignment.Bottom) {
             val cover = Modifier.size(200.dp).shadow(24.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
             PlaylistCover(songs, if (onEdit != null) cover.bounceClick(onEdit) else cover, playlist)
             Spacer(Modifier.width(26.dp))
@@ -1151,313 +1212,9 @@ internal fun SongPickerDialog(playlist: Playlist, all: List<Song>, onClose: () -
     }
 }
 
-@Composable
-private fun SettingsDialog(name: String, onRename: () -> Unit) {
-    var folders by remember { mutableStateOf(Store.folders) }
-    var reading by remember { mutableStateOf(false) }
-    var about by remember { mutableStateOf(false) }
-    var askingToShare by remember { mutableStateOf(false) }
-    var signingOut by remember { mutableStateOf(false) }
-    var licences by remember { mutableStateOf(false) }
-    var erasing by remember { mutableStateOf(false) }
-    var closeToTray by remember { mutableStateOf(Store.closeToTray) }
-    val scope = rememberCoroutineScope()
-    fun close() {
-        AppUi.showSettings = false
-    }
-    Dialog(onDismissRequest = ::close) {
-        // Apple's grouped settings: each kind of setting in a card of its own under a quiet heading.
-        Column(Modifier.width(560.dp).heightIn(max = 720.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg)) {
-            Row(Modifier.fillMaxWidth().padding(start = 26.dp, end = 16.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.weight(1f))
-                RoundButton(Icons.Rounded.Close, "Close settings", 36) { close() }
-            }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
-                SettingsGroup(null) {
-                    SettingsRow(Icons.Rounded.Person, "Your name", name, chevron = true) {
-                        close()
-                        onRename()
-                    }
-                }
-                SettingsGroup("Music folders") {
-                    SettingsRow(Icons.Rounded.LibraryMusic, Folders.music.path, "Your Music folder, always included")
-                    folders.forEach { folder ->
-                        SettingsDivider()
-                        SettingsRow(
-                            Icons.Rounded.FolderOpen, folder,
-                            trailing = {
-                                IconLabel(Icons.Rounded.RemoveCircleOutline, "Stop playing music from this folder", DangerText) {
-                                    folders = folders - folder
-                                    Store.folders = folders
-                                    Store.save()
-                                    MusicLibrary.reload()
-                                }
-                            },
-                        )
-                    }
-                    SettingsDivider()
-                    SettingsRow(Icons.Rounded.Add, "Add a music folder", tint = Accent) {
-                        scope.launch {
-                            val path = pickFolder("Choose a folder with music in it", Folders.music, AppUi.windowHandle)?.absolutePath ?: return@launch
-                            if (path !in folders) {
-                                folders = folders + path
-                                Store.folders = folders
-                                Store.save()
-                                MusicLibrary.reload()
-                            }
-                        }
-                    }
-                    SettingsDivider()
-                    SettingsRow(Icons.Rounded.Refresh, "Look for new music now") {
-                        MusicLibrary.reload()
-                        AppUi.notice = "Looking for new music"
-                    }
-                }
-                SettingsGroup("While music plays") {
-                    ToggleLine(
-                        Icons.Rounded.Schedule, "Keep playing when closed",
-                        if (closeToTray) "The music carries on, and Kiku waits in the tray by the clock" else "Closing the window quits Kiku",
-                        closeToTray,
-                    ) { on ->
-                        closeToTray = on
-                        Store.closeToTray = on
-                        Store.save()
-                    }
-                    SettingsDivider()
-                    ToggleLine(
-                        Icons.Rounded.CallToAction, "Player in the taskbar",
-                        "The song, play and skip, beside the clock. Click the song for the rest",
-                        TaskbarUi.enabled,
-                    ) { on -> TaskbarUi.switch(on) }
-                    if (TaskbarUi.enabled) {
-                        val look = TaskbarUi.look
-                        SettingsDivider()
-                        SettingsRow(
-                            Icons.Rounded.Gradient, "Taskbar player colours",
-                            if (look.strength == 0f) "None: it matches the taskbar"
-                            else "A gradient of ${if (look.own) "your colours" else "each album's colours"}, ${(look.strength * 100).roundToInt()}% strong",
-                            trailing = {
-                                Box(Modifier.width(160.dp).padding(end = 10.dp)) {
-                                    ThinSlider(
-                                        look.strength, "How strong the taskbar player's colours are",
-                                        onDrag = { it?.let { strength -> TaskbarUi.restyle(look.copy(strength = strength), save = false) } },
-                                        onCommit = { TaskbarUi.restyle(look.copy(strength = it)) },
-                                    )
-                                }
-                            },
-                        )
-                        SettingsDivider()
-                        ToggleLine(Icons.Rounded.Palette, "Choose my own colours", "Instead of each album's", look.own) { TaskbarUi.restyle(look.copy(own = it)) }
-                        if (look.own) look.hues.forEachIndexed { i, hue ->
-                            fun pick(fraction: Float, save: Boolean) = TaskbarUi.restyle(look.copy(hues = look.hues.mapIndexed { j, h -> if (j == i) fraction else h }), save)
-                            SettingsDivider()
-                            SettingsRow(
-                                Icons.Rounded.Circle, if (i == 0) "Left colour" else "Right colour", tint = hueColor(hue),
-                                trailing = {
-                                    Box(Modifier.width(160.dp).padding(end = 10.dp)) {
-                                        ThinSlider(
-                                            hue, if (i == 0) "Left colour" else "Right colour", onDrag = { it?.let { f -> pick(f, save = false) } }, onCommit = { pick(it, save = true) },
-                                            active = hueColor(hue), track = Brush.horizontalGradient(List(7) { hueColor(it / 6f) }),
-                                        )
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    SettingsDivider()
-                    ToggleLine(
-                        Icons.Rounded.Speed, "Lighter effects",
-                        "Smoother on slower PCs: no blur behind the glass and nothing moving on its own",
-                        Motion.lighter,
-                    ) { on -> Motion.switchLighter(on) }
-                    SettingsDivider()
-                    var radio by remember { mutableIntStateOf(Store.bluetoothDelayMs) }
-                    fun pick(fraction: Float) {
-                        radio = (fraction * MAX_BLUETOOTH_DELAY_MS / 10).roundToInt() * 10
-                        Store.bluetoothDelayMs = radio // at once, so the bars below show the change while dragging
-                    }
-                    SettingsRow(
-                        Icons.Rounded.Bluetooth, "Bluetooth delay",
-                        "Visuals wait $radio ms for Bluetooth headphones to catch up" + if (Spectrum.bluetooth) ". Playing through Bluetooth now" else "",
-                        trailing = {
-                            Box(Modifier.width(160.dp).padding(end = 10.dp)) {
-                                ThinSlider(
-                                    radio / MAX_BLUETOOTH_DELAY_MS.toFloat(), "Bluetooth delay", onDrag = { it?.let(::pick) },
-                                    onCommit = {
-                                        pick(it)
-                                        Store.save()
-                                    },
-                                )
-                            }
-                        },
-                    )
-                }
-                Soulseek.account?.let { account ->
-                    SettingsGroup("Shared music") {
-                        val sending = Soulseek.sendingNow
-                        ToggleLine(
-                            Icons.Rounded.IosShare, "Share my downloads",
-                            when {
-                                !Soulseek.sharing -> "Let others download the songs Kiku saved for you"
-                                sending != null -> "Sending “$sending” to someone"
-                                else -> "${songCount(Soulseek.sharedCount)} shared, while Kiku is open"
-                            },
-                            Soulseek.sharing,
-                        ) { on -> if (on) askingToShare = true else Soulseek.switchSharing(false) }
-                        SettingsDivider()
-                        SettingsRow(Icons.AutoMirrored.Rounded.Logout, "Sign out", "Signed in as $account") { signingOut = true }
-                    }
-                }
-                SettingsGroup("About") {
-                    SettingsRow(Icons.Rounded.Category, "Terms and privacy", chevron = true) { reading = true }
-                    SettingsDivider()
-                    SettingsRow(Icons.Rounded.Gavel, "Open-source licences", chevron = true) { licences = true }
-                    SettingsDivider()
-                    SettingsRow(Icons.Rounded.Info, "About Kiku", chevron = true) { about = true }
-                }
-                SettingsGroup(null) {
-                    SettingsRow(Icons.Rounded.DeleteForever, "Erase Kiku's data", tint = DangerText) { erasing = true }
-                }
-            }
-        }
-    }
-    if (reading) TermsDialog { reading = false }
-    if (licences) DocumentDialog(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) { licences = false }
-    if (erasing) {
-        AlertDialog(
-            onDismissRequest = { erasing = false },
-            title = { Text("Erase Kiku's data?") },
-            text = {
-                Text(
-                    "Kiku's settings, playlists and their pictures, Liked songs, remembered song details and saved Online sign-in " +
-                        "are deleted from this PC, and Kiku closes. Your music, the songs Kiku downloaded and the lyrics files stay.",
-                )
-            },
-            confirmButton = {
-                TextButton({
-                    if (Soulseek.account != null) Soulseek.signOut()
-                    eraseKikuData()
-                    exitProcess(0)
-                }) { Text("Erase and close", color = DangerText, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton({ erasing = false }) { Text("Keep it") } },
-        )
-    }
-    if (askingToShare) ShareDialog(onCancel = { askingToShare = false }) {
-        askingToShare = false
-        Soulseek.switchSharing(true)
-    }
-    if (signingOut) {
-        AlertDialog(
-            onDismissRequest = { signingOut = false },
-            title = { Text("Sign out?") },
-            text = { Text("If Kiku created this account, its password exists only on this PC, so signing out loses the account for good. You can always create a new one.") },
-            confirmButton = {
-                TextButton({
-                    signingOut = false
-                    Soulseek.signOut()
-                }) { Text("Sign out", color = DangerText, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton({ signingOut = false }) { Text("Stay signed in") } },
-        )
-    }
-    if (about) {
-        AlertDialog(
-            onDismissRequest = { about = false },
-            containerColor = SheetBg,
-            icon = { LogoMark(Modifier.width(48.dp)) },
-            title = { Text("Kiku", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Made by hannya-man\n\n" +
-                        "A personal project: free, open source under the MIT License, and offered as is, with no warranty.\n\n" +
-                        "Lyrics come from LRCLIB and are saved in Documents\\Kiku\\Lyrics.\n\n" +
-                        "Free songs from Audius and, through Openverse, Jamendo, ccMixter, Wikimedia Commons and Freesound. " +
-                        "Radio stations listed by radio-browser.info.\n\n" +
-                        "Plays audio with FFmpeg, used under the LGPL 2.1.",
-                    textAlign = TextAlign.Center,
-                )
-            },
-            confirmButton = { TextButton({ about = false }) { Text("Close") } },
-        )
-    }
-}
-
-/** One card of settings under its heading. Rows inside are divided by [SettingsDivider]. */
-@Composable
-private fun SettingsGroup(title: String?, content: @Composable ColumnScope.() -> Unit) {
-    if (title != null) {
-        Text(title.uppercase(), fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = Subtle, modifier = Modifier.padding(start = 34.dp, top = 20.dp, bottom = 7.dp))
-    } else {
-        Spacer(Modifier.height(14.dp))
-    }
-    val shape = RoundedCornerShape(16.dp)
-    Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(shape).background(Color.White.copy(alpha = 0.05f)).border(1.dp, Color.White.copy(alpha = 0.06f), shape),
-        content = content,
-    )
-}
-
-/** A hairline between two rows, starting where their words do, as in Apple's lists. */
-@Composable
-private fun SettingsDivider() = HorizontalDivider(Modifier.padding(start = 54.dp), color = Color.White.copy(alpha = 0.07f))
-
-/** A setting that opens something, or shows something when [onClick] is null. */
-@Composable
-private fun SettingsRow(
-    icon: ImageVector,
-    label: String,
-    detail: String? = null,
-    tint: Color = Color.White,
-    chevron: Boolean = false,
-    trailing: (@Composable () -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-) {
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
-    Row(
-        Modifier.fillMaxWidth()
-            .then(
-                if (onClick == null) Modifier
-                else Modifier.background(if (hovered) Color.White.copy(alpha = 0.05f) else Color.Transparent).hoverable(hover)
-                    .pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick),
-            )
-            .padding(start = 16.dp, end = if (trailing != null) 6.dp else 14.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = if (tint == Color.White) Color.White.copy(alpha = 0.85f) else tint)
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail != null) Text(detail, fontSize = 12.sp, color = Subtle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        trailing?.invoke()
-        if (chevron) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Subtle)
-    }
-}
-
-@Composable
-private fun ToggleLine(icon: ImageVector, label: String, detail: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand).clickable { onChange(!checked) } else Modifier)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = Color.White.copy(alpha = 0.85f))
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(detail, fontSize = 12.sp, color = Subtle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Switch(checked, onCheckedChange = null, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = Color.Black))
-    }
-}
-
 /** What turning sharing on really means, said plainly before it happens. It's off until someone says yes here. */
 @Composable
-private fun ShareDialog(onCancel: () -> Unit, onAccept: () -> Unit) {
+internal fun ShareDialog(onCancel: () -> Unit, onAccept: () -> Unit) {
     Dialog(onDismissRequest = onCancel) {
         Column(Modifier.width(560.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).padding(26.dp)) {
             Text("Share your downloads?", fontSize = 22.sp, fontWeight = FontWeight.Bold)

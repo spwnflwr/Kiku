@@ -112,6 +112,7 @@ class Screenshots {
             "album-full" to TaskbarLook(strength = 1f),
             "none" to TaskbarLook(strength = 0f),
             "mine" to TaskbarLook(own = true),
+            "no-cover" to TaskbarLook(cover = false),
         )
         // As it sits on Windows 11's taskbar, 48 high, dark or light.
         fun taskbar(name: String, light: Boolean) = shot(out, "14-taskbar-$name-${if (light) "light" else "dark"}", width = 340, height = 48) {
@@ -129,9 +130,10 @@ class Screenshots {
         TaskbarUi.restyle(TaskbarLook(), save = false)
         for (light in listOf(false, true)) taskbar("album-many", light)
         TaskbarUi.restyle(TaskbarLook(own = true), save = false) // so Settings shows the colour rows too
-        AppUi.showSettings = true
-        shot(out, "15-settings") { MainScreen("Tester") {} }
-        AppUi.showSettings = false
+        for (page in SettingsPage.entries) {
+            if (page == SettingsPage.Sharing) continue // only with an account signed in
+            shot(out, "15-settings-${page.name.lowercase()}", height = 720) { Box(Modifier.fillMaxSize().background(Bg)) { SettingsDialog("Tester", {}, page) } }
+        }
         AppUi.page = Page.Online
         shot(out, "16-online-stream", settle = 8_000) { MainScreen("Tester") {} } // the free catalogs answer over the internet
         AppUi.page = Page.Library
@@ -141,12 +143,13 @@ class Screenshots {
         AppUi.songToFile = null
         shot(out, "19-new-playlist") { Box(Modifier.fillMaxSize().background(Bg)) { PlaylistDialog("New playlist", "Create", null, emptyList(), {}) { _, _, _ -> } } }
         shot(out, "20-add-songs") { Box(Modifier.fillMaxSize().background(Bg)) { SongPickerDialog(edited, songs) {} } }
-        shot(out, "21-canvas", width = 560, height = 560, settle = 5_000) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) { CoverCanvas(art, Modifier.size(480.dp)) } }
+        shot(out, "21-vinyl", width = 560, height = 560, settle = 3_000) { Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) { VisualizerStage(art, art?.color ?: DefaultArtColor, true, Modifier.size(480.dp)) } }
     }
 }
 
 /** Draws [content] off-screen into out/name.png, letting it run for [settle] ms of real time first. */
 internal fun shot(out: File, name: String, settle: Long = 2_500, width: Int = 1280, height: Int = 820, content: @Composable () -> Unit) {
+    if (System.getenv("KIKU_SHOTS_ONLY")?.let { name.startsWith(it) } == false) return // KIKU_SHOTS_ONLY=15 draws only those
     val scene = ImageComposeScene(width, height, Density(1f)) {
         MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
             Surface(color = Bg, contentColor = Color.White) { content() }

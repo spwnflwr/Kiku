@@ -227,7 +227,8 @@ private struct BreathingCover: View {
 
     var body: some View {
         let playing = Player.shared.isPlaying
-        TimelineView(.animation(paused: !Player.shared.visualsAwake)) { _ in
+        // 30 frames a second is plenty for a breath, where a ProMotion screen would redraw it 120 times.
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !Player.shared.visualsAwake || calmMotion)) { _ in
             let pulse = beatScale()
             ArtImage(song: song, size: 1024, live: true)
                 .frame(width: side, height: side)
@@ -542,6 +543,7 @@ private struct LyricsView: View {
                 message("Searching for lyrics…")
                     .opacity(pulsing ? 0.9 : 0.35)
                     .onAppear {
+                        guard !calmMotion else { return } // held still: it would otherwise redraw every frame while it searches
                         withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulsing = true }
                     }
             case .notFound:
@@ -639,8 +641,9 @@ private struct LyricLines: View {
             .padding(.vertical, 12)
             .opacity(isActive ? 1 : 0.36)
             .scaleEffect(isActive ? 1 : 0.94, anchor: .leading)
-            // Apple-style depth: lines further from the current one get softer.
-            .blur(radius: CGFloat(min(distance, 4)) * 0.7)
+            // Apple-style depth: lines further from the current one get softer. Not with lighter effects: every blurred
+            // line is blurred again each time the screen draws.
+            .blur(radius: Effects.lighter ? 0 : CGFloat(min(distance, 4)) * 0.7)
             .animation(.easeInOut(duration: 0.45), value: isActive)
             .contentShape(Rectangle())
             .onTapGesture { Player.shared.seek(to: Double(lines[index].timeMs) / 1000) }

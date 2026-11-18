@@ -129,7 +129,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -155,7 +154,7 @@ fun NowPlaying(
     val glass = remember { HazeState() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) {}) { // swallow touches so they don't reach the library underneath
         Box(
-            Modifier.fillMaxSize().haze(glass)
+            Modifier.fillMaxSize().glassSource(glass)
                 .background(Brush.verticalGradient(listOf(color.darken(0.15f), color.darken(0.6f), Bg))),
         ) {
             AmbientArt(art)
@@ -443,10 +442,10 @@ private fun LoudnessControl() {
  */
 @Composable
 private fun AmbientArt(art: Art?) {
-    // Read only where it's drawn, so the turning redraws the picture without rebuilding the screen every frame.
-    val spin = if (Motion.calm) null else rememberInfiniteTransition(label = "bg").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(50_000, easing = LinearEasing)), label = "spin",
-    )
+    // A turn every 50 seconds, moved on in the frames the beat's glow already draws rather than asking for frames of
+    // its own, which kept a 120 Hz phone redrawing the whole screen 120 times a second. Read only where it's drawn,
+    // so the turning redraws the picture without rebuilding the screen.
+    val spin = !Motion.calm
     // Clipped because the scaled image overflows the screen, which would show above the player as it slides up.
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f
@@ -455,7 +454,7 @@ private fun AmbientArt(art: Art?) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (a != null) Image(
                     a.ambient, null, contentScale = ContentScale.Crop, alpha = 0.7f,
-                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = spin?.value ?: 0f; scaleX = cover; scaleY = cover },
+                    modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = if (spin) Spectrum.pace() / 1e9f * 7.2f % 360f else 0f; scaleX = cover; scaleY = cover },
                 )
             }
         }
@@ -626,10 +625,10 @@ private fun LyricsView(song: Song, position: State<Long>, onSeek: (Long) -> Unit
     ) {
         when (val l = lyrics) {
             Lyrics.Loading -> {
-                val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
+                val pulse = if (Motion.calm) null else rememberInfiniteTransition(label = "pulse").animateFloat(
                     0.35f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulseAlpha",
                 )
-                LyricsMessage("Searching for lyrics…", Modifier.graphicsLayer { alpha = pulse })
+                LyricsMessage("Searching for lyrics…", Modifier.graphicsLayer { alpha = pulse?.value ?: 0.6f })
             }
             Lyrics.NotFound -> LyricsMessage("No lyrics found for this song")
             Lyrics.Failed -> LyricsMessage("Couldn’t reach the lyrics service.\nCheck your connection.")
@@ -682,8 +681,9 @@ private fun LyricLineText(text: String, distance: Int, sharp: Boolean, onClick: 
     val isActive = distance == 0
     val alpha by animateFloatAsState(if (isActive) 1f else 0.36f, tween(450), label = "lineAlpha")
     val scale by animateFloatAsState(if (isActive) 1f else 0.94f, spring(dampingRatio = 0.8f, stiffness = 200f), label = "lineScale")
-    // Apple-style depth: lines further from the current one get softer (Android 12+; ignored on older versions).
-    val blur by animateDpAsState(if (isActive || sharp) 0.dp else (min(abs(distance), 4) * 0.7f).dp, label = "lineBlur")
+    // Apple-style depth: lines further from the current one get softer (Android 12+; ignored on older versions). Not
+    // with lighter effects: every blurred line is blurred again each time the screen draws.
+    val blur by animateDpAsState(if (isActive || sharp || Motion.lighter) 0.dp else (min(abs(distance), 4) * 0.7f).dp, label = "lineBlur")
     Text(
         text.ifBlank { "♪" },
         fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp, color = Color.White,

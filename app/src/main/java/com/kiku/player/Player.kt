@@ -48,11 +48,15 @@ fun rememberPlayerUi(player: Player): PlayerUi {
     return ui
 }
 
+/**
+ * Where the song is, ten times a second while it plays (five with lighter effects), three while paused. Each change
+ * redraws the screen; a progress bar creeping a pixel or two a second looks no smoother more often.
+ */
 @Composable
 fun rememberPosition(player: Player): State<Long> = produceState(player.currentPosition, player) {
     while (true) {
         value = player.currentPosition
-        delay(if (player.isPlaying) 80 else 300)
+        delay(if (!player.isPlaying) 300 else if (Motion.lighter) 200 else 100)
     }
 }
 

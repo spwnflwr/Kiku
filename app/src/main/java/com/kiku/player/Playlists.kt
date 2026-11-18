@@ -1,5 +1,9 @@
 package com.kiku.player
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.rounded.PlayArrow
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -369,7 +373,7 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
         val playlist = UserLibrary.playlists.firstOrNull { "p:" + it.id == page }
         val genre = page?.takeIf { it.startsWith("g:") }?.drop(2)
         when {
-            page == null -> PlaylistsOverview(all, overview, bottomPadding) { open = it }
+            page == null -> PlaylistsOverview(all, overview, bottomPadding, onPlay = { actions.play(sortSongs(it, UserLibrary.sortOrder), 0) }) { open = it }
             playlist != null -> {
                 val inPlaylist = remember(all, playlist) { songsIn(playlist, all) }
                 SongListPage(inPlaylist, songs == null, "This playlist is empty.\nTap Add songs to fill it.", playlist, currentId, bottomPadding, actions) {
@@ -387,7 +391,7 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
 }
 
 @Composable
-private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPadding: Dp, onOpen: (String) -> Unit) {
+private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPadding: Dp, onPlay: (List<Song>) -> Unit, onOpen: (String) -> Unit) {
     val genres = remember(all) { genreGroups(all) }
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
         item(contentType = "title") {
@@ -400,7 +404,7 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
         items(UserLibrary.playlists.chunked(2), key = { it.first().id }, contentType = { "cards" }) { pair ->
             CardRow(Modifier.animateItem(fadeOutSpec = null)) {
                 pair.forEach { playlist ->
-                    CollectionCard(playlist.name, songsIn(playlist, all), Modifier.weight(1f), playlist) { onOpen("p:" + playlist.id) }
+                    CollectionCard(playlist.name, songsIn(playlist, all), Modifier.weight(1f), playlist, onPlay) { onOpen("p:" + playlist.id) }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
@@ -416,7 +420,7 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
             }
             items(genres.chunked(2), key = { "g:" + it.first().first }, contentType = { "cards" }) { pair ->
                 CardRow(Modifier.animateItem(fadeOutSpec = null)) {
-                    pair.forEach { (genre, songs) -> CollectionCard(genre, songs, Modifier.weight(1f)) { onOpen("g:$genre") } }
+                    pair.forEach { (genre, songs) -> CollectionCard(genre, songs, Modifier.weight(1f), onPlay = onPlay) { onOpen("g:$genre") } }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
@@ -483,13 +487,26 @@ internal fun PlaylistCover(songs: List<Song>, modifier: Modifier, playlist: Play
 }
 
 @Composable
-private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, playlist: Playlist? = null, onOpen: () -> Unit) {
+private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, playlist: Playlist? = null, onPlay: (List<Song>) -> Unit, onOpen: () -> Unit) {
     Column(modifier.bounceClick(onOpen).liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp)) {
-        PlaylistCover(songs, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)), playlist)
+        Box {
+            PlaylistCover(songs, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)), playlist)
+            if (songs.isNotEmpty()) CardPlayButton(name, Modifier.align(Alignment.BottomEnd).padding(8.dp)) { onPlay(songs) }
+        }
         Spacer(Modifier.height(8.dp))
         Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(songCount(songs.size), fontSize = 12.sp, color = Subtle)
     }
+}
+
+/** Plays a playlist or genre straight from its card, from the top as its page sorts it, without opening it. */
+@Composable
+private fun CardPlayButton(name: String, modifier: Modifier, onPlay: () -> Unit) {
+    Box(
+        modifier.size(42.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(Accent).bounceClick(onPlay)
+            .semantics { contentDescription = "Play $name" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(26.dp), tint = Color.Black) }
 }
 
 internal fun songCount(count: Int) = "$count ${if (count == 1) "song" else "songs"}"

@@ -131,6 +131,7 @@ object Player {
 
     // Callers hold the lock.
     private fun open(song: Song, startMs: Long = 0) {
+        if (current?.path != song.path) History.played(song)
         current = song
         opening = song
         openAt = startMs
