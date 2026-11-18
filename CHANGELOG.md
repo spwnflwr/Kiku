@@ -2,6 +2,13 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.7.7 (18 November 2026)
+
+**Windows**
+
+- The taskbar player is redrawn: the song and its artist, then back, play and next, on a gradient of the album's colours that changes with each song. The words turn black or white, whichever reads best on them.
+- Settings, While music plays, has Taskbar player colours: a slider for how strong the colours are, from none (it matches the taskbar) to full. Choose my own colours swaps the album's for two of your own, picked on rainbow sliders.
+
 ## 1.7.6 (18 November 2026)
 
 **All devices**

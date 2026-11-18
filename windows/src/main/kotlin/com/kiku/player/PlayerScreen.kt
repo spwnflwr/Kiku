@@ -105,8 +105,10 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -473,10 +475,11 @@ private fun AmbientArt(art: Art?) {
 
 /**
  * A thin slider that thickens under the pointer, filling with [active] while it's used. [onDrag] reports the live
- * position (null when let go), [onCommit] the final one.
+ * position (null when let go), [onCommit] the final one. Given a [track], such as a rainbow, it shows that instead,
+ * with a dot of [active] where the choice is.
  */
 @Composable
-internal fun ThinSlider(fraction: Float, label: String, onDrag: (Float?) -> Unit, onCommit: (Float) -> Unit, active: Color = Accent) {
+internal fun ThinSlider(fraction: Float, label: String, onDrag: (Float?) -> Unit, onCommit: (Float) -> Unit, active: Color = Accent, track: Brush? = null) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     var dragging by remember { mutableStateOf(false) }
@@ -519,8 +522,19 @@ internal fun ThinSlider(fraction: Float, label: String, onDrag: (Float?) -> Unit
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(thickness).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)))
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(thickness).clip(CircleShape).background(if (dragging || hovered) active else Color.White))
+        if (track != null) {
+            Box(
+                Modifier.fillMaxWidth().height(thickness).drawBehind {
+                    drawRoundRect(track, cornerRadius = CornerRadius(size.height / 2))
+                    val dot = Offset(fraction.coerceIn(0f, 1f) * size.width, size.height / 2)
+                    drawCircle(Color.White, 7.dp.toPx(), dot)
+                    drawCircle(active, 5.dp.toPx(), dot)
+                },
+            )
+        } else {
+            Box(Modifier.fillMaxWidth().height(thickness).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)))
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(thickness).clip(CircleShape).background(if (dragging || hovered) active else Color.White))
+        }
     }
 }
 

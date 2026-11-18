@@ -107,14 +107,28 @@ class Screenshots {
             TrayPanel({}, {})
         }
         shot(out, "13-licences") { DocumentDialog(listOf("LICENSES.md", "licenses/Apache-2.0.txt", "licenses/LGPL-2.1.txt", "licenses/BSD-3-Clause-Skia.txt")) {} }
-        for (light in listOf(false, true)) {
-            // As it sits on Windows 11's taskbar, 48 high, dark or light.
-            shot(out, "14-taskbar-${if (light) "light" else "dark"}", width = 340, height = 48) {
-                Box(Modifier.fillMaxSize().background(if (light) Color(0xFFEEF1F5) else Color(0xFF1C1F26)), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(TaskbarPlayerSize)) { TaskbarPill(light) {} }
-                }
+        val looks = mapOf(
+            "album" to TaskbarLook(),
+            "album-full" to TaskbarLook(strength = 1f),
+            "none" to TaskbarLook(strength = 0f),
+            "mine" to TaskbarLook(own = true),
+        )
+        // As it sits on Windows 11's taskbar, 48 high, dark or light.
+        fun taskbar(name: String, light: Boolean) = shot(out, "14-taskbar-$name-${if (light) "light" else "dark"}", width = 340, height = 48) {
+            Box(Modifier.fillMaxSize().background(if (light) Color(0xFFEEF1F5) else Color(0xFF1C1F26)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(TaskbarPlayerSize)) { TaskbarPill(light) {} }
             }
         }
+        for ((name, look) in looks) for (light in listOf(false, true)) {
+            TaskbarUi.restyle(look, save = false)
+            taskbar(name, light)
+        }
+        Player.play(listOf(songs.first { it.title == "Levitating" }), 0) // a cover of many colours
+        Thread.sleep(400)
+        Player.toggle()
+        TaskbarUi.restyle(TaskbarLook(), save = false)
+        for (light in listOf(false, true)) taskbar("album-many", light)
+        TaskbarUi.restyle(TaskbarLook(own = true), save = false) // so Settings shows the colour rows too
         AppUi.showSettings = true
         shot(out, "15-settings") { MainScreen("Tester") {} }
         AppUi.showSettings = false

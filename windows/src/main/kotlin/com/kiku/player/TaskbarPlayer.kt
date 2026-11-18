@@ -1,5 +1,7 @@
 package com.kiku.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -7,17 +9,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -32,8 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -56,15 +58,40 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.awt.Point
 
-/** Whether the taskbar player is wanted, as Settings has it. Store itself isn't watched by the screens. */
+/**
+ * The taskbar player's background: a gradient of the album's colours, or of the person's own two [hues] (0 to 1 around
+ * the colour wheel), showing over the taskbar as strongly as [strength] says, 0 being the taskbar's own grey.
+ */
+data class TaskbarLook(val strength: Float = 0.6f, val own: Boolean = false, val hues: List<Float> = listOf(0.6f, 0.85f))
+
+/** Whether the taskbar player is wanted, and how it looks, as Settings has it. Store itself isn't watched by the screens. */
 object TaskbarUi {
     var enabled by mutableStateOf(Store.taskbarPlayer)
+    var look by mutableStateOf(Store.taskbarLook)
 
     fun switch(on: Boolean) {
         enabled = on
         Store.taskbarPlayer = on
         Store.save()
     }
+
+    /** [save] is false while a slider is being dragged, so the file is written once, when it's let go. */
+    fun restyle(next: TaskbarLook, save: Boolean = true) {
+        look = next
+        Store.taskbarLook = next
+        if (save) Store.save()
+    }
+}
+
+/** A point on the colour wheel, as bright as a cover's colours are made for Kiku. */
+internal fun hueColor(hue: Float) = Color.hsv(hue.coerceIn(0f, 1f) * 360f % 360f, 0.7f, 0.9f)
+
+/** The two colours of the taskbar player's gradient, left and right, laid over the box's own [base] colour. */
+internal fun pillColors(look: TaskbarLook, palette: List<Color>, base: Color): List<Color> {
+    val picked = if (look.own) look.hues.map(::hueColor) else palette
+    val left = picked.first()
+    val right = picked.getOrElse(1) { lerp(left, Color.Black, 0.4f) } // a cover of one colour fades into a darker shade of it
+    return listOf(left, right).map { lerp(base, it, look.strength) }
 }
 
 /** A rectangle in the screen's real pixels, as Windows reports its own windows. */
@@ -202,53 +229,51 @@ fun TaskbarPlayerWindow() {
 }
 
 /**
- * What sits in the taskbar: a box like the search box, with the song and three buttons. Its window is solid, in the
- * taskbar's own colours, and Windows rounds its corners.
+ * What sits in the taskbar: the song, then back, play and next, on a gradient of the album's colours (or the person's
+ * own, or none), as Settings has it. Its window is solid, and Windows rounds its corners.
  */
 @Composable
 internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
     val song = Player.current ?: return
     val art = rememberArt(song, 96)
-    val ink = if (light) Color(0xFF1A1A1A) else Color.White
+    val base = if (light) Color(0xFFF8F8F8) else Color(0xFF313131) // Windows 11's search box, on a light or dark taskbar
+    val colors = pillColors(TaskbarUi.look, art?.palette ?: listOf(DefaultArtColor), base)
+    val left by animateColorAsState(colors[0], tween(450), label = "pillLeft") // with the next song's cover
+    val right by animateColorAsState(colors[1], tween(450), label = "pillRight")
+    // Black words where the colours are bright, white where they're dark, whichever reads best.
+    val ink = if ((colors[0].luminance() + colors[1].luminance()) / 2 > 0.18f) Color(0xFF1A1A1A) else Color.White
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Row(
         Modifier.fillMaxSize()
-            .background(if (light) Color(0xFFEEEEEE) else Color(0xFF1F1F1F)) // Windows 11's taskbar, light and dark
-            .background(if (light) Color.White.copy(alpha = if (hovered) 0.85f else 0.6f) else Color.White.copy(alpha = if (hovered) 0.13f else 0.08f))
-            .padding(start = 6.dp, end = 4.dp),
+            .background(Brush.horizontalGradient(listOf(left, right)))
+            .background(ink.copy(alpha = if (hovered) 0.08f else 0f))
+            .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        Column(
             Modifier.weight(1f).fillMaxHeight().hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Show the controls", onClick = onOpenPanel),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.Center,
         ) {
-            ArtImage(art, Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)), live = true)
-            Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f)) {
-                Text(song.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, modifier = Modifier.basicMarquee())
-                Text(
-                    if (song.online?.live == true) "Live radio" else song.artist,
-                    fontSize = 11.sp, lineHeight = 13.sp, color = ink.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(song.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, modifier = Modifier.basicMarquee())
+            Text(
+                if (song.online?.live == true) "Live radio" else song.artist,
+                fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, color = ink.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
-        PillIcon(Icons.Rounded.SkipPrevious, "Previous", ink) { Player.previous() }
-        Box(
-            Modifier.size(30.dp).clip(CircleShape).background(ink).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = if (Player.isPlaying) "Pause" else "Play") { Player.toggle() },
-            contentAlignment = Alignment.Center,
-        ) { PlayPauseIcon(Player.isPlaying, Modifier.size(19.dp), tint = if (light) Color.White else Color.Black) }
-        PillIcon(Icons.Rounded.SkipNext, "Next", ink) { Player.next() }
+        PillIcon("Previous", ink, Player::previous) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(22.dp), tint = ink) }
+        PillIcon(if (Player.isPlaying) "Pause" else "Play", ink, Player::toggle) { PlayPauseIcon(Player.isPlaying, Modifier.size(22.dp), tint = ink) }
+        PillIcon("Next", ink, Player::next) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(22.dp), tint = ink) }
     }
 }
 
 @Composable
-private fun PillIcon(icon: ImageVector, label: String, ink: Color, onClick: () -> Unit) {
+private fun PillIcon(label: String, ink: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Box(
-        Modifier.padding(horizontal = 1.dp).size(30.dp).clip(CircleShape).background(if (hovered) ink.copy(alpha = 0.12f) else Color.Transparent)
+        Modifier.size(30.dp).clip(CircleShape).background(if (hovered) ink.copy(alpha = 0.12f) else Color.Transparent)
             .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, Modifier.size(20.dp), tint = ink) }
+    ) { content() }
 }

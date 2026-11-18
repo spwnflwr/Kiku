@@ -48,6 +48,8 @@ object Store {
     var closeToTray = true
     /** Whether a small player sits in the taskbar beside the clock while music plays. */
     var taskbarPlayer = true
+    /** Its background colours. */
+    var taskbarLook = TaskbarLook()
     /** Kiku's own volume, 0 to 1 as its slider shows it. */
     var volume = 1f
     /** How far a Bluetooth speaker plays behind what Kiku sends it, which the visuals wait for. Windows doesn't say. */
@@ -72,6 +74,15 @@ object Store {
         toldAboutTray = json.optBoolean("toldAboutTray")
         closeToTray = json.optBoolean("closeToTray", true)
         taskbarPlayer = json.optBoolean("taskbarPlayer", true)
+        taskbarLook = json.optJSONObject("taskbarLook")?.let { look ->
+            val fallback = TaskbarLook()
+            val hues = look.optJSONArray("hues")
+            TaskbarLook(
+                look.optDouble("strength", fallback.strength.toDouble()).toFloat().coerceIn(0f, 1f),
+                look.optBoolean("own"),
+                fallback.hues.mapIndexed { i, hue -> (hues?.optDouble(i, hue.toDouble()) ?: hue.toDouble()).toFloat().coerceIn(0f, 1f) },
+            )
+        } ?: TaskbarLook()
         volume = json.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
         bluetoothDelayMs = json.optInt("bluetoothDelayMs", 200).coerceIn(0, MAX_BLUETOOTH_DELAY_MS)
         lighterEffects = if (json.has("lighterEffects")) json.optBoolean("lighterEffects") else null
@@ -98,6 +109,7 @@ object Store {
             .put("toldAboutTray", toldAboutTray)
             .put("closeToTray", closeToTray)
             .put("taskbarPlayer", taskbarPlayer)
+            .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })))
             .put("volume", volume.toDouble())
             .put("bluetoothDelayMs", bluetoothDelayMs)
             .put("lighterEffects", lighterEffects) // null leaves it out

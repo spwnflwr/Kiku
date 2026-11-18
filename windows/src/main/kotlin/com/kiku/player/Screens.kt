@@ -45,6 +45,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CallToAction
+import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Speed
 import kotlin.math.roundToInt
@@ -1226,6 +1229,41 @@ private fun SettingsDialog(name: String, onRename: () -> Unit) {
                         "The song, play and skip, beside the clock. Click the song for the rest",
                         TaskbarUi.enabled,
                     ) { on -> TaskbarUi.switch(on) }
+                    if (TaskbarUi.enabled) {
+                        val look = TaskbarUi.look
+                        SettingsDivider()
+                        SettingsRow(
+                            Icons.Rounded.Gradient, "Taskbar player colours",
+                            if (look.strength == 0f) "None: it matches the taskbar"
+                            else "A gradient of ${if (look.own) "your colours" else "each album's colours"}, ${(look.strength * 100).roundToInt()}% strong",
+                            trailing = {
+                                Box(Modifier.width(160.dp).padding(end = 10.dp)) {
+                                    ThinSlider(
+                                        look.strength, "How strong the taskbar player's colours are",
+                                        onDrag = { it?.let { strength -> TaskbarUi.restyle(look.copy(strength = strength), save = false) } },
+                                        onCommit = { TaskbarUi.restyle(look.copy(strength = it)) },
+                                    )
+                                }
+                            },
+                        )
+                        SettingsDivider()
+                        ToggleLine(Icons.Rounded.Palette, "Choose my own colours", "Instead of each album's", look.own) { TaskbarUi.restyle(look.copy(own = it)) }
+                        if (look.own) look.hues.forEachIndexed { i, hue ->
+                            fun pick(fraction: Float, save: Boolean) = TaskbarUi.restyle(look.copy(hues = look.hues.mapIndexed { j, h -> if (j == i) fraction else h }), save)
+                            SettingsDivider()
+                            SettingsRow(
+                                Icons.Rounded.Circle, if (i == 0) "Left colour" else "Right colour", tint = hueColor(hue),
+                                trailing = {
+                                    Box(Modifier.width(160.dp).padding(end = 10.dp)) {
+                                        ThinSlider(
+                                            hue, if (i == 0) "Left colour" else "Right colour", onDrag = { it?.let { f -> pick(f, save = false) } }, onCommit = { pick(it, save = true) },
+                                            active = hueColor(hue), track = Brush.horizontalGradient(List(7) { hueColor(it / 6f) }),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
                     SettingsDivider()
                     ToggleLine(
                         Icons.Rounded.Speed, "Lighter effects",

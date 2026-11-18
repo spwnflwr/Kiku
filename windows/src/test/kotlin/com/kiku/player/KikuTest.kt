@@ -96,6 +96,18 @@ class KikuTest {
     }
 
     @Test
+    fun theTaskbarPlayerTakesTheAlbumsColoursOrYours() {
+        val base = Color(0xFF313131)
+        val album = listOf(Color.Red, Color.Blue, Color.Green)
+        assertEquals(listOf(base, base), pillColors(TaskbarLook(strength = 0f), album, base), "none: just the taskbar's grey")
+        assertEquals(listOf(Color.Red, Color.Blue), pillColors(TaskbarLook(strength = 1f), album, base), "the cover's first two colours")
+        assertEquals(listOf(hueColor(0.1f), hueColor(0.4f)), pillColors(TaskbarLook(1f, own = true, hues = listOf(0.1f, 0.4f)), album, base))
+        val (left, right) = pillColors(TaskbarLook(strength = 1f), listOf(Color.Red), base)
+        assertTrue(left == Color.Red && right.red < left.red, "a cover of one colour fades into a darker shade of it")
+        assertEquals(hueColor(0f), hueColor(1f), "the wheel comes round to red again")
+    }
+
+    @Test
     fun downloadSpeedsAndTimesReadNaturally() {
         assertEquals("512 KB/s", speedText(512 * 1024))
         assertEquals("1 KB/s", speedText(10))
