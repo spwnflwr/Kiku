@@ -124,7 +124,7 @@ enum class SortOrder(val label: String) {
 }
 
 // Ignores case and accents, and sorts letters the way the phone's language does.
-private val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+internal val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
 
 /** Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random. */
 internal fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
@@ -164,11 +164,6 @@ private val GUESTS = Regex("""\s+\(?(?:feat\.?|ft\.?|featuring)\s+.*""", RegexOp
 /** The artist a song is filed under: the one named first, without guests ("Joji feat. Clams Casino" is Joji's). */
 internal fun primaryArtist(artist: String): String = artist.replace(GUESTS, "").trim().ifEmpty { artist }
 
-/** Each artist and their songs, whatever the capitalisation, with the songs nobody named last. */
-internal fun artistGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
-    songs.groupBy { primaryArtist(it.artist).lowercase() }.values
-        .map { primaryArtist(it.first().artist) to it }
-        .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == UNKNOWN_ARTIST }.thenBy(collator) { it.first })
 
 // ---------- What the person has organised ----------
 
@@ -411,10 +406,13 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
         val genre = page?.takeIf { it.startsWith("g:") }?.drop(2)
         val artist = page?.takeIf { it.startsWith("a:") }?.drop(2)
         when {
-            page == null -> PlaylistsOverview(all, overview, bottomPadding, onPlay = { actions.play(sortSongs(it, UserLibrary.sortOrder), 0) }) { open = it }
+            page == null -> PlaylistsOverview(all, overview, bottomPadding, actions, onPlay = { actions.play(sortSongs(it, UserLibrary.sortOrder), 0) }) { open = it }
             playlist != null -> {
                 val inPlaylist = remember(all, playlist) { songsIn(playlist, all) }
-                SongListPage(inPlaylist, songs == null, "This playlist is empty.\nTap Add songs to fill it.", playlist, currentId, bottomPadding, actions) {
+                SongListPage(
+                    inPlaylist, songs == null, "This playlist is empty.\nTap Add songs to fill it.", playlist, currentId, bottomPadding, actions,
+                    footer = { if (playlist.id != LIKED_ID) item(contentType = "suggested") { SuggestedSongs(playlist, inPlaylist, all, actions) } },
+                ) {
                     item(contentType = "header") { PlaylistHeader(playlist, inPlaylist, all, actions.offerUndo, onBack = { open = null }) }
                 }
             }
@@ -425,9 +423,16 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
                 }
             }
             artist != null -> {
-                val byArtist = remember(all, artist) { all.filter { primaryArtist(it.artist).equals(artist, ignoreCase = true) } }
-                SongListPage(byArtist, songs == null, "No songs left by this artist.", null, currentId, bottomPadding, actions) {
-                    item(contentType = "header") { CollectionHeader(artist, byArtist, onBack = { open = null }) }
+                // Their own songs, then below them the ones made with other artists, as on an artist's page on Spotify.
+                // Away from the screen's thread: a big library takes a moment to sort into artists.
+                val everyone by produceState<List<ArtistSongs>?>(null, all) { value = withContext(Dispatchers.Default) { artistGroups(all) } }
+                val group = everyone?.firstOrNull { it.name.equals(artist, ignoreCase = true) }
+                val byArtist = remember(group) { group?.songs.orEmpty() }
+                val sections = remember(group) {
+                    group?.let { g -> g.own.associate { it.path to "Songs" } + g.shared.associate { it.path to "With other artists" } }.orEmpty()
+                }
+                SongListPage(byArtist, songs == null || everyone == null, "No songs left by this artist.", null, currentId, bottomPadding, actions, sectionOf = sections) {
+                    item(contentType = "header") { CollectionHeader(group?.name ?: artist, byArtist, onBack = { open = null }) }
                 }
             }
         }
@@ -435,9 +440,23 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
 }
 
 @Composable
-private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPadding: Dp, onPlay: (List<Song>) -> Unit, onOpen: (String) -> Unit) {
-    val genres = remember(all) { genreGroups(all) }
-    val artists = remember(all) { artistGroups(all) }
+private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPadding: Dp, actions: SongActions, onPlay: (List<Song>) -> Unit, onOpen: (String) -> Unit) {
+    val liked = UserLibrary.playlists.firstOrNull { it.id == LIKED_ID }?.songPaths.orEmpty()
+    val recent = History.recent
+    val plays = History.plays
+    // The rest of the library that best fits what this person plays and likes.
+    val forYou by produceState(emptyList<Song>(), all, recent, plays, liked) {
+        value = withContext(Dispatchers.Default) {
+            val byPath = all.associateBy { it.path }
+            val seed = (recent + liked + plays.entries.sortedByDescending { it.value }.take(20).map { it.key }).distinct().mapNotNull { byPath[it] }
+            if (seed.isEmpty()) emptyList() else suggestions(seed, all, plays, liked.toSet(), limit = 20)
+        }
+    }
+    // Everyone credited, a song two artists share under both; the ones played and liked most first.
+    val artists by produceState(emptyList<ArtistSongs>(), all, plays, liked) {
+        value = withContext(Dispatchers.Default) { byPopularity(artistGroups(all).filter { it.name != UNKNOWN_ARTIST }, plays, liked.toSet()) }
+    }
+    var menuSong by remember { mutableStateOf<Song?>(null) }
     FollowToTop(state)
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
@@ -456,39 +475,65 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        item(contentType = "section") {
-            Text("By genre", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
+        if (forYou.isNotEmpty()) shelf("Suggested for you") {
+            items(forYou, key = { "s" + it.path }) { song -> SongCard(song, onMenu = { menuSong = song }) { actions.play(forYou, forYou.indexOf(song)) } }
         }
-        if (GenreSorter.arranged) {
-            if (GenreSorter.remaining > 0) {
-                item(contentType = "note") {
-                    Text("Finding genres online, ${GenreSorter.remaining} left…", color = Subtle, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
-                }
-            }
-            items(genres.chunked(2), key = { "g:" + it.first().first }, contentType = { "cards" }) { pair ->
-                CardRow(Modifier.animateItem(fadeOutSpec = null)) {
-                    pair.forEach { (genre, songs) -> CollectionCard(genre, songs, Modifier.weight(1f), onPlay = onPlay) { onOpen("g:$genre") } }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        } else {
-            item(contentType = "action") {
-                ActionRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online") { GenreSorter.answer(true) }
-            }
-        }
-        if (artists.isNotEmpty()) {
-            item(contentType = "section") {
-                Text("By artist", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
-            }
-            items(artists.chunked(2), key = { "a:" + it.first().first }, contentType = { "cards" }) { pair ->
-                CardRow(Modifier.animateItem(fadeOutSpec = null)) {
-                    pair.forEach { (artist, songs) -> CollectionCard(artist, songs, Modifier.weight(1f), onPlay = onPlay) { onOpen("a:$artist") } }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
+        if (artists.isNotEmpty()) shelf("Artists") {
+            items(artists, key = { "a:" + it.name.lowercase() }) { artist -> ArtistTile(artist) { onOpen("a:" + artist.name) } }
         }
     }
     BackToTop(state, bottomPadding)
+    }
+    menuSong?.let { song ->
+        SongMenu(song, null, actions.edited, onDelete = { actions.delete(song) }, onClose = { menuSong = null }, offerUndo = actions.offerUndo)
+    }
+}
+
+/** An artist as a round picture, their first song's cover, with their name; a tap opens their page. */
+@Composable
+private fun ArtistTile(artist: ArtistSongs, onOpen: () -> Unit) {
+    Column(Modifier.width(112.dp).bounceClick(onOpen), horizontalAlignment = Alignment.CenterHorizontally) {
+        ArtImage(rememberArt(artist.songs.first().id, 240), Modifier.size(112.dp).shadow(8.dp, CircleShape).clip(CircleShape))
+        Spacer(Modifier.height(8.dp))
+        Text(artist.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(songCount(artist.songs.size), fontSize = 12.sp, color = Subtle, maxLines = 1)
+    }
+}
+
+/**
+ * Under a playlist: songs from the library that fit it, by the artists, genres and albums already in it and by what's
+ * played and liked most, each a tap from joining it. One added makes way for the next.
+ */
+@Composable
+private fun SuggestedSongs(playlist: Playlist, songs: List<Song>, all: List<Song>, actions: SongActions) {
+    val liked = UserLibrary.playlists.firstOrNull { it.id == LIKED_ID }?.songPaths.orEmpty()
+    val plays = History.plays
+    val suggested by produceState(emptyList<Song>(), songs, all, plays, liked) {
+        value = withContext(Dispatchers.Default) { suggestions(songs, all, plays, liked.toSet()) }
+    }
+    if (suggested.isEmpty()) return
+    Column(Modifier.padding(top = 22.dp)) {
+        Text("Suggested songs", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp))
+        Text(
+            if (songs.isEmpty()) "What you play most, to start it off" else "By what's in this playlist and what you play most",
+            fontSize = 13.sp, color = Subtle, modifier = Modifier.padding(start = 20.dp, top = 2.dp, bottom = 4.dp),
+        )
+        for (song in suggested) {
+            Row(
+                Modifier.fillMaxWidth().clickable { actions.play(suggested, suggested.indexOf(song)) }.padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArtImage(rememberArt(song.id, 160), Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(song.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton({ UserLibrary.toggleSong(playlist.id, song.path) }) {
+                    Icon(Icons.Rounded.AddCircleOutline, "Add ${song.title} to ${playlist.name}", tint = Color.White.copy(alpha = 0.85f))
+                }
+            }
+        }
     }
 }
 
@@ -499,7 +544,7 @@ private fun CardRow(modifier: Modifier, content: @Composable RowScope.() -> Unit
 
 /** A row in the overview that does something, rather than opening songs. */
 @Composable
-private fun ActionRow(icon: ImageVector, label: String, detail: String? = null, onClick: () -> Unit) {
+internal fun ActionRow(icon: ImageVector, label: String, detail: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().bounceClick(onClick)
             .liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp),

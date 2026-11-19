@@ -68,6 +68,12 @@ class Screenshots {
         shot(out, "04-playlists") { MainScreen("Tester") {} }
         AppUi.page = Page.Playlist(road.id)
         shot(out, "05-playlist") { MainScreen("Tester") {} }
+        // A playlist with room for more, so it suggests some, and an artist's own page.
+        val lateNight = UserLibrary.create("Late Night", listOf(songs.first { it.title == "Blinding Lights" }.path))
+        AppUi.page = Page.Playlist(lateNight.id)
+        shot(out, "05b-playlist-suggested") { MainScreen("Tester") {} }
+        AppUi.page = Page.Artist(songs.first { it.title == "Blinding Lights" }.artist)
+        shot(out, "05c-artist", settle = 5_000) { MainScreen("Tester") {} } // its songs are sorted into artists away from the screen first
         AppUi.page = Page.Library
         val song = songs.first { it.title == "Blinding Lights" }
         val art = runBlocking { ArtStore.load(song.path, 512) }

@@ -186,6 +186,52 @@ class KikuTest {
     }
 
     @Test
+    fun aSharedCreditSplitsIntoItsArtistsOnlyWhereTheLibraryKnowsThem() {
+        val library = listOf(
+            song("Grenade", artist = "Bruno Mars"),
+            song("Nothin' on You", artist = "Bruno Mars & B.o.B"),
+            song("EARFQUAKE", artist = "Tyler, The Creator"),
+            song("See You Again", artist = "Tyler, The Creator & Kali Uchis"),
+            song("telepatía", artist = "Kali Uchis"),
+            song("The Cave", artist = "Mumford & Sons"),
+            song("Step", artist = "1nonly feat. Ciscaux"),
+            song("Slow Dancing", artist = "Joji (feat. Clams Casino)"),
+        )
+        val solo = soloNames(library)
+        assertEquals(listOf("Bruno Mars", "B.o.B"), artistsOf("Bruno Mars & B.o.B", solo))
+        assertEquals(listOf("Tyler, The Creator", "Kali Uchis"), artistsOf("Tyler, The Creator & Kali Uchis", solo))
+        assertEquals(listOf("Tyler, The Creator"), artistsOf("Tyler, The Creator", solo))
+        assertEquals(listOf("Mumford & Sons"), artistsOf("Mumford & Sons", solo), "a band's name isn't two artists")
+        assertEquals(listOf("1nonly", "Ciscaux"), artistsOf("1nonly feat. Ciscaux", solo))
+        assertEquals(listOf("Joji", "Clams Casino"), artistsOf("Joji (feat. Clams Casino)", solo))
+        val artists = artistGroups(library)
+        val bruno = artists.first { it.name == "Bruno Mars" }
+        assertEquals(listOf("Grenade"), bruno.own.map { it.title }, "their own songs first")
+        assertEquals(listOf("Nothin' on You"), bruno.shared.map { it.title }, "then the ones with others")
+        assertEquals(listOf("Nothin' on You"), artists.first { it.name == "B.o.B" }.songs.map { it.title }, "a guest has a page too")
+        assertTrue(artists.none { it.name.contains("&") && it.name != "Mumford & Sons" }, "no made-up pair of artists")
+    }
+
+    @Test
+    fun suggestionsFitThePlaylistFirstAndThenFollowWhatsPlayedMost() {
+        val playlist = listOf(song("Grenade", artist = "Bruno Mars", genre = "Pop"))
+        val others = listOf(
+            song("Talking to the Moon", artist = "Bruno Mars", genre = "Pop"),
+            song("telepatía", artist = "Kali Uchis", genre = "Pop"),
+            song("One", artist = "Metallica", genre = "Metal"),
+            song("Nothin' on You", artist = "Bruno Mars & B.o.B", genre = "Pop"),
+        )
+        val plays = mapOf(others[3].path to 3, others[1].path to 30)
+        val picked = suggestions(playlist, playlist + others, plays, liked = emptySet())
+        // Bruno Mars before a song that only shares the genre, however often that one's played; the played one first
+        // of the two that fit as well. Nothing unrelated, and nothing already in the playlist.
+        assertEquals(listOf("Nothin' on You", "Talking to the Moon", "telepatía"), picked.map { it.title })
+        val unrelated = song("Enter Sandman", artist = "Metallica", genre = "Metal")
+        assertEquals(listOf("Enter Sandman"), suggestions(playlist, playlist + listOf(others[2], unrelated), mapOf(unrelated.path to 1), emptySet()).map { it.title }, "nothing fits: what's been played, still")
+        assertEquals(listOf("telepatía", "Nothin' on You"), suggestions(emptyList(), others, plays, emptySet(), limit = 2).map { it.title }, "an empty playlist starts from what's played most")
+    }
+
+    @Test
     fun lengthsAndFileNamesReadNaturally() {
         assertEquals("7 min", totalLength(listOf(song("a", ms = 180_000), song("b", ms = 240_000))))
         assertEquals("1 hr 14 min", totalLength(listOf(song("a", ms = 61 * 60_000L), song("b", ms = 13 * 60_000L))))
@@ -212,7 +258,9 @@ class KikuTest {
         Store.ownHue = 0.3f
         Store.taskbarShift = 240
         Store.visualStyle = "Stars"
+        Store.plays = mapOf("C:\\Music\\a.mp3" to 4)
         Store.save()
+        Store.plays = emptyMap()
         Store.downloadFolder = ""
         Store.ownHue = null
         Store.taskbarShift = 0
@@ -232,6 +280,7 @@ class KikuTest {
         assertEquals(0.3f, Store.ownHue)
         assertEquals(240, Store.taskbarShift)
         assertEquals("Stars", Store.visualStyle)
+        assertEquals(mapOf("C:\\Music\\a.mp3" to 4), Store.plays)
         Store.ownHue = null
         Store.save()
         Store.load()

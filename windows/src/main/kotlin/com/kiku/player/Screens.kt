@@ -1,5 +1,7 @@
 package com.kiku.player
 
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -171,6 +173,7 @@ sealed interface Page {
     data object Online : Page
     data class Playlist(val id: String) : Page
     data class Genre(val name: String) : Page
+    data class Artist(val name: String) : Page
 }
 
 /** What's open, shared by everything that can change it. */
@@ -268,6 +271,7 @@ fun MainScreen(name: String, onRename: () -> Unit) {
                         Page.Online -> FindMusicScreen(name, null, bottom) {}
                         is Page.Playlist -> PlaylistPage(page.id, songs.orEmpty(), bottom)
                         is Page.Genre -> GenrePage(page.name, songs.orEmpty(), bottom)
+                        is Page.Artist -> ArtistPage(page.name, songs.orEmpty(), bottom)
                     }
                 }
             }
@@ -374,6 +378,7 @@ private fun LibraryPage(songs: List<Song>?, bottom: Dp) {
     SongListPage(
         songs.orEmpty(), songs == null, null, "Your Library", bottom,
         emptyText = "No music found yet.\nKiku looks in your Music folder. You can add more folders in Settings.",
+        findArtists = true,
     ) {
         item {
             Column(Modifier.padding(start = 28.dp, top = 30.dp, bottom = 8.dp)) {
@@ -387,28 +392,46 @@ private fun LibraryPage(songs: List<Song>?, bottom: Dp) {
 @Composable
 private fun PlaylistsPage(all: List<Song>, bottom: Dp) {
     var creating by remember { mutableStateOf(false) }
-    val genres = remember(all) { genreGroups(all).takeIf { it.size > 1 }.orEmpty() }
+    val playlists = UserLibrary.playlists
+    val liked = playlists.firstOrNull { it.id == LIKED_ID }?.songPaths.orEmpty()
+    val recent = History.recent
+    val plays = History.plays
+    // The rest of the library that best fits what this person plays and likes.
+    val forYou by produceState(emptyList<Song>(), all, recent, plays, liked) {
+        value = withContext(Dispatchers.Default) {
+            val byPath = all.associateBy { it.path }
+            val seed = (recent + liked + plays.entries.sortedByDescending { it.value }.take(20).map { it.key }).distinct().mapNotNull { byPath[it] }
+            if (seed.isEmpty()) emptyList() else suggestions(seed, all, plays, liked.toSet(), limit = 20)
+        }
+    }
+    // The artists played and liked most first.
+    val artists by produceState(emptyList<ArtistSongs>(), all, plays, liked) {
+        value = withContext(Dispatchers.Default) { byPopularity(artistGroups(all).filter { it.name != UNKNOWN_ARTIST }, plays, liked.toSet()) }
+    }
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         ScrollsToTop(list)
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 30.dp, bottom = bottom)) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Playlists", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp, modifier = Modifier.weight(1f))
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 30.dp, bottom = bottom + 12.dp)) {
+            item(key = "title") {
+                Row(Modifier.padding(start = 28.dp, end = 28.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Playlists", fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
+                        Text(if (playlists.isEmpty()) "None yet" else "${playlists.size} ${if (playlists.size == 1) "playlist" else "playlists"}", color = Subtle, fontSize = 14.sp)
+                    }
                     PillButton("New playlist", Icons.Rounded.Add, Accent, Color.Black) { creating = true }
                 }
-                Spacer(Modifier.height(18.dp))
             }
-            val playlists = UserLibrary.playlists
             if (playlists.isEmpty()) {
-                item { EmptyState("Make a playlist, or like a song with the heart in the player.", Icons.AutoMirrored.Rounded.QueueMusic) }
+                item(key = "empty") { EmptyState("Make a playlist, or like a song with the heart beside it.", Icons.AutoMirrored.Rounded.QueueMusic) }
             }
             cardGrid(playlists.map { Card(it.name, songsIn(it, all), Page.Playlist(it.id), it) })
-            val untagged = all.count { it.genre.isEmpty() }
-            if (genres.isNotEmpty() || untagged > 0) {
-                item { Text("By genre", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp, bottom = 12.dp)) }
-                item { GenreNote(untagged) }
-                cardGrid(genres.map { (genre, songs) -> Card(genre, songs, Page.Genre(genre)) })
+            if (forYou.isNotEmpty()) item(key = "forYou") {
+                Shelf("Suggested for you", forYou, { it.path }) { song, width ->
+                    SongCard(song, width) { Player.play(forYou, forYou.indexOf(song), from = "Suggested for you") }
+                }
+            }
+            if (artists.isNotEmpty()) item(key = "artists") {
+                Shelf("Artists", artists, { it.name.lowercase() }) { artist, width -> ArtistTile(artist, width) }
             }
         }
         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
@@ -424,7 +447,7 @@ private class Card(val name: String, val songs: List<Song>, val page: Page, val 
 
 /** Songs whose files name no genre: an offer to look them up, or how far that's got. */
 @Composable
-private fun GenreNote(untagged: Int) {
+internal fun GenreNote(untagged: Int) {
     when {
         GenreFinder.remaining > 0 -> Text("Finding genres online, ${GenreFinder.remaining} left…", color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(bottom = 12.dp))
         untagged > 0 && GenreFinder.allowed == null -> Row(
@@ -448,7 +471,7 @@ private fun GenreNote(untagged: Int) {
 /** Covers in rows of four, like an album shelf. */
 private fun LazyListScope.cardGrid(cards: List<Card>) {
     items(cards.chunked(4)) { row ->
-        Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.padding(start = 28.dp, end = 28.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             row.forEach { CollectionCard(it, Modifier.weight(1f)) }
             repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
@@ -519,7 +542,8 @@ private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
     val mine = id != LIKED_ID
     SongListPage(
         songs, false, playlist, playlist.name, bottom,
-        emptyText = if (id == LIKED_ID) "Songs you like show up here.\nTap the heart in the player to like one." else "This playlist is empty.\nAdd some songs to fill it.",
+        emptyText = if (id == LIKED_ID) "Songs you like show up here.\nClick the heart beside one to like it." else "This playlist is empty.\nAdd some songs to fill it.",
+        footer = { if (mine) item(key = "suggested") { SuggestedSongs(playlist, songs, all) } },
     ) { shown ->
         item {
             CollectionHeader("PLAYLIST", playlist.name, songs, playlist, onEdit = if (mine) ({ editing = true }) else null) {
@@ -566,11 +590,32 @@ private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
 @Composable
 private fun GenrePage(genre: String, all: List<Song>, bottom: Dp) {
     val songs = all.filter { it.genre.ifEmpty { NO_GENRE }.equals(genre, ignoreCase = true) }
-    SongListPage(songs, false, null, genre, bottom, emptyText = "No songs left in this genre.") { shown ->
+    SongListPage(songs, false, null, genre, bottom, emptyText = "No songs left in this genre.", showPlay = false) { shown ->
         item {
             CollectionHeader("GENRE", genre, songs, null, null) {
                 PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = genre) }
                 GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = genre) }
+            }
+        }
+    }
+}
+
+/** Everything an artist is credited on: their own songs, then below them the ones made with other artists. */
+@Composable
+private fun ArtistPage(name: String, all: List<Song>, bottom: Dp) {
+    // Away from the screen's thread: a big library takes a moment to sort into artists.
+    val everyone by produceState<List<ArtistSongs>?>(null, all) { value = withContext(Dispatchers.Default) { artistGroups(all) } }
+    val artist = everyone?.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    val title = artist?.name ?: name
+    val songs = remember(artist) { artist?.songs.orEmpty() }
+    val sections = remember(artist) {
+        artist?.let { it.own.associate { song -> song.path to "Songs" } + it.shared.associate { song -> song.path to "With other artists" } }.orEmpty()
+    }
+    SongListPage(songs, everyone == null, null, title, bottom, emptyText = "No songs left by $title.", showPlay = false, sectionOf = sections) { shown ->
+        item {
+            CollectionHeader("ARTIST", title, songs, null, null) {
+                PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = title) }
+                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = title) }
             }
         }
     }
@@ -609,7 +654,8 @@ private fun CollectionHeader(kind: String, title: String, songs: List<Song>, pla
 
 // ---------- Song lists ----------
 
-/** A searchable, sortable list of songs, under whatever [header] the page puts on top. */
+/** A searchable, sortable list of songs, under whatever [header] the page puts on top, and above its [footer]. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SongListPage(
     songs: List<Song>,
@@ -619,11 +665,20 @@ private fun SongListPage(
     from: String,
     bottom: Dp,
     emptyText: String,
+    /** Play and Shuffle beside the search, for a page whose header has none of its own. */
+    showPlay: Boolean = playlist == null,
+    /** Each song's section, by path: the sections come in the order [songs] reaches them, each under its heading. */
+    sectionOf: Map<String, String>? = null,
+    /** Artists whose names match what's searched for, above the songs. */
+    findArtists: Boolean = false,
+    footer: LazyListScope.() -> Unit = {},
     header: LazyListScope.(shown: List<Song>) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf<String?>(null) }
-    val order = UserLibrary.sortOrder
+    // A playlist keeps its own order until another is picked on its page, for that page alone. Sorting one by genre
+    // broke it up under headings, so that isn't offered there.
+    var playlistOrder by remember { mutableStateOf<SortOrder?>(null) }
+    val order = if (playlist != null) playlistOrder else UserLibrary.sortOrder
     // A big library filtered on every keystroke stutters on a slow PC: wait for a pause in the typing, then filter
     // and sort away from the screen's thread. The list on screen stays until the new one is ready.
     var search by remember { mutableStateOf("") }
@@ -631,15 +686,31 @@ private fun SongListPage(
         if (query.isNotBlank()) delay(180)
         search = query.trim()
     }
-    val sorted by produceState<List<Song>?>(null, songs, search, order, playlist) {
+    val sorted by produceState<List<Song>?>(null, songs, search, order, sectionOf) {
         value = withContext(Dispatchers.Default) {
             val matching = songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }
-            if (playlist != null && order == SortOrder.TitleAz && search.isEmpty()) matching else sortSongs(matching, order)
+            val ordered = if (order == null) matching else sortSongs(matching, order)
+            if (sectionOf == null) ordered else {
+                val sections = songs.map { sectionOf[it.path] }.distinct()
+                ordered.sortedBy { sections.indexOf(sectionOf[it.path]) }
+            }
         }
     }
+    val library = MusicLibrary.songs.orEmpty()
+    // Who can be split out of a credit like "Bruno Mars & B.o.B": anyone credited on their own somewhere.
+    val solo by produceState(emptySet<String>(), library) { value = withContext(Dispatchers.Default) { soloNames(library) } }
+    val everyone by produceState(emptyList<ArtistSongs>(), findArtists, library) {
+        if (findArtists) value = withContext(Dispatchers.Default) { artistGroups(library).filter { it.name != UNKNOWN_ARTIST } }
+    }
+    val artistsFound = remember(everyone, search) { if (search.isEmpty()) emptyList() else everyone.filter { it.name.contains(search, ignoreCase = true) }.take(6) }
     val shown = sorted.orEmpty()
     val byDate = order == SortOrder.Newest || order == SortOrder.Oldest
-    val grouped = remember(shown, order) { order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1 }
+    val heading: ((Song) -> String)? = when {
+        sectionOf != null -> { s -> sectionOf[s.path].orEmpty() }
+        order == SortOrder.Genre -> { s -> s.genre.ifEmpty { NO_GENRE } }
+        else -> null
+    }
+    val grouped = remember(shown, order, sectionOf) { heading != null && shown.distinctBy { heading(it).lowercase() }.size > 1 }
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         ScrollsToTop(list)
@@ -647,7 +718,7 @@ private fun SongListPage(
             header(shown)
             item {
                 Row(Modifier.padding(horizontal = 28.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (playlist == null) {
+                    if (showPlay) {
                         PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = from) }
                         Spacer(Modifier.width(10.dp))
                         GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = from) }
@@ -655,8 +726,18 @@ private fun SongListPage(
                     }
                     SearchField(query, "Search songs, artists, albums", Modifier.width(320.dp)) { query = it }
                     Spacer(Modifier.width(10.dp))
-                    SortMenu(order, SortOrder.entries, { it.label }, UserLibrary::sortBy)
+                    if (playlist != null) {
+                        SortMenu(playlistOrder, listOf(null) + SortOrder.entries.filter { it != SortOrder.Genre }, { it?.label ?: "Playlist order" }) { playlistOrder = it }
+                    } else {
+                        SortMenu(UserLibrary.sortOrder, SortOrder.entries, { it.label }, UserLibrary::sortBy)
+                    }
                     Spacer(Modifier.weight(1f))
+                }
+                if (artistsFound.isNotEmpty()) {
+                    FlowRow(
+                        Modifier.padding(start = 28.dp, end = 28.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) { artistsFound.forEach { ArtistChip(it) } }
                 }
                 Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 6.dp, bottom = 6.dp)) {
                     Text("#", fontSize = 12.sp, color = Subtle, modifier = Modifier.width(36.dp))
@@ -673,17 +754,14 @@ private fun SongListPage(
                 shown.isEmpty() -> item { EmptyState(if (search.isNotEmpty()) "Nothing matches “$query”" else emptyText, Icons.Rounded.LibraryMusic) }
                 else -> itemsIndexed(shown, key = { _, s -> s.path }) { i, song ->
                     Column(Modifier.animateItem()) {
-                        if (grouped && (i == 0 || !shown[i - 1].genre.equals(song.genre, ignoreCase = true))) {
-                            Text(song.genre.ifEmpty { NO_GENRE }, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 4.dp))
+                        if (grouped && heading != null && (i == 0 || !heading(shown[i - 1]).equals(heading(song), ignoreCase = true))) {
+                            Text(heading(song), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 4.dp))
                         }
-                        SongRow(
-                            song, i + 1, if (byDate) formatDate(song.dateAdded) else formatTime(song.durationMs), playlist,
-                            selected = selected == song.path,
-                            onSelect = { selected = song.path },
-                        ) { Player.play(shown, i, from = from) }
+                        SongRow(song, i + 1, if (byDate) formatDate(song.dateAdded) else formatTime(song.durationMs), playlist, solo) { Player.play(shown, i, from = from) }
                     }
                 }
             }
+            footer()
         }
         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
         BackToTop(list, bottom)
@@ -739,7 +817,7 @@ internal val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?, selected: Boolean, onSelect: () -> Unit, onPlay: () -> Unit) {
+private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?, solo: Set<String>, onPlay: () -> Unit) {
     val isCurrent = Player.current?.path == song.path
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
@@ -747,16 +825,22 @@ private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?
     val art = rememberArt(song, 120)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color.White.copy(alpha = 0.1f) else if (hovered) Color.White.copy(alpha = 0.05f) else Color.Transparent)
+            .background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
             .hoverable(hover)
             .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary)) { menu = true }
-            .combinedClickable(onClick = onSelect, onDoubleClick = onPlay)
+            // One click plays it, as a tap does on the phone, and leaves no box behind on the row: the song playing
+            // shows as it always has. The one already playing isn't started over, so a double click is safe too.
+            .clickable(interactionSource = null, indication = null) { if (!isCurrent) onPlay() else if (!Player.isPlaying) Player.toggle() }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(36.dp), contentAlignment = Alignment.CenterStart) {
             when {
-                hovered -> Icon(Icons.Rounded.PlayArrow, "Play ${song.title}", Modifier.size(22.dp).bounceClick(onPlay))
+                hovered -> Icon(
+                    if (isCurrent && Player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    if (isCurrent && Player.isPlaying) "Pause" else "Play ${song.title}",
+                    Modifier.size(22.dp).bounceClick { if (isCurrent) Player.toggle() else onPlay() },
+                )
                 isCurrent -> SpectrumBars(Modifier.size(16.dp), bars = 4, brush = SolidColor(Accent), rest = { RestBars[it] })
                 else -> Text("$number", fontSize = 14.sp, color = Subtle)
             }
@@ -765,26 +849,150 @@ private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(2f)) {
             Text(song.title, color = if (isCurrent) Accent else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(song.artist, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ArtistLinks(song.artist, solo)
         }
         Text(song.album, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.3f).padding(end = 12.dp))
         Text(detail, color = Subtle, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.width(110.dp))
         val liked = UserLibrary.isLiked(song)
         Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
-            // Liked songs always show their heart; the others offer one under the pointer.
-            if (liked || hovered) {
-                val pop by animateFloatAsState(if (liked) 1f else 0.85f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
-                Icon(
-                    if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    if (liked) "Remove ${song.title} from Liked songs" else "Like ${song.title}",
-                    Modifier.size(20.dp).graphicsLayer { scaleX = pop; scaleY = pop }.bounceClick { UserLibrary.toggleLiked(song) },
-                    tint = if (liked) Accent else Color.White.copy(alpha = 0.8f),
-                )
-            }
+            // Always there beside the dots, dim until the pointer is on the row; filled in once liked.
+            val pop by animateFloatAsState(if (liked) 1f else 0.85f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
+            Icon(
+                if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (liked) "Remove ${song.title} from Liked songs" else "Like ${song.title}",
+                Modifier.size(20.dp).graphicsLayer { scaleX = pop; scaleY = pop }.bounceClick { UserLibrary.toggleLiked(song) },
+                tint = if (liked) Accent else Color.White.copy(alpha = if (hovered) 0.85f else 0.4f),
+            )
         }
         Box(Modifier.width(48.dp), contentAlignment = Alignment.CenterEnd) {
             Icon(Icons.Rounded.MoreHoriz, "More options for ${song.title}", Modifier.size(22.dp).bounceClick { menu = true }, tint = if (hovered || menu) Color.White else Subtle)
             SongMenu(song, playlist, menu, onPlay) { menu = false }
+        }
+    }
+}
+
+/**
+ * A song's artists, each opening their own page when clicked; whatever joins them stays as the file has it. Plain
+ * clickable words, not text links: in the release build the shrinker broke Compose's text links, crashing the Library.
+ */
+@Composable
+private fun ArtistLinks(credit: String, solo: Set<String>) {
+    // The credit cut into the words between names and the names themselves, the names paired with whose page they open.
+    val parts = remember(credit, solo) {
+        buildList {
+            var at = 0
+            for (name in artistsOf(credit, solo)) {
+                val start = credit.indexOf(name, at, ignoreCase = true)
+                if (start < 0 || name == UNKNOWN_ARTIST) continue
+                if (start > at) add(credit.substring(at, start) to null)
+                add(credit.substring(start, start + name.length) to name)
+                at = start + name.length
+            }
+            if (at < credit.length) add(credit.substring(at) to null)
+        }
+    }
+    Row {
+        for ((words, artist) in parts) {
+            if (artist == null) {
+                Text(words, color = Subtle, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                continue
+            }
+            val hover = remember { MutableInteractionSource() }
+            val hovered by hover.collectIsHoveredAsState()
+            Text(
+                words, color = if (hovered) Color.White else Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textDecoration = if (hovered) TextDecoration.Underline else null,
+                modifier = Modifier.weight(1f, fill = false).hoverable(hover).pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(interactionSource = null, indication = null, onClickLabel = "Open $artist") { AppUi.open(Page.Artist(artist)) },
+            )
+        }
+    }
+}
+
+/** An artist found by a search: their picture, name and how many songs; a click opens their page. */
+@Composable
+private fun ArtistChip(artist: ArtistSongs) {
+    Row(
+        Modifier.bounceClick { AppUi.open(Page.Artist(artist.name)) }.height(52.dp).liquidGlass(RoundedCornerShape(26.dp)).padding(start = 6.dp, end = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtImage(rememberArt(artist.songs.first(), 120), Modifier.size(40.dp).clip(CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(artist.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Artist · ${songCount(artist.songs.size)}", fontSize = 12.sp, color = Subtle, maxLines = 1)
+        }
+    }
+}
+
+/** An artist as a round picture, their first song's cover, with their name; a click opens their page. */
+@Composable
+private fun ArtistTile(artist: ArtistSongs, width: Dp) {
+    Column(Modifier.width(width).bounceClick { AppUi.open(Page.Artist(artist.name)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+        ArtImage(rememberArt(artist.songs.first(), 340), Modifier.size(width).shadow(10.dp, CircleShape).clip(CircleShape))
+        Spacer(Modifier.height(10.dp))
+        Text(artist.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(songCount(artist.songs.size), fontSize = 13.sp, color = Subtle, maxLines = 1)
+    }
+}
+
+/**
+ * Under a playlist: songs from the library that fit it, by the artists, genres and albums already in it and by what's
+ * played and liked most, each a click from joining it. One added makes way for the next.
+ */
+@Composable
+private fun SuggestedSongs(playlist: Playlist, songs: List<Song>, all: List<Song>) {
+    val liked = UserLibrary.playlists.firstOrNull { it.id == LIKED_ID }?.songPaths.orEmpty()
+    val plays = History.plays
+    val suggested by produceState(emptyList<Song>(), songs, all, plays, liked) {
+        value = withContext(Dispatchers.Default) { suggestions(songs, all, plays, liked.toSet()) }
+    }
+    if (suggested.isEmpty()) return
+    Column(Modifier.padding(top = 30.dp)) {
+        Text("Suggested songs", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 28.dp))
+        Text(
+            if (songs.isEmpty()) "What you play most, to start it off" else "From your library, by what's in this playlist and what you play most",
+            fontSize = 13.sp, color = Subtle, modifier = Modifier.padding(start = 28.dp, top = 2.dp, bottom = 10.dp),
+        )
+        for (song in suggested) {
+            SuggestionRow(song, onPlay = { Player.play(suggested, suggested.indexOf(song), from = "Suggested for ${playlist.name}") }) {
+                UserLibrary.addSongs(playlist.id, listOf(song.path))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(song: Song, onPlay: () -> Unit, onAdd: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val isCurrent = Player.current?.path == song.path
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+            .hoverable(hover).clickable(interactionSource = null, indication = null) { if (!isCurrent) onPlay() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(36.dp))
+        ArtImage(rememberArt(song, 120), Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), live = isCurrent)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(2f)) {
+            Text(song.title, color = if (isCurrent) Accent else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.artist, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(song.album, color = Subtle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.3f).padding(end = 12.dp))
+        // As wide as a song row's length, heart and dots, so the albums line up with the playlist's above.
+        Box(Modifier.width(206.dp), contentAlignment = Alignment.CenterEnd) {
+            Row(
+                Modifier.bounceClick(onAdd).height(34.dp).liquidGlass(RoundedCornerShape(17.dp)).padding(horizontal = 14.dp)
+                    .semantics { contentDescription = "Add ${song.title}" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Add", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

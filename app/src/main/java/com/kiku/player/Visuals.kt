@@ -403,7 +403,7 @@ private fun Stars(colors: List<Color>, modifier: Modifier) {
         // song's own usual bass, so quiet and loud recordings both do it.
         if (usual[0] < 0f) { if (beat > 0.05f) usual[0] = beat } else usual[0] += (beat - usual[0]) * min(1f, step / 1.2f) // from the first sound, not the silence before it
         val surge = if (usual[0] < 0f) 0f else ((beat - usual[0] - 0.05f) / 0.3f).coerceIn(0f, 1f).let { it * it }
-        val speed = 0.12f + 0.3f * usual[0] + 1.4f * surge
+        val speed = 0.12f + 0.3f * max(usual[0], 0f) + 1.4f * surge // never below its resting pace: before the first bass, usual is -1, which ran the stars backwards into the middle until none were left
         val unit = 1.dp.toPx()
         for (i in 0 until count) {
             depths[i] += step * speed * (0.35f + depths[i]) // quicker as they come closer

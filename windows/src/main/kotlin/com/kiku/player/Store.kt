@@ -52,6 +52,8 @@ object Store {
     var taskbarPlayer = true
     /** Paths of the songs played lately, newest first. */
     var recent = emptyList<String>()
+    /** How many times each song has been played, by path, for suggestions. */
+    var plays = emptyMap<String, Int>()
     /** Draw with Direct3D rather than OpenGL, after OpenGL crashed here. */
     var direct3d = false
     /** When crash reports were last looked for, so each is only counted once. */
@@ -97,6 +99,7 @@ object Store {
         closeToTray = json.optBoolean("closeToTray", true)
         taskbarPlayer = json.optBoolean("taskbarPlayer", true)
         recent = json.optJSONArray("recent")?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
+        plays = json.optJSONObject("plays")?.let { counts -> counts.keys().asSequence().associateWith { counts.optInt(it) } }.orEmpty()
         direct3d = json.optBoolean("direct3d")
         drawingCheckedAt = json.optLong("drawingCheckedAt")
         genreLookup = if (json.has("genreLookup")) json.optBoolean("genreLookup") else null
@@ -147,6 +150,7 @@ object Store {
             .put("closeToTray", closeToTray)
             .put("taskbarPlayer", taskbarPlayer)
             .put("recent", JSONArray(recent))
+            .put("plays", JSONObject(plays))
             .put("direct3d", direct3d)
             .put("drawingCheckedAt", drawingCheckedAt)
             .put("genreLookup", genreLookup) // null leaves it out
@@ -248,7 +252,7 @@ fun songsIn(playlist: Playlist, all: List<Song>): List<Song> {
 }
 
 // Ignores case and accents, and sorts letters the way the PC's language does.
-private val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+internal val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
 
 /** Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random. */
 fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {

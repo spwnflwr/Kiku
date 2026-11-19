@@ -1,9 +1,25 @@
 package com.kiku.player
 
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -79,14 +95,24 @@ fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifie
         if (start != null) fixed = next else AppUi.chooseVisual(next)
     }
     val colors = remember(art, color) { stageColors(art, color) }
+    val hover = remember { MutableInteractionSource() }
+    val near by hover.collectIsHoveredAsState()
     Box(
-        modifier.clip(RoundedCornerShape(24.dp)).clickable(interactionSource = null, indication = null, onClickLabel = "Next visualizer") {
+        modifier.clip(RoundedCornerShape(24.dp)).hoverable(hover).clickable(interactionSource = null, indication = null, onClickLabel = "Next visualizer") {
             show(VisualStyle.entries[(style.ordinal + 1) % VisualStyle.entries.size])
         },
         contentAlignment = Alignment.Center,
     ) {
         StageLight(colors, Modifier.fillMaxSize())
-        Crossfade(style, Modifier.fillMaxSize(), animationSpec = tween(450), label = "visualStyle") { current ->
+        // The old look fades quickly as it swells away, then the new one grows into its place: one glide, rather than
+        // two looks muddled together halfway.
+        AnimatedContent(
+            style, Modifier.fillMaxSize(), label = "visualStyle",
+            transitionSpec = {
+                (fadeIn(tween(420, delayMillis = 140)) + scaleIn(tween(640, delayMillis = 140, easing = PageEasing), initialScale = 0.86f)) togetherWith
+                    (fadeOut(tween(220)) + scaleOut(tween(320), targetScale = 1.08f))
+            },
+        ) { current ->
             val fill = Modifier.fillMaxSize()
             when (current) {
                 VisualStyle.Vinyl -> Vinyl(art, colors, playing, fill)
@@ -97,30 +123,35 @@ fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifie
                 VisualStyle.Waves -> Waves(colors, fill)
             }
         }
-        StageLabel(style, ::show, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+        LookPicker(style, near, ::show, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
     }
 }
 
 /**
- * The six looks by name, the one showing lit. A click on any goes straight to it, rather than clicking through the rest;
- * a click on the stage itself still moves on to the next.
+ * The six looks by name, a click on any going straight to it (a click on the stage itself moves on to the next). Only
+ * the words, and a short line gliding under the one showing; faint until the pointer comes over the stage.
  */
 @Composable
-private fun StageLabel(style: VisualStyle, onPick: (VisualStyle) -> Unit, modifier: Modifier) {
-    Row(
-        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.3f)).padding(horizontal = 3.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        for (look in VisualStyle.entries) {
-            val on = look == style
-            Text(
-                look.label, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                color = if (on) Color.Black else Color.White.copy(alpha = 0.78f),
-                modifier = Modifier.clip(RoundedCornerShape(11.dp)).background(if (on) Color.White.copy(alpha = 0.92f) else Color.Transparent)
-                    .pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Show ${look.label}") { onPick(look) }
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-            )
+private fun LookPicker(style: VisualStyle, near: Boolean, onPick: (VisualStyle) -> Unit, modifier: Modifier) {
+    val slot = 50.dp
+    val line by animateDpAsState(slot * style.ordinal, spring(dampingRatio = 0.8f, stiffness = 400f), label = "lookLine")
+    val shown by animateFloatAsState(if (near) 1f else 0.45f, tween(260), label = "lookPicker")
+    Box(modifier.graphicsLayer { alpha = shown }) {
+        Row {
+            for (look in VisualStyle.entries) {
+                val bright by animateFloatAsState(if (look == style) 1f else 0.6f, tween(260), label = "lookName")
+                Text(
+                    look.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp, textAlign = TextAlign.Center,
+                    color = Color.White.copy(alpha = bright),
+                    // A soft shadow keeps the words readable over a bright look, with no box behind them.
+                    style = LocalTextStyle.current.copy(shadow = Shadow(Color.Black.copy(alpha = 0.7f), blurRadius = 8f)),
+                    modifier = Modifier.width(slot).pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(interactionSource = null, indication = null, onClickLabel = "Show ${look.label}") { onPick(look) }
+                        .padding(top = 6.dp, bottom = 9.dp),
+                )
+            }
         }
+        Box(Modifier.align(Alignment.BottomStart).offset(x = line + (slot - 14.dp) / 2).size(14.dp, 2.dp).clip(CircleShape).background(Color.White))
     }
 }
 
@@ -422,7 +453,7 @@ private fun Stars(colors: List<Color>, modifier: Modifier) {
         // song's own usual bass, so quiet and loud recordings both do it.
         if (usual[0] < 0f) { if (beat > 0.05f) usual[0] = beat } else usual[0] += (beat - usual[0]) * min(1f, step / 1.2f) // from the first sound, not the silence before it
         val surge = if (usual[0] < 0f) 0f else ((beat - usual[0] - 0.05f) / 0.3f).coerceIn(0f, 1f).let { it * it }
-        val speed = 0.12f + 0.3f * usual[0] + 1.4f * surge
+        val speed = 0.12f + 0.3f * max(usual[0], 0f) + 1.4f * surge // never below its resting pace: before the first bass, usual is -1, which ran the stars backwards into the middle until none were left
         val unit = 1.dp.toPx()
         for (i in 0 until count) {
             depths[i] += step * speed * (0.35f + depths[i]) // quicker as they come closer

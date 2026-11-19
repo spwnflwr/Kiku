@@ -399,7 +399,13 @@ private fun MainScreen(player: Player?) {
                                     tab = Tab.Playlists
                                 },
                             )
-                            Tab.Library -> LibraryScreen(songs, current?.id, bottomPadding, actions, onSettings = { showSettings = true })
+                            Tab.Library -> LibraryScreen(
+                                songs, current?.id, bottomPadding, actions, onSettings = { showSettings = true },
+                                onOpenArtist = {
+                                    openCollection = "a:$it"
+                                    tab = Tab.Playlists
+                                },
+                            )
                             Tab.Playlists -> PlaylistsScreen(songs, current?.id, bottomPadding, actions, openCollection) { openCollection = null }
                             Tab.Online -> FindMusicScreen(name, onlineSearch, current?.id, bottomPadding, actions.play) { onlineSearch = null }
                         }

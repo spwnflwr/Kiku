@@ -9,7 +9,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val kikuVersion = "1.8.4" // Windows identifies an installed version by this, so every release gets a new one
+val kikuVersion = "1.8.6" // Windows identifies an installed version by this, so every release gets a new one
 val kikuUpgradeUuid = "5a0f3c7e-9b8d-4e21-a6f4-2c1d7e9b4a63" // never change: it's how Windows knows a new version replaces the old
 
 dependencies {

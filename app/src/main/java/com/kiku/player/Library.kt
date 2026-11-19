@@ -2,6 +2,8 @@
 
 package com.kiku.player
 
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.rounded.Favorite
@@ -617,9 +619,10 @@ internal fun LibraryScreen(
     bottomPadding: Dp,
     actions: SongActions,
     onSettings: () -> Unit,
+    onOpenArtist: (String) -> Unit,
 ) {
     val all = songs.orEmpty()
-    SongListPage(all, songs == null, "No music on this device yet.\nOpen Online to find some.", null, currentId, bottomPadding, actions) {
+    SongListPage(all, songs == null, "No music on this device yet.\nOpen Online to find some.", null, currentId, bottomPadding, actions, onArtist = onOpenArtist) {
         item(contentType = "header") {
             Row(
                 Modifier.statusBarsPadding().fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 24.dp, bottom = 8.dp),
@@ -658,11 +661,19 @@ internal fun SongListPage(
     currentId: Long?,
     bottomPadding: Dp,
     actions: SongActions,
+    /** Each song's section, by path: the sections come in the order [songs] reaches them, each under its heading. */
+    sectionOf: Map<String, String>? = null,
+    /** Opens an artist's page; given, artists whose names match the search show above the songs. */
+    onArtist: ((String) -> Unit)? = null,
+    footer: LazyListScope.() -> Unit = {},
     header: LazyListScope.() -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var menuSong by remember { mutableStateOf<Song?>(null) }
-    val order = UserLibrary.sortOrder
+    // A playlist keeps its own order until another is picked on its page, for that page alone. Sorting one by genre
+    // broke it up under headings, so that isn't offered there.
+    var playlistOrder by rememberSaveable { mutableStateOf<SortOrder?>(null) }
+    val order = if (openPlaylist != null) playlistOrder else UserLibrary.sortOrder
     // A big library filtered on every keystroke stutters on an old phone: wait for a pause in the typing, then filter
     // and sort away from the screen's thread. The list on screen stays until the new one is ready.
     var search by remember { mutableStateOf("") }
@@ -670,19 +681,29 @@ internal fun SongListPage(
         if (query.isNotBlank()) delay(180)
         search = query.trim()
     }
-    val sorted by produceState<List<Song>?>(null, songs, search, order) {
+    val sorted by produceState<List<Song>?>(null, songs, search, order, sectionOf) {
         value = withContext(Dispatchers.Default) {
-            sortSongs(songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }, order)
+            val matching = songs.filter { s -> search.isEmpty() || listOf(s.title, s.artist, s.album, s.genre).any { it.contains(search, ignoreCase = true) } }
+            val ordered = if (order == null) matching else sortSongs(matching, order)
+            if (sectionOf == null) ordered else {
+                val sections = songs.map { sectionOf[it.path] }.distinct()
+                ordered.sortedBy { sections.indexOf(sectionOf[it.path]) }
+            }
         }
     }
+    val everyone by produceState(emptyList<ArtistSongs>(), onArtist != null, songs) {
+        if (onArtist != null) value = withContext(Dispatchers.Default) { artistGroups(songs).filter { it.name != UNKNOWN_ARTIST } }
+    }
+    val artistsFound = remember(everyone, search) { if (search.isEmpty()) emptyList() else everyone.filter { it.name.contains(search, ignoreCase = true) }.take(8) }
     val shown = sorted.orEmpty()
-    // Sorted by genre or by artist, the songs come under a heading for each.
-    val heading: ((Song) -> String)? = when (order) {
-        SortOrder.Genre -> { s -> s.genre.ifEmpty { NO_GENRE } }
-        SortOrder.Artist -> { s -> primaryArtist(s.artist) }
+    // An artist's page has its sections; sorted by genre or by artist, the songs come under a heading for each.
+    val heading: ((Song) -> String)? = when {
+        sectionOf != null -> { s -> sectionOf[s.path].orEmpty() }
+        order == SortOrder.Genre -> { s -> s.genre.ifEmpty { NO_GENRE } }
+        order == SortOrder.Artist -> { s -> primaryArtist(s.artist) }
         else -> null
     }
-    val grouped = remember(shown, order) { heading != null && shown.distinctBy { heading(it).lowercase() }.size > 1 }
+    val grouped = remember(shown, order, sectionOf) { heading != null && shown.distinctBy { heading(it).lowercase() }.size > 1 }
     val list = rememberLazyListState()
     FollowToTop(list)
     Box(Modifier.fillMaxSize()) {
@@ -692,7 +713,16 @@ internal fun SongListPage(
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 SearchField(query, "Songs, artists, albums", { query = it }, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(10.dp))
-                SortMenu(order, SortOrder.entries, { it.label }, UserLibrary::sortBy)
+                if (openPlaylist != null) {
+                    SortMenu(playlistOrder, listOf(null) + SortOrder.entries.filter { it != SortOrder.Genre }, { it?.label ?: "Playlist order" }) { playlistOrder = it }
+                } else {
+                    SortMenu(UserLibrary.sortOrder, SortOrder.entries, { it.label }, UserLibrary::sortBy)
+                }
+            }
+        }
+        if (onArtist != null && artistsFound.isNotEmpty()) item(contentType = "artists") {
+            LazyRow(Modifier.nestedScroll(KeepSwipe), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(artistsFound, key = { it.name.lowercase() }) { artist -> ArtistChip(artist) { onArtist(artist.name) } }
             }
         }
         item(contentType = "play") {
@@ -728,6 +758,7 @@ internal fun SongListPage(
                 }
             }
         }
+        footer()
     }
     BackToTop(list, bottomPadding)
     }
@@ -796,8 +827,31 @@ private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (UserLibrary.isLiked(song)) Icon(Icons.Rounded.Favorite, "In Liked songs", Modifier.size(18.dp), tint = Accent)
+        val liked = UserLibrary.isLiked(song)
+        IconButton({ UserLibrary.toggleLiked(song) }) {
+            Icon(
+                if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (liked) "Remove ${song.title} from Liked songs" else "Like ${song.title}",
+                Modifier.size(20.dp), tint = if (liked) Accent else Subtle,
+            )
+        }
         IconButton(onMenu) { Icon(Icons.Rounded.MoreVert, "More options for ${song.title}", tint = Subtle) }
+    }
+}
+
+/** An artist found by a search: their picture, name and how many songs; a tap opens their page. */
+@Composable
+private fun ArtistChip(artist: ArtistSongs, onOpen: () -> Unit) {
+    Row(
+        Modifier.bounceClick(onOpen).height(56.dp).liquidGlass(RoundedCornerShape(28.dp)).padding(start = 6.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtImage(rememberArt(artist.songs.first().id, 120), Modifier.size(44.dp).clip(CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(artist.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Artist · ${songCount(artist.songs.size)}", fontSize = 12.sp, color = Subtle, maxLines = 1)
+        }
     }
 }
 

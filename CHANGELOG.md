@@ -2,6 +2,26 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.6 (19 November 2026)
+
+**Windows**
+
+- One click on a song plays it, as a tap does on the phone, and no longer leaves a box on its row. Clicking the song that's already playing doesn't start it over.
+- A heart beside every song's three dots: click it to like the song, and again to unlike it.
+- Every artist has a page: their own songs, then below them the songs they made with other artists. A song by "Bruno Mars & B.o.B" is on both their pages, instead of making a third artist of the pair; names like "Tyler, The Creator" stay whole. Click an artist's name under a song to open their page, or search for them in the Library.
+- A tidier Playlists page: your playlists, then Suggested for you (songs from your library that fit what you play and like), then your artists, the ones you play most first. Genres are on Home, as before.
+- A playlist keeps its own order, rather than being sorted or split up under genres; another order can be picked on its page. Under it, Suggested songs from your library fit it, by the artists, genres and albums already in it and by what you play most, each one click from joining it.
+- The Visual view glides from one look to the next, and its controls are quieter: only the looks' names, with a short line under the one showing, faint until the pointer is over it. Cover and Visual share one small switch.
+- Fixed the Stars look sometimes emptying: until the song's bass came in, the stars flew backwards into the middle and never came back.
+
+**Android**
+
+- Every artist has a page, as on Windows: their own songs, then the ones made with others, and a song by "Bruno Mars & B.o.B" on both their pages. Search for an artist in the Library to open their page.
+- A tidier Playlists tab: By genre is gone from it (Arrange by genre is on Home now, beside the genres), Artists is a row of round pictures, the ones you play most first, and Suggested for you joins it.
+- A playlist keeps its own order, and Suggested songs under it fit it, each one tap on its + from joining it.
+- A heart beside every song's three dots: tap it to like the song.
+- Fixed the Stars look sometimes emptying, as on Windows.
+
 ## 1.8.4 (19 November 2026)
 
 **Windows**

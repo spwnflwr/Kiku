@@ -57,6 +57,8 @@ import java.time.LocalTime
 /** The songs played lately, newest first, by path, kept between runs for the home page. */
 object History {
     var recent by mutableStateOf(Store.recent); private set
+    /** How many times each song has been played, by path: how popular it is, for suggestions. */
+    var plays by mutableStateOf(Store.plays); private set
     private val saving = CoroutineScope(Dispatchers.IO)
 
     /** Called as each song starts. Songs only passing through from Online aren't kept. */
@@ -64,10 +66,10 @@ object History {
         if (song.passing) return
         // Never in the way of the song starting: this runs as it opens.
         runCatching {
-            val next = (listOf(song.path) + recent.filterNot { it == song.path }).take(30)
-            if (next == recent) return
-            recent = next
-            Store.recent = next
+            plays = plays + (song.path to (plays[song.path] ?: 0) + 1)
+            Store.plays = plays
+            recent = (listOf(song.path) + recent.filterNot { it == song.path }).take(30)
+            Store.recent = recent
             saving.launch { Store.save() }
         }
     }
@@ -91,6 +93,7 @@ internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
     val newest = remember(songs) { sortSongs(songs, SortOrder.Newest) }
     val added = remember(newest) { newest.distinctBy(::albumOf).take(30) }
     val genres = remember(songs) { genreGroups(songs).filter { it.first != NO_GENRE } }
+    val untagged = remember(songs) { songs.count { it.genre.isEmpty() } }
     val playlists = UserLibrary.playlists
     val list = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
@@ -130,6 +133,9 @@ internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
                         Player.play(sortSongs(inIt, UserLibrary.sortOrder), 0, from = genre)
                     }
                 }
+            }
+            if (untagged > 0) item(key = "genreNote") {
+                Box(Modifier.padding(start = 28.dp, end = 28.dp, top = 18.dp)) { GenreNote(untagged) }
             }
         }
     }
@@ -188,7 +194,7 @@ private fun PickTile(song: Song, modifier: Modifier, onPlay: () -> Unit) {
  * a touchpad, scrolls it too.
  */
 @Composable
-private fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, card: @Composable (T, Dp) -> Unit) {
+internal fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, card: @Composable (T, Dp) -> Unit) {
     val row = rememberLazyListState()
     val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 28.dp - Room, end = 28.dp - Room, top = 30.dp - Room)) {
@@ -229,7 +235,7 @@ private fun PageArrow(icon: ImageVector, label: String, enabled: Boolean, onClic
 
 /** A song as a cover with its name under it; clicking plays it. The play button shows while the pointer is over it. */
 @Composable
-private fun SongCard(song: Song, width: Dp, onPlay: () -> Unit) {
+internal fun SongCard(song: Song, width: Dp, onPlay: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val playing = Player.current?.path == song.path && Player.isPlaying

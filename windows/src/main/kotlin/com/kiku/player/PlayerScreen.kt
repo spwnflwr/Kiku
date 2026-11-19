@@ -1,5 +1,7 @@
 package com.kiku.player
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.unit.IntSize
@@ -331,10 +333,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
             if (song.online?.live == true) LiveBar(compact = false) else SeekBar(position, Player.durationMs, compact = false)
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth()) {
-                Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StageChip("Cover", Icons.Rounded.Album, stage == PlayerView.Cover, glass) { stage = PlayerView.Cover }
-                    StageChip("Visual", Icons.Rounded.GraphicEq, stage == PlayerView.Visual, glass) { stage = PlayerView.Visual }
-                }
+                StageSwitch(stage, glass, Modifier.align(Alignment.CenterStart)) { stage = it }
                 Row(
                     Modifier.align(Alignment.Center).liquidGlass(RoundedCornerShape(44.dp), glass).padding(horizontal = 18.dp, vertical = 8.dp),
                 ) { Controls(compact = false) }
@@ -349,9 +348,24 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
     if (showEqualizer) EqualizerDialog { showEqualizer = false }
 }
 
+/** Cover or Visual: the two words in one quiet capsule, a white pill gliding behind the one showing. */
 @Composable
-private fun StageChip(label: String, icon: ImageVector, selected: Boolean, glass: HazeState, onClick: () -> Unit) {
-    if (selected) PillButton(label, icon, Color.White, Color.Black, onClick = onClick) else GlassPill(label, icon, state = glass, onClick = onClick)
+private fun StageSwitch(stage: PlayerView, glass: HazeState, modifier: Modifier, onPick: (PlayerView) -> Unit) {
+    val slot = 76.dp
+    val at by animateDpAsState(slot * stage.ordinal, spring(dampingRatio = 0.8f, stiffness = 400f), label = "stageSwitch")
+    Box(modifier.height(44.dp).liquidGlass(RoundedCornerShape(22.dp), glass).padding(4.dp)) {
+        Box(Modifier.offset(x = at).size(slot, 36.dp).clip(RoundedCornerShape(18.dp)).background(Color.White))
+        Row {
+            for (view in PlayerView.entries) {
+                val on by animateFloatAsState(if (view == stage) 1f else 0f, tween(220), label = "stageWord")
+                Box(
+                    Modifier.size(slot, 36.dp).clip(RoundedCornerShape(18.dp)).pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(interactionSource = null, indication = null, onClickLabel = "Show the ${view.name.lowercase()}") { onPick(view) },
+                    contentAlignment = Alignment.Center,
+                ) { Text(view.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lerp(Color.White, Color.Black, on)) }
+            }
+        }
+    }
 }
 
 @Composable

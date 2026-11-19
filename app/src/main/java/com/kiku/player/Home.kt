@@ -1,5 +1,7 @@
 package com.kiku.player
 
+import org.json.JSONObject
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -69,6 +71,8 @@ import java.time.LocalTime
 /** The songs played lately, newest first, by file path, kept between runs for the Home page. */
 object History {
     var recent by mutableStateOf(emptyList<String>()); private set
+    /** How many times each song has been played, by path: how popular it is, for suggestions. */
+    var plays by mutableStateOf(emptyMap<String, Int>()); private set
     private var prefs: SharedPreferences? = null
 
     fun attach(context: Context) {
@@ -76,14 +80,14 @@ object History {
         val saved = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
         prefs = saved
         recent = runCatching { JSONArray(saved.getString("recent", "[]")).let { a -> List(a.length()) { a.getString(it) } } }.getOrDefault(emptyList())
+        plays = runCatching { JSONObject(saved.getString("plays", "{}").orEmpty()).let { o -> o.keys().asSequence().associateWith { o.optInt(it) } } }.getOrDefault(emptyMap())
     }
 
     fun played(song: Song) {
         if (song.online != null) return // only passing through from Online
-        val next = (listOf(song.path) + recent.filterNot { it == song.path }).take(30)
-        if (next == recent) return
-        recent = next
-        prefs?.edit()?.putString("recent", JSONArray(next).toString())?.apply()
+        plays = plays + (song.path to (plays[song.path] ?: 0) + 1)
+        recent = (listOf(song.path) + recent.filterNot { it == song.path }).take(30)
+        prefs?.edit()?.putString("recent", JSONArray(recent).toString())?.putString("plays", JSONObject(plays).toString())?.apply()
     }
 }
 
@@ -194,6 +198,14 @@ internal fun HomeScreen(
                     CollectionTile(genre, songCount(inIt.size), inIt, null) { onOpenCollection("g:$genre") }
                 }
             }
+            // Here beside the genres now, rather than on the Playlists tab.
+            if (all.isNotEmpty() && !GenreSorter.arranged) item(contentType = "action") {
+                Box(Modifier.padding(top = 14.dp)) {
+                    ActionRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online") { GenreSorter.answer(true) }
+                }
+            } else if (GenreSorter.remaining > 0) item(contentType = "note") {
+                Text("Finding genres online, ${GenreSorter.remaining} left…", color = Subtle, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 10.dp))
+            }
         }
         BackToTop(list, bottomPadding)
     }
@@ -203,7 +215,7 @@ internal fun HomeScreen(
 }
 
 /** A titled row of cards that scrolls sideways. */
-private fun LazyListScope.shelf(title: String, cards: LazyListScope.() -> Unit) {
+internal fun LazyListScope.shelf(title: String, cards: LazyListScope.() -> Unit) {
     item(key = "shelf $title", contentType = "shelf") {
         Column(Modifier.padding(top = 22.dp)) {
             Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, bottom = 10.dp))
@@ -216,7 +228,7 @@ private val CardSide = 140.dp
 
 /** A song as a cover with its name under it: a tap plays it, a long press opens its menu. */
 @Composable
-private fun SongCard(song: Song, onMenu: () -> Unit, onPlay: () -> Unit) {
+internal fun SongCard(song: Song, onMenu: () -> Unit, onPlay: () -> Unit) {
     Column(Modifier.width(CardSide).bounceClick(onMenu, onPlay)) {
         ArtImage(rememberArt(song.id, 320), Modifier.size(CardSide).shadow(8.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)))
         Spacer(Modifier.height(8.dp))

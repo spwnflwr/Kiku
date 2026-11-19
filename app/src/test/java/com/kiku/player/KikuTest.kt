@@ -633,7 +633,40 @@ class KikuTest {
         assertEquals("AC/DC", primaryArtist("AC/DC"))
         assertEquals("Simon & Garfunkel", primaryArtist("Simon & Garfunkel"))
         val groups = artistGroups(listOf(song("a", artist = "Joji"), song("b", artist = "joji feat. Someone"), song("c", artist = UNKNOWN_ARTIST), song("d", artist = "Bazzi")))
-        assertEquals(listOf("Bazzi", "Joji", UNKNOWN_ARTIST), groups.map { it.first })
-        assertEquals(2, groups[1].second.size)
+        assertEquals("the guest gets a page of their own", listOf("Bazzi", "Joji", "Someone", UNKNOWN_ARTIST), groups.map { it.name })
+        assertEquals("Joji's own song first, then the one with a guest", listOf("a", "b"), groups[1].songs.map { it.title })
+    }
+
+    @Test
+    fun aSharedCreditSplitsIntoItsArtistsOnlyWhereTheLibraryKnowsThem() {
+        val library = listOf(
+            song("Grenade", artist = "Bruno Mars"),
+            song("Nothin' on You", artist = "Bruno Mars & B.o.B"),
+            song("EARFQUAKE", artist = "Tyler, The Creator"),
+            song("See You Again", artist = "Tyler, The Creator & Kali Uchis"),
+            song("telepatía", artist = "Kali Uchis"),
+            song("The Cave", artist = "Mumford & Sons"),
+        )
+        val solo = soloNames(library)
+        assertEquals(listOf("Bruno Mars", "B.o.B"), artistsOf("Bruno Mars & B.o.B", solo))
+        assertEquals(listOf("Tyler, The Creator", "Kali Uchis"), artistsOf("Tyler, The Creator & Kali Uchis", solo))
+        assertEquals(listOf("Mumford & Sons"), artistsOf("Mumford & Sons", solo))
+        val bruno = artistGroups(library).first { it.name == "Bruno Mars" }
+        assertEquals(listOf("Grenade"), bruno.own.map { it.title })
+        assertEquals(listOf("Nothin' on You"), bruno.shared.map { it.title })
+    }
+
+    @Test
+    fun suggestionsFitThePlaylistFirstAndThenFollowWhatsPlayedMost() {
+        val playlist = listOf(song("Grenade", artist = "Bruno Mars", genre = "Pop"))
+        val others = listOf(
+            song("Talking to the Moon", artist = "Bruno Mars", genre = "Pop"),
+            song("telepatía", artist = "Kali Uchis", genre = "Pop"),
+            song("One", artist = "Metallica", genre = "Metal"),
+            song("Nothin' on You", artist = "Bruno Mars & B.o.B", genre = "Pop"),
+        )
+        val plays = mapOf(others[3].path to 3, others[1].path to 30)
+        assertEquals(listOf("Nothin' on You", "Talking to the Moon", "telepatía"), suggestions(playlist, playlist + others, plays, emptySet()).map { it.title })
+        assertEquals("the artist played most leads", "Kali Uchis", byPopularity(artistGroups(others), plays, emptySet()).first().name)
     }
 }
