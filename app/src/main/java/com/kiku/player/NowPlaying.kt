@@ -650,11 +650,10 @@ private fun LyricsView(song: Song, position: State<Long>, onSeek: (Long) -> Unit
         contentAlignment = Alignment.CenterStart,
     ) {
         when (val l = lyrics) {
-            Lyrics.Loading -> {
-                val pulse = if (Motion.calm) null else rememberInfiniteTransition(label = "pulse").animateFloat(
-                    0.35f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulseAlpha",
-                )
-                LyricsMessage("Searching for lyrics…", Modifier.graphicsLayer { alpha = pulse?.value ?: 0.6f })
+            Lyrics.Loading -> Column {
+                KikuLoader(Modifier.size(44.dp), color = Color.White.copy(alpha = 0.8f))
+                Spacer(Modifier.height(12.dp))
+                LyricsMessage("Searching for lyrics…")
             }
             Lyrics.NotFound -> LyricsMessage("No lyrics found for this song")
             Lyrics.Failed -> LyricsMessage("Couldn’t reach the lyrics service.\nCheck your connection.")

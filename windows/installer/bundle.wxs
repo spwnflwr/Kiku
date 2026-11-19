@@ -22,10 +22,13 @@
     <Variable Name="InstallFolder" Type="string" Value="[LocalAppDataFolder]Kiku" />
     <!-- Shared by every version of Kiku's MSI, so the screens can ask Windows where an installed Kiku is. -->
     <Variable Name="KikuUpgradeCode" Type="string" Value="$(var.UpgradeCode)" />
+    <!-- The MSI's SHA-256 as built, and where Burn puts its copy while installing, so the screens can check that copy. -->
+    <Variable Name="KikuMsiSha256" Type="string" Value="$(var.MsiSha256)" />
+    <Variable Name="KikuMsiCache" Type="string" Value="Kiku-$(var.Version)" />
 
     <Chain>
       <!-- Windows Installer keeps its own copy for removing Kiku later, so Burn needn't keep another 80 MB. -->
-      <MsiPackage Id="Kiku" SourceFile="$(var.Msi)" Compressed="yes" Vital="yes" Cache="no">
+      <MsiPackage Id="Kiku" SourceFile="$(var.Msi)" Compressed="yes" Vital="yes" Cache="no" CacheId="Kiku-$(var.Version)">
         <MsiProperty Name="INSTALLDIR" Value="[InstallFolder]" />
       </MsiPackage>
     </Chain>

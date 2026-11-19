@@ -51,6 +51,19 @@ class KikuTest {
     }
 
     @Test
+    fun theVisualsHearTheMusicBeforeKikusVolumeTurnsItDown() {
+        Eq.usePreset(0)
+        Eq.changeVolume(0.05f, remember = false)
+        Eq.process(FloatArray(2_048), 1_024) // lets the volume settle
+        val block = sine(440.0, 1_024, level = 0.5f)
+        var seen = 0f
+        Eq.process(block, 1_024) { seen = peak(block, 0) }
+        Eq.changeVolume(1f, remember = false)
+        assertTrue(seen > 0.4f, "the bars get the music at full size: $seen")
+        assertTrue(peak(block, 0) < 0.01f, "the speakers get it at 5%: ${peak(block, 0)}")
+    }
+
+    @Test
     fun theBoostNeverClipsAndQuietMusicPassesUntouched() {
         val loud = sine(440.0, 4_096, level = 0.9f)
         val limiter = Limiter()

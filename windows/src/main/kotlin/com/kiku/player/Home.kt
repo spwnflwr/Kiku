@@ -108,6 +108,9 @@ internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
                     if (songs.isNotEmpty()) PillButton("Shuffle everything", Icons.Rounded.Shuffle, Accent, Color.Black) { Player.play(songs, 0, shuffled = true, from = "Your Library") }
                 }
             }
+            if (all == null) item(key = "loading") {
+                Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { KikuLoader(Modifier.size(80.dp)) }
+            }
             if (all != null && songs.isEmpty()) {
                 item(key = "empty") { EmptyState("No music found yet.\nKiku looks in your Music folder. You can add more folders in Settings.", Icons.Rounded.Shuffle) }
             }

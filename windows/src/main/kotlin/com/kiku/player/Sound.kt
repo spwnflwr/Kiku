@@ -171,8 +171,11 @@ object Eq {
 
     private val limiter = Limiter()
 
-    /** On the audio thread. */
-    internal fun process(samples: FloatArray, frames: Int) {
+    /**
+     * On the audio thread. [beforeVolume] sees the music shaped by the equalizer and boost but not yet turned down by
+     * Kiku's volume, for the visuals: measured after it, Kiku played quietly left the bars and looks all but still.
+     */
+    internal fun process(samples: FloatArray, frames: Int, beforeVolume: () -> Unit = {}) {
         for (band in bands) band.process(samples, frames)
         val raise = boost / 100f
         if (raise > 1f) {
@@ -182,6 +185,7 @@ object Eq {
         } else {
             limiter.process(samples, frames, 1f) // only stops a raised equalizer band from clipping
         }
+        beforeVolume()
         val target = volumeGain
         if (target != 1f || gainHeard != 1f) {
             // Glides across the block, so a jump in volume (muting, say) doesn't click.

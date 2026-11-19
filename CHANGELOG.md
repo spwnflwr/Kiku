@@ -2,6 +2,18 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.7 (20 November 2026)
+
+**Windows**
+
+- Fixed the bars beside the song playing standing still when Kiku's own volume is turned down. The bars, the Visual view and the beat glow measured the music after Kiku's volume, so played quietly it hardly moved them; they now follow the music at any volume, muted too.
+- A new loader: Kiku's mark rising into place part by part, then drifting away. It shows while the library is read, a song gets ready to play, a download waits its turn, Online searches and the lyrics are looked up.
+- The installer goes through its steps in view: Fetching, Verifying SHA-256 and Extracting, each ticked off in turn with how far it's got, over a striped bar that runs while it works. The SHA-256 check is real: the copy of Kiku about to be installed is checked against the fingerprint the installer was built with, and a copy that doesn't match is never installed.
+
+**Android**
+
+- The same loader, where Kiku waits: the library, a song getting ready, a download in line, Online searches and the lyrics. With animations turned off on the phone, it stands still.
+
 ## 1.8.6 (19 November 2026)
 
 **Windows**

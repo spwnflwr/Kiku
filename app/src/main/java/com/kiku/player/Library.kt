@@ -409,20 +409,6 @@ fun Skeleton(modifier: Modifier, shape: Shape = RoundedCornerShape(6.dp)) {
     Box(modifier.clip(shape).background(Color.White.copy(alpha = alpha)))
 }
 
-/** A song row's shape while the library is still being read. */
-@Composable
-private fun SkeletonRow() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Skeleton(Modifier.size(52.dp), RoundedCornerShape(12.dp))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Skeleton(Modifier.fillMaxWidth(0.6f).height(15.dp))
-            Spacer(Modifier.height(8.dp))
-            Skeleton(Modifier.fillMaxWidth(0.35f).height(12.dp))
-        }
-    }
-}
-
 @Composable
 fun rememberArt(id: Long?, sizePx: Int): Art? {
     val context = LocalContext.current
@@ -737,7 +723,9 @@ internal fun SongListPage(
             }
         }
         when {
-            loading || sorted == null -> items(8, contentType = { "skeleton" }) { SkeletonRow() }
+            loading || sorted == null -> item(contentType = "loading") {
+                Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { KikuLoader(Modifier.size(64.dp)) }
+            }
             shown.isEmpty() -> item(contentType = "empty") { EmptyState(if (search.isNotEmpty()) "Nothing matches “$query”" else emptyText) }
             else -> itemsIndexed(shown, key = { _, s -> s.id }, contentType = { _, _ -> "song" }) { i, s ->
                 val detail = if (order == SortOrder.Newest || order == SortOrder.Oldest) formatDate(s.dateAdded) else formatTime(s.durationMs)

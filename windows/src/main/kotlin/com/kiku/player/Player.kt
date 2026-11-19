@@ -249,10 +249,9 @@ object Player {
                 synchronized(lock) { if (opening == null && seekTo < 0) step(1, userAsked = false) }
                 continue
             }
-            Eq.process(samples, frames)
             // What's written now is heard once everything already queued for the speakers has played.
             val queuedNanos = (output.bufferSize - output.available()) / 4 * 1_000_000_000L / OUTPUT_RATE
-            Spectrum.feed(samples, frames, System.nanoTime() + queuedNanos)
+            Eq.process(samples, frames) { Spectrum.feed(samples, frames, System.nanoTime() + queuedNanos) }
             for (i in 0 until frames * 2) {
                 val v = (samples[i] * 32_767f).toInt()
                 pcm[i * 2] = v.toByte()

@@ -750,7 +750,7 @@ private fun SongListPage(
                 HorizontalDivider(Modifier.padding(horizontal = 28.dp), color = Color.White.copy(alpha = 0.08f))
             }
             when {
-                loading || sorted == null -> items(8) { SkeletonRow() }
+                loading || sorted == null -> item { Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { KikuLoader(Modifier.size(72.dp)) } }
                 shown.isEmpty() -> item { EmptyState(if (search.isNotEmpty()) "Nothing matches “$query”" else emptyText, Icons.Rounded.LibraryMusic) }
                 else -> itemsIndexed(shown, key = { _, s -> s.path }) { i, song ->
                     Column(Modifier.animateItem()) {
@@ -765,25 +765,6 @@ private fun SongListPage(
         }
         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
         BackToTop(list, bottom)
-    }
-}
-
-/** A song row's shape while the library is still being read. */
-@Composable
-private fun SkeletonRow() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Skeleton(Modifier.size(width = 14.dp, height = 12.dp))
-        Spacer(Modifier.width(22.dp))
-        Skeleton(Modifier.size(44.dp), RoundedCornerShape(8.dp))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(2f)) {
-            Skeleton(Modifier.fillMaxWidth(0.55f).height(14.dp))
-            Spacer(Modifier.height(7.dp))
-            Skeleton(Modifier.fillMaxWidth(0.3f).height(11.dp))
-        }
-        Skeleton(Modifier.weight(1.3f).padding(end = 60.dp).height(12.dp))
-        Skeleton(Modifier.size(width = 36.dp, height = 12.dp))
-        Spacer(Modifier.width(96.dp))
     }
 }
 

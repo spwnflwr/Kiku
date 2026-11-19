@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows;
@@ -39,6 +40,11 @@ namespace Kiku.Setup
         int lastPercent = -1;
         string problem;
         int exitCode;
+        /// <summary>The step installing is on: 0 fetching, 1 verifying, 2 extracting.</summary>
+        int step = -1;
+        int lastStepPercent = -1;
+        /// <summary>Set when the copy of Kiku inside this installer isn't the one it was built with.</summary>
+        volatile bool damaged;
 
         /// <summary>The bundle's own default (InstallFolder in bundle.wxs), usually AppData\Local\Kiku.</summary>
         internal string UsualFolder { get; private set; }
@@ -58,10 +64,26 @@ namespace Kiku.Setup
                 if (e.Status >= 0 && !cancelling) Engine.Apply(screens == null ? IntPtr.Zero : screens.Handle);
                 else OnUi(() => Finished(cancelling ? Cancelled : e.Status));
             };
-            CacheAcquireProgress += (s, e) => { Report(e.OverallPercentage * 0.25); e.Result = cancelling ? Result.Cancel : Result.Ok; };
+            // Installing goes in three steps, each with its share of the bar: fetching Kiku out of this installer (a quarter),
+            // checking its SHA-256 (a tenth), then Windows Installer extracting it into its folder (the rest).
+            CacheAcquireProgress += (s, e) =>
+            {
+                Report(e.OverallPercentage * 0.25);
+                Step(0, e.OverallPercentage);
+                e.Result = cancelling ? Result.Cancel : Result.Ok;
+            };
+            ExecutePackageBegin += (s, e) =>
+            {
+                if (running != LaunchAction.Uninstall && e.PackageId == "Kiku" && e.ShouldExecute) e.Result = Verify();
+            };
             ExecuteProgress += (s, e) =>
             {
-                Report(running == LaunchAction.Uninstall ? e.OverallPercentage : 25 + e.OverallPercentage * 0.75);
+                if (running == LaunchAction.Uninstall) Report(e.OverallPercentage);
+                else
+                {
+                    Report(35 + e.OverallPercentage * 0.65);
+                    Step(2, e.OverallPercentage);
+                }
                 e.Result = cancelling ? Result.Cancel : Result.Ok;
             };
             Error += (s, e) => { if (!string.IsNullOrEmpty(e.ErrorMessage)) problem = e.ErrorMessage; };
@@ -128,8 +150,11 @@ namespace Kiku.Setup
         {
             running = action;
             cancelling = false;
+            damaged = false;
             problem = null;
             lastPercent = -1;
+            step = -1;
+            lastStepPercent = -1;
             // Windows Installer removes files from whatever folder it's told, so removing only ever names the real one, or
             // none, and then it works that out itself.
             Engine.StringVariables["InstallFolder"] = action == LaunchAction.Uninstall ? installedAt ?? "" : folder;
@@ -182,9 +207,104 @@ namespace Kiku.Setup
             exitCode = status >= 0 ? 0 : status & 0xFFFF; // the Windows error inside Burn's HRESULT
             if (screens == null) { Leave(); return; }
             bool removing = running == LaunchAction.Uninstall;
-            if (status >= 0) screens.ShowDone(removing, older);
+            if (status >= 0 && !removing)
+            {
+                // The last step ticks off, and stays in view a moment before the end.
+                screens.PhaseDone(2, null);
+                var pause = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
+                pause.Tick += (s, e) => { pause.Stop(); screens.ShowDone(false, older); };
+                pause.Start();
+            }
+            else if (status >= 0) screens.ShowDone(true, older);
+            else if (damaged) screens.ShowFailed(false, "This copy of the installer doesn't match its SHA-256 fingerprint, so nothing was installed. Download Kiku again.", status);
             else if (cancelling || status == Cancelled) screens.Close(); // nothing was changed
             else screens.ShowFailed(removing, problem, status);
+        }
+
+        /// <summary>
+        /// Moves the steps on to [index] (ticking off the ones before) and shows how far it's got. From Burn's threads.
+        /// </summary>
+        void Step(int index, double percent)
+        {
+            if (screens == null || running == LaunchAction.Uninstall) return;
+            int whole = (int)percent;
+            if (index == step && whole == lastStepPercent) return;
+            bool moved = index > step;
+            int from = step;
+            if (index >= step) { step = index; lastStepPercent = whole; } else return; // Burn's phases overlap; never backwards
+            OnUi(() =>
+            {
+                if (moved) for (int i = Math.Max(from, 0); i < index; i++) screens.PhaseDone(i, null);
+                screens.PhaseActive(index, whole + "%");
+            });
+        }
+
+        /// <summary>
+        /// Checks the copy of Kiku's MSI that Burn has just taken out of this installer against the SHA-256 it was built
+        /// with (KikuMsiSha256, from windows/build.gradle.kts), before Windows Installer runs it.
+        /// </summary>
+        Result Verify()
+        {
+            Step(1, 0);
+            string expected = Variable("KikuMsiSha256");
+            string cache = Variable("KikuMsiCache");
+            string msi = null;
+            if (!string.IsNullOrEmpty(expected) && !string.IsNullOrEmpty(cache))
+            {
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Package Cache", cache);
+                if (Directory.Exists(folder)) msi = Directory.GetFiles(folder, "*.msi").FirstOrDefault();
+            }
+            if (msi == null)
+            {
+                Engine.Log(LogLevel.Standard, "Kiku: found no copy of the MSI to check the SHA-256 of; Burn's own check stands.");
+                Done(1, "skipped");
+                return Result.Ok;
+            }
+            try
+            {
+                using (var sha = SHA256.Create())
+                using (var file = File.OpenRead(msi))
+                {
+                    var buffer = new byte[1 << 20];
+                    long total = Math.Max(file.Length, 1), read = 0;
+                    int n;
+                    while ((n = file.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (cancelling) return Result.Cancel;
+                        sha.TransformBlock(buffer, 0, n, null, 0);
+                        read += n;
+                        double percent = read * 100.0 / total;
+                        Report(25 + percent * 0.1);
+                        Step(1, percent);
+                    }
+                    sha.TransformFinalBlock(buffer, 0, 0);
+                    string actual = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
+                    Engine.Log(LogLevel.Standard, "Kiku: SHA-256 of " + msi + " is " + actual + ", built as " + expected.ToLowerInvariant());
+                    if (actual != expected.ToLowerInvariant())
+                    {
+                        damaged = true;
+                        return Result.Cancel;
+                    }
+                    Done(1, actual.Substring(0, 8));
+                }
+            }
+            catch (IOException ex)
+            {
+                Engine.Log(LogLevel.Standard, "Kiku: couldn't read " + msi + " to check its SHA-256: " + ex.Message);
+                Done(1, "skipped");
+            }
+            return Result.Ok;
+        }
+
+        void Done(int index, string note)
+        {
+            if (screens != null) OnUi(() => screens.PhaseDone(index, note));
+        }
+
+        string Variable(string name)
+        {
+            try { return Engine.StringVariables.Contains(name) ? Engine.StringVariables[name] : null; }
+            catch (Exception) { return null; }
         }
 
         // ----- Windows -----
@@ -276,6 +396,10 @@ namespace Kiku.Setup
         Action escape, askLeft, askRight, askLink;
         bool working, closing;
         double filled;
+        /// <summary>The steps shown while installing, each a row: its mark, its name, and a note on the right.</summary>
+        readonly System.Collections.Generic.List<PhaseRow> phases = new System.Collections.Generic.List<PhaseRow>();
+        // Moves along the bar's stripes, so the bar keeps visibly working between Burn's reports.
+        readonly TranslateTransform stripesMoving = new TranslateTransform();
         /// <summary>Burn wants the window's handle from its own thread, so it's kept here once the window exists.</summary>
         public IntPtr Handle;
         public readonly bool Passive;
@@ -392,8 +516,12 @@ namespace Kiku.Setup
             stop.IsEnabled = true;
             stop.Visibility = Passive ? Visibility.Collapsed : Visibility.Visible;
             filled = 0;
-            Find<Border>("Fill").BeginAnimation(FrameworkElement.WidthProperty, null);
-            Find<Border>("Fill").Width = 0;
+            var fill = Find<Border>("Fill");
+            fill.BeginAnimation(FrameworkElement.WidthProperty, null);
+            fill.Width = 0;
+            fill.Background = Stripes();
+            BuildPhases(removing ? new string[0] : new[] { "Fetching", "Verifying SHA-256", "Extracting" });
+            if (!removing) PhaseActive(0, "");
             escape = RequestCancel;
             Show("Working", 1, null, "");
             if (Motion)
@@ -412,14 +540,137 @@ namespace Kiku.Setup
         {
             if (!working || percent <= filled) return; // never backwards, even when Burn's phases overlap
             filled = Math.Min(percent, 100);
-            Animate(Find<Border>("Fill"), FrameworkElement.WidthProperty, 240 * filled / 100, 450);
+            Animate(Find<Border>("Fill"), FrameworkElement.WidthProperty, 252 * filled / 100, 450);
+        }
+
+        // ----- The steps -----
+
+        class PhaseRow
+        {
+            public Grid Mark;
+            public System.Windows.Shapes.Ellipse Ring, Spinner, Dot;
+            public System.Windows.Shapes.Path Tick;
+            public ScaleTransform Pop;
+            public TextBlock Name, Note;
+            public int State; // 0 waiting, 1 under way, 2 done
+        }
+
+        void BuildPhases(string[] names)
+        {
+            var panel = Find<StackPanel>("Phases");
+            panel.Children.Clear();
+            phases.Clear();
+            panel.Visibility = names.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            foreach (string name in names)
+            {
+                var row = new PhaseRow();
+                var grid = new Grid { Height = 28 };
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                row.Mark = new Grid { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Left, RenderTransformOrigin = new Point(0.5, 0.5) };
+                row.Ring = new System.Windows.Shapes.Ellipse { Stroke = new SolidColorBrush(Color.FromArgb(0x55, 255, 255, 255)), StrokeThickness = 1.5 };
+                // A short arc going round while the step is under way.
+                row.Spinner = new System.Windows.Shapes.Ellipse
+                {
+                    Stroke = Brushes.White, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 7, 20 },
+                    StrokeDashCap = PenLineCap.Round, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform(),
+                };
+                row.Dot = new System.Windows.Shapes.Ellipse { Fill = Brushes.White, Opacity = 0 };
+                row.Tick = new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M4.6,8.4 L7.0,10.8 L11.6,5.6"), Stroke = new SolidColorBrush(Color.FromRgb(13, 13, 15)), StrokeThickness = 1.8,
+                    StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Opacity = 0,
+                };
+                row.Pop = new ScaleTransform(1, 1);
+                row.Mark.RenderTransform = row.Pop;
+                row.Mark.Children.Add(row.Ring);
+                row.Mark.Children.Add(row.Spinner);
+                row.Mark.Children.Add(row.Dot);
+                row.Mark.Children.Add(row.Tick);
+                Grid.SetColumn(row.Mark, 0);
+                row.Mark.VerticalAlignment = VerticalAlignment.Center;
+
+                row.Name = new TextBlock { Text = name, FontSize = 13.5, Foreground = new SolidColorBrush(Color.FromArgb(0x70, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(row.Name, 1);
+                row.Note = new TextBlock
+                {
+                    FontSize = 12, Foreground = (Brush)shell.FindResource("Subtle"), VerticalAlignment = VerticalAlignment.Center,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                };
+                Grid.SetColumn(row.Note, 2);
+                grid.Children.Add(row.Mark);
+                grid.Children.Add(row.Name);
+                grid.Children.Add(row.Note);
+                panel.Children.Add(grid);
+                phases.Add(row);
+            }
+        }
+
+        public void PhaseActive(int index, string note)
+        {
+            if (index < 0 || index >= phases.Count) return;
+            var row = phases[index];
+            row.Note.Text = note;
+            if (row.State != 0) return;
+            row.State = 1;
+            row.Name.Foreground = Brushes.White;
+            Animate(row.Ring, UIElement.OpacityProperty, 0.35, 200);
+            Animate(row.Spinner, UIElement.OpacityProperty, 1, 200);
+            if (Motion)
+            {
+                var spin = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever };
+                ((RotateTransform)row.Spinner.RenderTransform).BeginAnimation(RotateTransform.AngleProperty, spin);
+            }
+        }
+
+        /// <summary>Ticks a step off: the arc gives way to a white disc with a tick that pops in. [note] stays on the right.</summary>
+        public void PhaseDone(int index, string note)
+        {
+            if (index < 0 || index >= phases.Count) return;
+            var row = phases[index];
+            if (note != null) row.Note.Text = note;
+            else if (row.State != 2) row.Note.Text = "";
+            if (row.State == 2) return;
+            row.State = 2;
+            row.Name.Foreground = (Brush)shell.FindResource("Subtle");
+            ((RotateTransform)row.Spinner.RenderTransform).BeginAnimation(RotateTransform.AngleProperty, null);
+            Animate(row.Spinner, UIElement.OpacityProperty, 0, 150);
+            Animate(row.Ring, UIElement.OpacityProperty, 0, 150);
+            Animate(row.Dot, UIElement.OpacityProperty, 1, 180);
+            Animate(row.Tick, UIElement.OpacityProperty, 1, 180, 60);
+            if (Motion)
+            {
+                row.Pop.ScaleX = row.Pop.ScaleY = 0.6;
+                Animate(row.Pop, ScaleTransform.ScaleXProperty, 1, 420, 0, Spring());
+                Animate(row.Pop, ScaleTransform.ScaleYProperty, 1, 420, 0, Spring());
+            }
+        }
+
+        /// <summary>White, crossed by soft diagonal bands that run along the bar for as long as it works.</summary>
+        Brush Stripes()
+        {
+            var bands = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0), EndPoint = new Point(8, 8), MappingMode = BrushMappingMode.Absolute, SpreadMethod = GradientSpreadMethod.Repeat,
+            };
+            bands.GradientStops.Add(new GradientStop(Colors.White, 0));
+            bands.GradientStops.Add(new GradientStop(Colors.White, 0.5));
+            bands.GradientStops.Add(new GradientStop(Color.FromRgb(0xB9, 0xB9, 0xC2), 0.5));
+            bands.GradientStops.Add(new GradientStop(Color.FromRgb(0xB9, 0xB9, 0xC2), 1));
+            bands.Transform = stripesMoving;
+            // One whole band along: 16 across, for bands 8 apart at 45 degrees, so the loop has no seam.
+            if (Motion) stripesMoving.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 16, TimeSpan.FromMilliseconds(600)) { RepeatBehavior = RepeatBehavior.Forever });
+            return bands;
         }
 
         public void ShowDone(bool removed, bool updated)
         {
             working = false;
+            stripesMoving.BeginAnimation(TranslateTransform.XProperty, null);
             StopBreathing();
-            Animate(Find<Border>("Fill"), FrameworkElement.WidthProperty, 240, 250);
+            Animate(Find<Border>("Fill"), FrameworkElement.WidthProperty, 252, 250);
             Find<TextBlock>("DoneTitle").Text = removed ? "Kiku has been removed" : updated ? "Kiku is up to date" : "Kiku is ready";
             Find<TextBlock>("DoneLine").Text = removed ? "Your music and playlists are still on this PC." : "Open it now?";
             Find<FrameworkElement>("DoneAsk").Visibility = removed || Passive ? Visibility.Collapsed : Visibility.Visible;
@@ -458,6 +709,7 @@ namespace Kiku.Setup
         public void ShowFailed(bool removing, string problem, int status)
         {
             working = false;
+            stripesMoving.BeginAnimation(TranslateTransform.XProperty, null);
             StopBreathing();
             string line = string.IsNullOrEmpty(problem) ? "Windows said no, with error " + (status & 0xFFFF) + "." : problem.Trim();
             Ask(removing ? "Kiku couldn't be removed" : "Kiku couldn't be installed", line,

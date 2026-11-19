@@ -1,5 +1,9 @@
 package com.kiku.player
 
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
@@ -137,5 +141,52 @@ fun LogoSplash(onFinished: () -> Unit) {
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 44.dp)
                 .graphicsLayer { alpha = reveal.value },
         )
+    }
+}
+
+// Kiku's loading mark on its 120-unit grid, each part's rectangles as x, y, width, height: the outer bars, the two
+// faders (track, thumb, track), and the tall bar in the middle. Every part is centred on y = 60.
+private val LOADER_PARTS = listOf(
+    listOf(floatArrayOf(26f, 45f, 7f, 30f)),
+    listOf(floatArrayOf(42f, 33f, 7f, 19f), floatArrayOf(37f, 56.5f, 17f, 7f), floatArrayOf(42f, 68f, 7f, 19f)),
+    listOf(floatArrayOf(56.5f, 18f, 7f, 84f)),
+    listOf(floatArrayOf(71f, 33f, 7f, 19f), floatArrayOf(66f, 56.5f, 17f, 7f), floatArrayOf(71f, 68f, 7f, 19f)),
+    listOf(floatArrayOf(87f, 45f, 7f, 30f)),
+)
+private val LoaderEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/**
+ * Kiku's loader: the mark's five parts rise into place one after another, hold, then drift up and fade, over and over
+ * (1.6 s a round, each part 0.12 s behind the one before). For waits of unknown length; real progress gets a bar.
+ */
+@Composable
+fun KikuLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
+    // Seconds since it first drew, read only while drawing, so each frame redraws it without recomposing anything.
+    val seconds = produceState(0f) {
+        var first = -1L
+        while (true) withFrameNanos { now ->
+            if (first < 0) first = now
+            value = (now - first) / 1e9f
+        }
+    }
+    Canvas(modifier.aspectRatio(1f)) {
+        val k = size.minDimension / 120f
+        LOADER_PARTS.forEachIndexed { i, rects ->
+            val local = (if (Motion.calm) 0.8f + i * 0.12f else seconds.value) - i * 0.12f
+            if (local < 0f) return@forEachIndexed // not yet started: it fades in part by part rather than popping up whole
+            val t = (local / 1.6f) % 1f
+            val alpha: Float
+            val rise: Float
+            val scale: Float
+            when {
+                t < 0.35f -> LoaderEase.transform(t / 0.35f).let { p -> alpha = p; rise = 14f * (1 - p); scale = 0.4f + 0.6f * p }
+                t < 0.65f -> { alpha = 1f; rise = 0f; scale = 1f }
+                else -> LoaderEase.transform((t - 0.65f) / 0.35f).let { p -> alpha = 1 - p; rise = -14f * p; scale = 1f - 0.6f * p }
+            }
+            for (r in rects) {
+                val top = 60f + (r[1] - 60f) * scale + rise
+                drawRoundRect(color, Offset(r[0] * k, top * k), Size(r[2] * k, r[3] * scale * k), CornerRadius(1.5f * k), alpha = alpha.coerceIn(0f, 1f))
+            }
+        }
     }
 }

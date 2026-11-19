@@ -585,13 +585,7 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
         }
         status?.let { Text(it, color = Subtle, fontSize = 13.sp) }
         Soulseek.alsoTried?.let { Text("Nothing had every word, so Kiku also looked for “$it”.", color = Subtle, fontSize = 13.sp) }
-        if (Soulseek.searching) {
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                color = Accent, trackColor = Color.White.copy(alpha = 0.1f),
-            )
-        }
+        if (Soulseek.searching) KikuLoader(Modifier.padding(top = 10.dp).size(44.dp))
         if (songCount > 0) {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -801,10 +795,7 @@ private fun ListenControl(result: SearchResult) {
         contentAlignment = Alignment.Center,
     ) {
         when {
-            waiting -> CircularProgressIndicator(
-                Modifier.size(30.dp).semantics { contentDescription = "Getting it ready to play. Tap to stop." },
-                color = Color.White, strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = 0.1f),
-            )
+            waiting -> KikuLoader(Modifier.size(32.dp).semantics { contentDescription = "Getting it ready to play. Tap to stop." })
             started -> SpectrumBars(
                 Modifier.size(20.dp).semantics { contentDescription = "Playing" },
                 bars = 4, brush = SolidColor(Accent), rest = { RestBars[it] },
@@ -835,10 +826,7 @@ private fun DownloadControl(result: SearchResult) {
                 Box(Modifier.size(38.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)))
                 Icon(Icons.Rounded.Download, "Download", Modifier.size(22.dp))
             }
-            Stage.Connecting, Stage.Queued -> CircularProgressIndicator(
-                Modifier.size(30.dp).semantics { contentDescription = "Waiting. Tap to cancel." },
-                color = Amber, strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = 0.1f),
-            )
+            Stage.Connecting, Stage.Queued -> KikuLoader(Modifier.size(32.dp).semantics { contentDescription = "Waiting. Tap to cancel." }, color = Amber)
             Stage.Downloading -> {
                 val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
                 CircularProgressIndicator(

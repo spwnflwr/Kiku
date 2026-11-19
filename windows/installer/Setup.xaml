@@ -274,13 +274,16 @@
                 <ScaleTransform x:Name="Breath" />
               </ContentControl.RenderTransform>
             </ContentControl>
-            <TextBlock x:Name="WorkingTitle" Style="{StaticResource Title}" Text="Installing Kiku" Margin="0,26,0,0" />
+            <TextBlock x:Name="WorkingTitle" Style="{StaticResource Title}" Text="Installing Kiku" Margin="0,20,0,0" />
             <TextBlock x:Name="WorkingLine" Style="{StaticResource Line}" Text="This only takes a moment." Margin="0,4,0,0" />
-            <Grid Width="240" Height="6" Margin="0,26,0,0">
-              <Border CornerRadius="3" Background="#24FFFFFF" />
-              <Border x:Name="Fill" CornerRadius="3" Background="White" Width="0" HorizontalAlignment="Left" />
+            <!-- Each step of installing, in turn: waiting, under way with how far it's got, then ticked off. Setup.cs fills it. -->
+            <StackPanel x:Name="Phases" Width="252" Margin="0,20,0,0" />
+            <!-- The bar fills with how far everything's got; its stripes run along it while it works. -->
+            <Grid Width="252" Height="8" Margin="0,14,0,0">
+              <Border CornerRadius="4" Background="#24FFFFFF" />
+              <Border x:Name="Fill" CornerRadius="4" Background="White" Width="0" HorizontalAlignment="Left" />
             </Grid>
-            <Button x:Name="Stop" Style="{StaticResource Link}" Content="Cancel" Margin="0,18,0,0" />
+            <Button x:Name="Stop" Style="{StaticResource Link}" Content="Cancel" Margin="0,14,0,0" />
           </StackPanel>
         </Grid>
 

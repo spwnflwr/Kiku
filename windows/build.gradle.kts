@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import javax.inject.Inject
 
@@ -9,7 +10,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val kikuVersion = "1.8.6" // Windows identifies an installed version by this, so every release gets a new one
+val kikuVersion = "1.8.7" // Windows identifies an installed version by this, so every release gets a new one
 val kikuUpgradeUuid = "5a0f3c7e-9b8d-4e21-a6f4-2c1d7e9b4a63" // never change: it's how Windows knows a new version replaces the old
 
 dependencies {
@@ -105,6 +106,9 @@ val packageInstaller by tasks.registering {
                 "--win-upgrade-uuid", kikuUpgradeUuid, "--dest", work.path, "--temp", File(work, "jpackage").path,
             )
         }
+        // Its fingerprint, for the installer's screens to check the copy they install against.
+        val msiSha256 = MessageDigest.getInstance("SHA-256").digest(File(work, "Kiku-$kikuVersion.msi").readBytes())
+            .joinToString("") { "%02x".format(it) }
         val wpf = File(dotnet, "WPF")
         exec.exec {
             commandLine(
@@ -119,7 +123,7 @@ val packageInstaller by tasks.registering {
             commandLine(
                 File(tools, "candle.exe").path, "-nologo", "-ext", "WixBalExtension", "-dVersion=$kikuVersion",
                 "-dUpgradeCode={${kikuUpgradeUuid.uppercase()}}",
-                "-dMsi=" + File(work, "Kiku-$kikuVersion.msi").path, "-dSetup=" + work.path, "-dHere=" + installer.path,
+                "-dMsi=" + File(work, "Kiku-$kikuVersion.msi").path, "-dMsiSha256=$msiSha256", "-dSetup=" + work.path, "-dHere=" + installer.path,
                 "-dIcon=" + icon.path, "-out", File(work, "bundle.wixobj").path, File(installer, "bundle.wxs").path,
             )
         }

@@ -77,7 +77,7 @@ The Windows version lives in [`windows/`](windows), built with Compose for Deskt
 - **Leaving no trace.** Uninstalling leaves Kiku's settings and playlists in your AppData folder, in case you come back. Erase Kiku's data, in Settings, deletes them; your music, downloads and lyrics stay.
 - **Online on a PC.** Downloads go to Music\Kiku and show up in your library. Windows encrypts the password for your Windows account. Sharing runs while Kiku is open, on any connection.
 - **Keys.** Space plays and pauses (except while you're typing), Ctrl+Left and Ctrl+Right skip, and Escape closes the player. Tab moves between buttons, with a white ring showing where you are. Click a song to play it, and right-click it for more.
-- **Installing.** Run the Kiku `.exe` from the [latest release](../../releases/latest). It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
+- **Installing.** Run the Kiku `.exe` from the [latest release](../../releases/latest). Before installing, it checks its copy of Kiku against the SHA-256 it was built with, and won't install one that doesn't match. It installs for your account only, with no administrator rights, and replaces an older Kiku without touching your playlists or settings. Until the installer is signed, Windows SmartScreen may warn that it's from an unknown publisher: choose More info, then Run anyway.
 
 ## Online music and the Soulseek network
 

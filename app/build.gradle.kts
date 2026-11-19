@@ -21,8 +21,8 @@ android {
         applicationId = "com.kiku.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.8.6"
+        versionCode = 13
+        versionName = "1.8.7"
     }
 
     signingConfigs {
