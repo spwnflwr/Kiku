@@ -27,6 +27,8 @@ object Folders {
     val data: File by lazy {
         (System.getProperty("kiku.data")?.let(::File) ?: File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Kiku")).apply { mkdirs() }
     }
+    /** Where downloads are saved: the folder chosen in Settings, or the Kiku folder inside the Music folder. */
+    val downloads: File get() = Store.downloadFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(music, "Kiku")
 }
 
 /** Settings and everything the person organises, kept as one small JSON file. A test can point it elsewhere. */
@@ -64,6 +66,14 @@ object Store {
     var bluetoothDelayMs = 200
     /** Kiku's effects as chosen in Settings, or null to go by what the PC can do. */
     var effects: Effects? = null
+    /** Where downloads are saved, as chosen in Settings; empty for the Kiku folder inside the Music folder. */
+    var downloadFolder = ""
+    /** The person's own colour for Kiku, a point on the colour wheel from 0 to 1, or null to take it from the music. */
+    var ownHue: Float? = null
+    /** How far left of its place by the clock the taskbar player was dragged, in screen points. */
+    var taskbarShift = 0
+    /** The visualizer look chosen last. */
+    var visualStyle = ""
     /** False when the settings file is there but couldn't be read, so nothing gets cleared out on the strength of it. */
     var readable = true; private set
 
@@ -101,6 +111,10 @@ object Store {
             )
         } ?: TaskbarLook()
         volume = json.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
+        downloadFolder = json.optString("downloadFolder")
+        ownHue = if (json.has("ownHue")) json.optDouble("ownHue").toFloat().coerceIn(0f, 1f) else null
+        taskbarShift = json.optInt("taskbarShift").coerceAtLeast(0)
+        visualStyle = json.optString("visualStyle")
         bluetoothDelayMs = json.optInt("bluetoothDelayMs", 200).coerceIn(0, MAX_BLUETOOTH_DELAY_MS)
         effects = json.optJSONObject("effects")?.let(Effects::fromJson) ?: when {
             !json.has("lighterEffects") -> null
@@ -138,6 +152,10 @@ object Store {
             .put("genreLookup", genreLookup) // null leaves it out
             .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })).put("cover", taskbarLook.cover))
             .put("volume", volume.toDouble())
+            .put("downloadFolder", downloadFolder)
+            .put("ownHue", ownHue?.toDouble()) // null leaves it out
+            .put("taskbarShift", taskbarShift)
+            .put("visualStyle", visualStyle)
             .put("bluetoothDelayMs", bluetoothDelayMs)
             .put("effects", effects?.toJson()) // null leaves it out
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))

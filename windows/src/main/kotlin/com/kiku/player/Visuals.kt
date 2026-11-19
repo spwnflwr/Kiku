@@ -1,5 +1,8 @@
 package com.kiku.player
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -67,12 +70,18 @@ enum class VisualStyle(val label: String) { Vinyl("Vinyl"), Orb("Orb"), Halo("Ha
  * draw fewer lines and no glow, but the looks still move: watching them is the point.
  */
 @Composable
-fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifier = Modifier, start: VisualStyle = VisualStyle.Vinyl) {
-    var style by rememberSaveable { mutableStateOf(start) }
+fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifier = Modifier, start: VisualStyle? = null) {
+    // The look chosen last, kept when the player shows the cover or lyrics and comes back, and between runs. [start]
+    // shows one look regardless, as for pictures of each.
+    var fixed by remember { mutableStateOf(start) }
+    val style = fixed ?: AppUi.visualStyle
+    fun show(next: VisualStyle) {
+        if (start != null) fixed = next else AppUi.chooseVisual(next)
+    }
     val colors = remember(art, color) { stageColors(art, color) }
     Box(
-        modifier.clip(RoundedCornerShape(24.dp)).clickable(interactionSource = null, indication = null, onClickLabel = "Change visualizer") {
-            style = VisualStyle.entries[(style.ordinal + 1) % VisualStyle.entries.size]
+        modifier.clip(RoundedCornerShape(24.dp)).clickable(interactionSource = null, indication = null, onClickLabel = "Next visualizer") {
+            show(VisualStyle.entries[(style.ordinal + 1) % VisualStyle.entries.size])
         },
         contentAlignment = Alignment.Center,
     ) {
@@ -88,21 +97,30 @@ fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifie
                 VisualStyle.Waves -> Waves(colors, fill)
             }
         }
-        StageLabel(style, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+        StageLabel(style, ::show, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
     }
 }
 
-/** Which look this is, as one dot of six, and how to change it. */
+/**
+ * The six looks by name, the one showing lit. A click on any goes straight to it, rather than clicking through the rest;
+ * a click on the stage itself still moves on to the next.
+ */
 @Composable
-private fun StageLabel(style: VisualStyle, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for (look in VisualStyle.entries) {
-                Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = if (look == style) 0.9f else 0.28f)))
-            }
+private fun StageLabel(style: VisualStyle, onPick: (VisualStyle) -> Unit, modifier: Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.3f)).padding(horizontal = 3.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (look in VisualStyle.entries) {
+            val on = look == style
+            Text(
+                look.label, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                color = if (on) Color.Black else Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.clip(RoundedCornerShape(11.dp)).background(if (on) Color.White.copy(alpha = 0.92f) else Color.Transparent)
+                    .pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Show ${look.label}") { onPick(look) }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            )
         }
-        Spacer(Modifier.height(7.dp))
-        Text("${style.label}  ·  click to change", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f))
     }
 }
 

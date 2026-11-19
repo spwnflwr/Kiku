@@ -1,5 +1,8 @@
 package com.kiku.player
 
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -193,6 +196,22 @@ private fun GeneralSettings(name: String, onRename: () -> Unit) {
             Store.save()
         }
     }
+    SettingsGroup("Colours") {
+        val own = Tint.ownHue
+        ToggleLine(
+            Icons.Rounded.Palette, "Colours from the music",
+            if (own == null) "Each song's cover colours Kiku, and a song without one plays in a rainbow" else "Kiku stays in your own colour, whatever plays",
+            own == null,
+        ) { on -> Tint.choose(if (on) null else 0.75f) }
+        if (own != null) {
+            SettingsDivider()
+            SliderLine(
+                Icons.Rounded.Circle, "Your colour", "", "Slide along the rainbow",
+                own, onDrag = { Tint.choose(it, save = false) }, iconTint = hueColor(own), active = hueColor(own),
+                track = Brush.horizontalGradient(List(7) { hueColor(it / 6f) }),
+            ) { Tint.choose(it) }
+        }
+    }
 }
 
 @Composable
@@ -234,6 +253,28 @@ private fun MusicFolderSettings() {
             AppUi.notice = "Looking for new music"
         }
     }
+    var downloads by remember { mutableStateOf(Store.downloadFolder) }
+    fun saveTo(path: String) {
+        downloads = path
+        Store.downloadFolder = path
+        Store.save()
+        MusicLibrary.reload() // a folder outside the library joins it
+    }
+    SettingsGroup("Downloads") {
+        SettingsRow(
+            Icons.Rounded.Download, Folders.downloads.path,
+            if (downloads.isBlank()) "Where songs from Online are saved: Kiku's folder in your Music folder" else "Where songs from Online are saved, as you chose",
+            trailing = { if (downloads.isNotBlank()) IconLabel(Icons.Rounded.Restore, "Save them in the Music folder again") { saveTo("") } },
+        )
+        SettingsDivider()
+        SettingsRow(Icons.Rounded.FolderOpen, "Choose where downloads go", tint = Accent) {
+            scope.launch {
+                val path = pickFolder("Choose where Kiku saves downloads", Folders.downloads.takeIf { it.isDirectory } ?: Folders.music, AppUi.windowHandle)?.absolutePath
+                    ?: return@launch
+                saveTo(path)
+            }
+        }
+    }
 }
 
 @Composable
@@ -257,6 +298,13 @@ private fun TaskbarSettings() {
         ) { on -> TaskbarUi.switch(on) }
     }
     if (!TaskbarUi.enabled) return
+    SettingsGroup("Where it sits") {
+        SettingsRow(
+            Icons.Rounded.OpenWith, if (TaskbarUi.shift == 0) "Beside the clock" else "Where you moved it",
+            "Drag the player along the taskbar to move it out of the way of your apps",
+            trailing = { if (TaskbarUi.shift != 0) PillButton("Put it back", Icons.Rounded.Restore, Accent, Color.Black) { TaskbarUi.move(0, save = true) } },
+        )
+    }
     val look = TaskbarUi.look
     val effects = Motion.effects
     SettingsGroup("Look") {

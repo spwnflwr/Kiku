@@ -98,7 +98,13 @@ object MusicLibrary {
     private val scanning = Mutex()
     private val cacheFile get() = File(Folders.data, "tags.json")
 
-    fun folders(): List<File> = (listOf(Folders.music) + Store.folders.map(::File)).distinctBy { it.absolutePath.lowercase() }
+    fun folders(): List<File> {
+        val chosen = listOf(Folders.music) + Store.folders.map(::File)
+        // Downloads join the library too, wherever they're saved, unless that's inside one of its folders already.
+        val downloads = Folders.downloads
+        val inside = chosen.any { folder -> (downloads.absolutePath + File.separator).lowercase().startsWith(folder.absolutePath.lowercase() + File.separator) }
+        return (if (inside) chosen else chosen + downloads).distinctBy { it.absolutePath.lowercase() }
+    }
 
     private val lookingUp = Mutex()
 

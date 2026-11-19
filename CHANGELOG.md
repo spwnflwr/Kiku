@@ -2,6 +2,15 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.4 (19 November 2026)
+
+**Windows**
+
+- Choose where downloads are saved: Settings, Music folders, Downloads. Songs saved there join your library, wherever the folder is.
+- Drag the taskbar player along the taskbar to move it out of the way of your apps, such as Chrome or Word; it stays where you put it. Settings, Taskbar player, puts it back beside the clock.
+- The Visual view keeps the look you chose, when you switch to the cover or the lyrics and back, and after a restart. The looks are named along its bottom: click one to go straight to it, rather than clicking through the others.
+- A colour of your own for Kiku: in Settings, General, turn off Colours from the music and slide along the rainbow.
+
 ## 1.8.3 (19 November 2026)
 
 **Android**

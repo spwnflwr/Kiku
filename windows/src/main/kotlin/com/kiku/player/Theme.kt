@@ -140,12 +140,41 @@ object Tint {
     var accent by mutableStateOf(Plain[0]); private set
     var brush: Brush by mutableStateOf(Brush.linearGradient(Plain.take(2))); private set
 
+    /** The person's own colour, a point on the colour wheel (0 to 1) kept whatever plays; null takes it from the music. */
+    var ownHue by mutableStateOf(Store.ownHue); private set
+    private var playing: Song? = null
+    private var cover: Art? = null
+
     /** As each song starts. Until the new cover has loaded, the last song's colours stay, rather than flashing. */
     suspend fun follow(song: Song?) {
-        val art = song?.let { ArtStore.load(it.path, 512) }
-        val next = if (song == null) Plain else if (art == null) Rainbow else gradientOf(art.color, art.palette)
+        cover = song?.let { ArtStore.load(it.path, 512) }
+        playing = song
+        show()
+    }
+
+    /** A colour of the person's own from Settings, or null for the music's again. [save] is false while a slider moves. */
+    fun choose(hue: Float?, save: Boolean = true) {
+        ownHue = hue
+        Store.ownHue = hue
+        if (save) Store.save()
+        show()
+    }
+
+    private fun show() {
+        val own = ownHue
+        val art = cover
+        val next = when {
+            own != null -> listOf(hueColor(own), hueColor((own + 0.07f) % 1f))
+            playing == null -> Plain
+            art == null -> Rainbow
+            else -> gradientOf(art.color, art.palette)
+        }
         colors = next
-        accent = if (art != null && next !== Plain) readable(art.color) else Plain[0]
+        accent = when {
+            own != null -> readable(next[0])
+            art != null && next !== Plain -> readable(art.color)
+            else -> Plain[0]
+        }
         brush = Brush.linearGradient(
             when {
                 next === Rainbow -> Rainbow

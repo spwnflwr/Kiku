@@ -1,5 +1,10 @@
 package com.kiku.player
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import java.awt.MouseInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -81,6 +86,18 @@ data class TaskbarLook(val strength: Float = 0.6f, val own: Boolean = false, val
 object TaskbarUi {
     var enabled by mutableStateOf(Store.taskbarPlayer)
     var look by mutableStateOf(Store.taskbarLook)
+    /** How far left of its place by the clock the person dragged it, in screen points: 0 is beside the clock. */
+    var shift by mutableIntStateOf(Store.taskbarShift); private set
+    /** How far it can go before the taskbar's left end, as the taskbar was last found. */
+    @Volatile var room = Int.MAX_VALUE
+    @Volatile var dragging = false
+
+    /** [save] is false while it's being dragged, so the file is written once, when it's let go. */
+    fun move(points: Int, save: Boolean) {
+        shift = points.coerceIn(0, room)
+        Store.taskbarShift = shift
+        if (save) Store.save()
+    }
 
     fun switch(on: Boolean) {
         enabled = on
@@ -114,23 +131,31 @@ internal data class Area(val left: Int, val top: Int, val right: Int, val bottom
     val height get() = bottom - top
 }
 
+/** Where the left edge of a [width] wide player goes when nobody has moved it: just left of the icons by the clock. */
+internal fun taskbarHome(taskbar: Area, tray: Area?, width: Int, gap: Int): Int {
+    val middle = taskbar.left + taskbar.width / 2
+    val trayLeft = tray?.left?.takeIf { it in middle..taskbar.right } ?: (taskbar.right - taskbar.height * 6)
+    return trayLeft - gap - width
+}
+
 /**
  * Where the taskbar player goes, as the top-left corner of a [width] by [height] window: just left of the icons by
- * the clock ([tray]), centred in the taskbar's height. Null when it shouldn't show at all: a taskbar standing along
- * a side of the screen, one hidden away until the pointer reaches the edge, or no room beside the tray without
- * covering the Start button and the apps in the middle.
+ * the clock ([tray]), or [shift] further left where the person dragged it, centred in the taskbar's height. Null when
+ * it shouldn't show at all: a taskbar standing along a side of the screen, one hidden away until the pointer reaches
+ * the edge, or, left in its own place, no room beside the tray without covering the Start button and the apps.
  */
-internal fun taskbarSpot(taskbar: Area, tray: Area?, monitor: Area, width: Int, height: Int, gap: Int): Point? {
+internal fun taskbarSpot(taskbar: Area, tray: Area?, monitor: Area, width: Int, height: Int, gap: Int, shift: Int = 0): Point? {
     if (taskbar.width <= taskbar.height || height > taskbar.height) return null
     val onScreen = minOf(taskbar.bottom, monitor.bottom) - maxOf(taskbar.top, monitor.top)
     if (onScreen < taskbar.height - 2) return null
-    val middle = taskbar.left + taskbar.width / 2
-    val trayLeft = tray?.left?.takeIf { it in middle..taskbar.right } ?: (taskbar.right - taskbar.height * 6)
-    val x = trayLeft - gap - width
+    val home = taskbarHome(taskbar, tray, width, gap)
+    val y = taskbar.top + (taskbar.height - height) / 2
+    // Dragged along by the person, it goes where they put it, kept on the taskbar.
+    if (shift > 0) return Point((home - shift).coerceAtLeast(taskbar.left + gap), y)
     // shortcut: Windows 11 draws its app icons itself, out of sight of FindWindow, so this only keeps clear of the
-    // middle; a long row of centred apps can reach under the player. Ask UI Automation for them if that's reported.
-    if (x < middle + taskbar.height) return null
-    return Point(x, taskbar.top + (taskbar.height - height) / 2)
+    // middle; a long row of centred apps can reach under the player, which the person can then drag out of the way.
+    if (home < taskbar.left + taskbar.width / 2 + taskbar.height) return null
+    return Point(home, y)
 }
 
 /**
@@ -212,16 +237,19 @@ fun TaskbarPlayerWindow() {
                 val handle = runCatching { window.windowHandle }.getOrDefault(0L)
                 // Where it goes, every quarter of a second: the taskbar can move or change size. A second of misses in
                 // a row hides it; a single one, as when Windows briefly reports a busy screen, used to make it blink.
-                if (tick++ % 2 == 0) {
+                if (tick++ % 2 == 0 || TaskbarUi.dragging) {
                     val found = withContext(Dispatchers.IO) {
                         if (handle != 0L && !rounded) rounded = roundCorners(handle).isSuccess // there's a handle once it has shown
                         runCatching {
                             if (somethingFullScreen()) return@runCatching null
                             val (bar, tray, monitor) = readTaskbar() ?: return@runCatching null
+                            val width = (TaskbarPlayerSize.width.value * scale).toInt()
+                            val gap = (8 * scale).toInt()
+                            TaskbarUi.room = ((taskbarHome(bar, tray, width, gap) - bar.left - gap) / scale).toInt().coerceAtLeast(0)
                             taskbarSpot(
                                 bar, tray, monitor,
-                                width = (TaskbarPlayerSize.width.value * scale).toInt(), height = (TaskbarPlayerSize.height.value * scale).toInt(),
-                                gap = (8 * scale).toInt(),
+                                width = width, height = (TaskbarPlayerSize.height.value * scale).toInt(),
+                                gap = gap, shift = (TaskbarUi.shift * scale).toInt(),
                             )
                         }.getOrNull()
                     }
@@ -244,10 +272,10 @@ fun TaskbarPlayerWindow() {
                         user.SetWindowPos(hwnd, HWND_TOPMOST, at.x, at.y, 0, 0, SWP_NOSIZE or SWP_NOACTIVATE)
                     }
                 }
-                delay(125)
+                delay(if (TaskbarUi.dragging) 16 else 125) // following the pointer smoothly while it's dragged
             }
         }
-        TaskbarPill(light) {
+        TaskbarPill(light, movable = true) {
             // A click on the player while the panel is open has just closed it, as a click outside the panel.
             if (System.currentTimeMillis() - TrayUi.closedAt > 300) TrayUi.panelAt = Point(window.x + window.width / 2, window.y)
         }
@@ -263,7 +291,7 @@ private val CoverWidth = 76.dp
  * rounds its corners.
  */
 @Composable
-internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
+internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: () -> Unit) {
     val song = Player.current ?: return
     val art = rememberArt(song, 160)
     val look = TaskbarUi.look
@@ -279,7 +307,7 @@ internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
     val cover = if (look.cover) art else null
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().then(if (movable) Modifier.pointerInput(Unit) { dragAlongTaskbar() } else Modifier)) {
         Canvas(Modifier.fillMaxSize()) {
             // The gradient ends where the cover begins, so the cover can fade in from exactly that colour.
             drawRect(Brush.horizontalGradient(stops, endX = if (cover != null) size.width - CoverWidth.toPx() else size.width))
@@ -330,6 +358,31 @@ internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
             PillIcon(if (Player.isPlaying) "Pause" else "Play", ink, Player::toggle) { PlayPauseIcon(Player.isPlaying, Modifier.size(24.dp), tint = ink) }
             PillIcon("Next", ink, Player::next) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(24.dp), tint = ink) }
         }
+    }
+}
+
+/**
+ * Dragging the player sideways moves it along the taskbar, out of the way of the apps there, and it stays put. Measured
+ * on the screen rather than in the window, which moves along under the pointer.
+ */
+private suspend fun PointerInputScope.dragAlongTaskbar() {
+    var fromX = 0
+    var fromShift = 0
+    fun done() {
+        TaskbarUi.dragging = false
+        TaskbarUi.move(TaskbarUi.shift, save = true)
+    }
+    detectHorizontalDragGestures(
+        onDragStart = {
+            fromX = MouseInfo.getPointerInfo().location.x
+            fromShift = TaskbarUi.shift
+            TaskbarUi.dragging = true
+        },
+        onDragEnd = ::done,
+        onDragCancel = ::done,
+    ) { change, _ ->
+        change.consume()
+        TaskbarUi.move(fromShift + fromX - MouseInfo.getPointerInfo().location.x, save = false)
     }
 }
 

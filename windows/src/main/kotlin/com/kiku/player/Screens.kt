@@ -180,6 +180,14 @@ object AppUi {
     var notice by mutableStateOf<String?>(null)
     /** A way to take back what [notice] says was just done; the notice then offers Undo, and stays a little longer. */
     var undo by mutableStateOf<(() -> Unit)?>(null)
+    /** The visualizer look chosen last, which the Visual view opens on, after a restart too. */
+    var visualStyle by mutableStateOf(VisualStyle.entries.firstOrNull { it.name == Store.visualStyle } ?: VisualStyle.Vinyl); private set
+
+    fun chooseVisual(style: VisualStyle) {
+        visualStyle = style
+        Store.visualStyle = style.name
+        Store.save()
+    }
 
     /** Says what was just done, with an Undo that runs [takeBack]. */
     fun offerUndo(text: String, takeBack: () -> Unit) {

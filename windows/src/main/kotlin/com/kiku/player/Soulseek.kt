@@ -1274,7 +1274,7 @@ object Soulseek {
         runCatching { Decoder.open(file).use { it.read(FloatArray(4096)) > 0 } }.getOrDefault(false)
 
     /** Where downloaded songs go: a folder of their own in Music, which Kiku always reads. */
-    internal fun downloadsFolder() = File(Folders.music, "Kiku")
+    internal fun downloadsFolder() = Folders.downloads
 
     // ----- Sharing -----
     //

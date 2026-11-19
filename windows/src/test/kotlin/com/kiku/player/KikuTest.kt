@@ -95,6 +95,10 @@ class KikuTest {
         assertEquals(null, taskbarSpot(Area(0, 1048, 1680, 1096), Area(1303, 1048, 1680, 1096), screen, 300, 40, 8), "a taskbar hidden away")
         assertEquals(null, taskbarSpot(Area(0, 720, 1024, 768), Area(700, 720, 1024, 768), Area(0, 0, 1024, 768), 300, 40, 8), "no room beside the clock")
         assertEquals(1006, taskbarSpot(bar, null, screen, 300, 40, 8)?.y, "centred in the taskbar's height")
+        val tray = Area(1303, 1002, 1680, 1050)
+        assertEquals(995 - 600, taskbarSpot(bar, tray, screen, 300, 40, 8, shift = 600)?.x, "dragged out of the way, left of the middle too")
+        assertEquals(8, taskbarSpot(bar, tray, screen, 300, 40, 8, shift = 5_000)?.x, "but never off the taskbar's left end")
+        assertEquals(995, taskbarHome(bar, tray, 300, 8))
         // 0xFFFFFFFF instead made every move and raise fail as "invalid window handle", leaving it under the taskbar.
         assertEquals(-1L, com.sun.jna.Pointer.nativeValue(HWND_TOPMOST.pointer), "Windows' HWND_TOPMOST is -1 in all 64 bits")
     }
@@ -204,7 +208,15 @@ class KikuTest {
         Store.folders = listOf("D:\\Songs")
         Store.playlists = listOf(Playlist("p1", "Road Trip", listOf("C:\\Music\\a.mp3"), "Songs for the drive", "cover.jpg"))
         Store.toldAboutTray = true
+        Store.downloadFolder = "D:\\Downloads\\Songs"
+        Store.ownHue = 0.3f
+        Store.taskbarShift = 240
+        Store.visualStyle = "Stars"
         Store.save()
+        Store.downloadFolder = ""
+        Store.ownHue = null
+        Store.taskbarShift = 0
+        Store.visualStyle = ""
         Store.name = ""
         Store.playlists = emptyList()
         Store.toldAboutTray = false
@@ -216,6 +228,14 @@ class KikuTest {
         assertEquals(listOf("D:\\Songs"), Store.folders)
         assertEquals(listOf(Playlist("p1", "Road Trip", listOf("C:\\Music\\a.mp3"), "Songs for the drive", "cover.jpg")), Store.playlists)
         assertTrue(Store.toldAboutTray)
+        assertEquals("D:\\Downloads\\Songs", Store.downloadFolder)
+        assertEquals(0.3f, Store.ownHue)
+        assertEquals(240, Store.taskbarShift)
+        assertEquals("Stars", Store.visualStyle)
+        Store.ownHue = null
+        Store.save()
+        Store.load()
+        assertEquals(null, Store.ownHue, "no colour of one's own: the music's")
     }
 
     @Test
