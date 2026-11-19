@@ -1,5 +1,7 @@
 package com.kiku.player
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
 import androidx.media3.common.PlaybackException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -606,5 +608,32 @@ class KikuTest {
         assertEquals("This phone couldn't decode “Song”.", playProblem(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, "Song"))
         assertEquals("Couldn't reach the internet to play this song.", playProblem(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, null))
         assertEquals("Couldn't play “Song”.", playProblem(PlaybackException.ERROR_CODE_UNSPECIFIED, "Song"))
+    }
+    @Test
+    fun kikusColoursFollowTheCover() {
+        assertTrue("a grey cover gives black, white and grey", Tint.gradientOf(Color(0xFF777777), listOf(Color(0xFF777777))) === Tint.Plain)
+        val one = Tint.gradientOf(Color(0xFFC02020), listOf(Color(0xFFE03030)))
+        assertTrue("a cover of one colour still gets a gradient", one.size == 2 && one[0] != one[1])
+        val two = listOf(Color.Red, Color.Blue)
+        assertEquals(two, Tint.gradientOf(Color.Red, two))
+        for (dark in listOf(Color(0xFF0A1A60), Color(0xFF500808), Color(0xFF103010))) {
+            assertTrue("$dark lightened to read and carry black words", Tint.readable(dark).luminance() >= 0.29f)
+        }
+        val blue = Tint.readable(Color(0xFF0A1A60))
+        assertTrue("keeping its hue", blue.blue > blue.red && blue.blue > blue.green)
+        assertEquals(Color.Red, listOf(Color.Red, Color.Blue).colorAt(0f))
+        assertEquals(Color.Blue, listOf(Color.Red, Color.Blue).colorAt(1f))
+    }
+
+    @Test
+    fun songsGroupUnderTheirArtistWithoutTheGuests() {
+        assertEquals("Joji", primaryArtist("Joji feat. Clams Casino"))
+        assertEquals("Joji", primaryArtist("Joji ft. Shlohmo & D33J"))
+        assertEquals("Tyler, The Creator", primaryArtist("Tyler, The Creator"))
+        assertEquals("AC/DC", primaryArtist("AC/DC"))
+        assertEquals("Simon & Garfunkel", primaryArtist("Simon & Garfunkel"))
+        val groups = artistGroups(listOf(song("a", artist = "Joji"), song("b", artist = "joji feat. Someone"), song("c", artist = UNKNOWN_ARTIST), song("d", artist = "Bazzi")))
+        assertEquals(listOf("Bazzi", "Joji", UNKNOWN_ARTIST), groups.map { it.first })
+        assertEquals(2, groups[1].second.size)
     }
 }

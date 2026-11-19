@@ -1,5 +1,10 @@
 package com.kiku.player
 
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.animation.AnimatedVisibility
@@ -82,6 +87,12 @@ object History {
     }
 }
 
+/** A row that scrolls sideways keeps a sideways swipe to itself: it never turns the page, even at its ends. */
+internal val KeepSwipe = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = Offset(available.x, 0f)
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) = Velocity(available.x, 0f)
+}
+
 /** Goes up each time the open tab is tapped again, asking its list to go back to the top. */
 internal val LocalToTop = compositionLocalOf { 0 }
 
@@ -142,6 +153,7 @@ internal fun HomeScreen(
     val added = remember(all) { sortSongs(all, SortOrder.Newest).take(12) }
     val genres = remember(all) { genreGroups(all).filter { it.first != NO_GENRE }.take(12) }
     val list = rememberLazyListState()
+    var menuSong by remember { mutableStateOf<Song?>(null) }
     FollowToTop(list)
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
@@ -166,10 +178,10 @@ internal fun HomeScreen(
                 })
             }
             if (played.isNotEmpty()) shelf("Jump back in") {
-                items(played, key = { "p" + it.path }) { song -> SongCard(song) { actions.play(played, played.indexOf(song)) } }
+                items(played, key = { "p" + it.path }) { song -> SongCard(song, onMenu = { menuSong = song }) { actions.play(played, played.indexOf(song)) } }
             }
             if (added.isNotEmpty()) shelf("Recently added") {
-                items(added, key = { "a" + it.path }) { song -> SongCard(song) { actions.play(added, added.indexOf(song)) } }
+                items(added, key = { "a" + it.path }) { song -> SongCard(song, onMenu = { menuSong = song }) { actions.play(added, added.indexOf(song)) } }
             }
             if (UserLibrary.playlists.isNotEmpty()) shelf("Your playlists") {
                 items(UserLibrary.playlists.toList(), key = { "l" + it.id }) { playlist ->
@@ -185,6 +197,9 @@ internal fun HomeScreen(
         }
         BackToTop(list, bottomPadding)
     }
+    menuSong?.let { song ->
+        SongMenu(song, null, actions.edited, onDelete = { actions.delete(song) }, onClose = { menuSong = null }, offerUndo = actions.offerUndo)
+    }
 }
 
 /** A titled row of cards that scrolls sideways. */
@@ -192,16 +207,17 @@ private fun LazyListScope.shelf(title: String, cards: LazyListScope.() -> Unit) 
     item(key = "shelf $title", contentType = "shelf") {
         Column(Modifier.padding(top = 22.dp)) {
             Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, bottom = 10.dp))
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), content = cards)
+            LazyRow(Modifier.nestedScroll(KeepSwipe), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), content = cards)
         }
     }
 }
 
 private val CardSide = 140.dp
 
+/** A song as a cover with its name under it: a tap plays it, a long press opens its menu. */
 @Composable
-private fun SongCard(song: Song, onPlay: () -> Unit) {
-    Column(Modifier.width(CardSide).bounceClick(onPlay)) {
+private fun SongCard(song: Song, onMenu: () -> Unit, onPlay: () -> Unit) {
+    Column(Modifier.width(CardSide).bounceClick(onMenu, onPlay)) {
         ArtImage(rememberArt(song.id, 320), Modifier.size(CardSide).shadow(8.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)))
         Spacer(Modifier.height(8.dp))
         Text(song.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

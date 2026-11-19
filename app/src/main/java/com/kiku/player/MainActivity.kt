@@ -1,5 +1,8 @@
 package com.kiku.player
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.Crossfade
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -184,6 +187,7 @@ class MainActivity : ComponentActivity() {
         GenreSorter.attach(this)
         DailyMusic.attach(this)
         History.attach(this)
+        Tint.colors // made before any screen, so its state can never turn up part way through drawing one
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         controllerFuture.addListener({ player = runCatching { controllerFuture.get() }.getOrNull() }, ContextCompat.getMainExecutor(this))
         setContent { MusicApp(player) }
@@ -348,6 +352,7 @@ private fun MainScreen(player: Player?) {
 
     LaunchedEffect(ui?.isPlaying) { Spectrum.run(ui?.isPlaying == true) }
     LaunchedEffect(current?.id) { current?.let(History::played) }
+    LaunchedEffect(current?.id) { Tint.follow(context, current) } // Kiku's colours follow the song, as on Windows
     // A song listened to from Online starts here once enough of it has arrived.
     val latestPlayer by rememberUpdatedState(player)
     DisposableEffect(Unit) {
@@ -371,9 +376,11 @@ private fun MainScreen(player: Player?) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomPadding by animateDpAsState(navBottom + NavHeight + if (current != null) MiniPlayerHeight else 0.dp, label = "pageBottom")
     Box(Modifier.fillMaxSize()) {
+        // Behind what the glass blurs rather than in it: its glow moves with the beat, and the glass along the bottom
+        // would otherwise blur everything again on every frame of the music.
+        AppBackground()
         // Everything in here shows through the glass at the bottom.
         Box(Modifier.fillMaxSize().glassSource(glass)) {
-            AppBackground(artColor)
             // Each tab is its own page with its own list. Sharing one list let rows recycled from one tab draw over the other.
             HorizontalPager(pager, Modifier.fillMaxSize(), key = { Tab.entries[it].name }) { index ->
                 val page = Tab.entries[index]
@@ -440,8 +447,9 @@ private fun MainScreen(player: Player?) {
                 if (current != null && player != null && ui != null && position != null) {
                     val duration = ui.duration.takeIf { it > 0 } ?: current.durationMs
                     MiniPlayer(
-                        current, art, artColor, ui.isPlaying, glass,
+                        current, art, ui.isPlaying,
                         progress = { if (duration > 0) position.value.toFloat() / duration else 0f },
+                        onPrevious = player::seekToPrevious,
                         onToggle = player::togglePlay,
                         onNext = player::seekToNext,
                         onOpen = { showNowPlaying = true },
@@ -452,10 +460,13 @@ private fun MainScreen(player: Player?) {
                 if (picked == tab) toTop[picked.ordinal]++ else tab = picked
             }
         }
+        // The player grows up out of the mini player and sinks back into it, rather than sliding over the whole screen.
         AnimatedVisibility(
             showNowPlaying && current != null,
-            enter = slideInVertically(tween(550, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))) { it },
-            exit = slideOutVertically(tween(350, easing = FastOutLinearInEasing)) { it },
+            enter = slideInVertically(tween(420, easing = PageEasing)) { it / 3 } + fadeIn(tween(220)) +
+                scaleIn(tween(420, easing = PageEasing), initialScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 1f)),
+            exit = slideOutVertically(tween(280, easing = FastOutLinearInEasing)) { it / 3 } + fadeOut(tween(220, delayMillis = 60)) +
+                scaleOut(tween(280), targetScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 1f)),
         ) {
             if (current != null && player != null && ui != null && position != null) {
                 NowPlaying(current, art, artColor, ui, player, position, onClose = { showNowPlaying = false })
@@ -540,9 +551,17 @@ object Motion {
 
 /** The colour of what's playing washes down from the top, and swells with the bass. */
 @Composable
-private fun AppBackground(color: Color) {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to color.darken(0.35f), 0.5f to Bg)))
-    if (!Motion.calm) Canvas(Modifier.fillMaxSize()) {
+private fun AppBackground() {
+    // The song's colours (see Tint) wash down from the top, easing over as the songs change.
+    Crossfade(Tint.colors, Modifier.fillMaxSize(), animationSpec = tween(900), label = "wash") { colors ->
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.horizontalGradient(colors.map { it.darken(0.55f) }))
+            drawRect(Brush.verticalGradient(0f to Bg.copy(alpha = 0f), 0.5f to Bg))
+        }
+    }
+    val color = Tint.colors.first()
+    // In a layer of its own, so redrawing it with each beat doesn't redraw anything else.
+    if (!Motion.calm) Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         val beat = Spectrum.bass()
         if (beat > 0.02f) {
             val hub = Offset(size.width / 2, 0f)
@@ -562,7 +581,7 @@ private fun BottomNav(tab: Tab, at: Float, glass: HazeState, onSelect: (Tab) -> 
         val slot = maxWidth / Tab.entries.size
         Box(
             Modifier.offset { IntOffset((at * slot.toPx()).roundToInt(), 0) }.width(slot).fillMaxHeight()
-                .padding(6.dp).clip(RoundedCornerShape(18.dp)).background(Accent.copy(alpha = 0.16f)),
+                .padding(6.dp).clip(RoundedCornerShape(18.dp)).background(AccentBrush, alpha = 0.2f),
         )
         Row(Modifier.fillMaxSize().selectableGroup()) {
             Tab.entries.forEach { item ->

@@ -354,7 +354,7 @@ fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Flo
     }
 }
 
-private val ringBrush = Brush.sweepGradient(listOf(Accent, Color(0xFF4FC3F7), Color(0xFFB388FF), Color(0xFFFF80AB), Accent))
+private val ringBrush = Brush.sweepGradient(Tint.Rainbow + Tint.Rainbow.first())
 
 /** Stands in for missing cover art: [center] ringed by the live spectrum, bass at the top, treble at the bottom. */
 @Composable
@@ -364,7 +364,7 @@ fun SpectrumArt(
     still: Boolean = false,
     center: @Composable BoxScope.() -> Unit = { LogoMark(Modifier.fillMaxWidth(0.3f)) },
 ) {
-    Box(modifier.background(Brush.radialGradient(listOf(Color(0xFF2A2440), Bg))), contentAlignment = Alignment.Center) {
+    Box(modifier.background(Brush.radialGradient(listOf(Color(0xFF2A2A30), Bg))), contentAlignment = Alignment.Center) {
         if (!still) Canvas(Modifier.fillMaxSize()) {
             val side = size.minDimension
             val small = side < 200.dp.toPx()

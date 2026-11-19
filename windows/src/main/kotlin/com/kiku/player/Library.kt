@@ -8,7 +8,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.sun.nio.file.ExtendedWatchEventModifier
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -25,7 +30,12 @@ import java.io.File
 import java.nio.CharBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
+import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 import javax.imageio.ImageIO
@@ -93,6 +103,7 @@ object MusicLibrary {
     private val lookingUp = Mutex()
 
     fun reload() {
+        watch(folders())
         scope.launch {
             scanning.withLock { scan() }
             // Then the genres the files don't name, if the person agreed: a few seconds a song, so not under the lock.
@@ -102,6 +113,40 @@ object MusicLibrary {
                 }
             } finally {
                 lookingUp.unlock()
+            }
+        }
+    }
+
+    private var watched = emptyList<File>()
+    private var watcher: Job? = null
+    /** What changes beside music without being music: Windows' own notes, lyrics, pictures and unfinished downloads. */
+    private val notMusic = setOf("ini", "db", "txt", "lrc", "jpg", "jpeg", "png", "json", "part", "tmp", "crdownload")
+
+    /** Songs added or deleted outside Kiku, in Explorer say, come and go by themselves a moment later. */
+    private fun watch(folders: List<File>) {
+        synchronized(this) {
+            if (folders == watched) return
+            watched = folders
+            watcher?.cancel()
+            watcher = scope.launch {
+                FileSystems.getDefault().newWatchService().use { service ->
+                    // Each folder's whole tree, which Windows can watch in one go.
+                    for (folder in folders) runCatching { folder.toPath().register(service, arrayOf(ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY), ExtendedWatchEventModifier.FILE_TREE) }
+                    while (isActive) {
+                        val key = runInterruptible { service.take() }
+                        val changed = key.pollEvents().any { (it.context() as? Path)?.fileName?.toString()?.substringAfterLast('.', "")?.lowercase() !in notMusic }
+                        key.reset()
+                        if (!changed) continue
+                        delay(1_500) // a copy of many songs settles first, then one look at them all
+                        var more = service.poll()
+                        while (more != null) {
+                            more.pollEvents()
+                            more.reset()
+                            more = service.poll()
+                        }
+                        scanning.withLock { scan() }
+                    }
+                }
             }
         }
     }
@@ -171,22 +216,34 @@ object MusicLibrary {
             }
         }
         val paths = files.mapTo(HashSet()) { it.absolutePath }
-        cache.keys.retainAll(paths)
-        writeCache(cache)
-        songs = found.toList()
+        val forgot = cache.keys.retainAll(paths)
+        if (fresh.isNotEmpty() || forgot) writeCache(cache)
+        if (found != songs) songs = found.toList() // a look that found nothing new leaves the screens alone
     }
 
-    /** Moves a song to the Recycle Bin, so a mistake can still be undone from there. */
-    fun delete(song: Song): Boolean {
-        val file = File(song.path)
-        val gone = runCatching { Desktop.getDesktop().moveToTrash(file) }.getOrDefault(false) || !file.exists()
-        if (gone) {
-            Player.remove(song)
-            UserLibrary.forget(song)
-            ArtStore.forget(song)
-            songs = songs?.filterNot { it.path == song.path }
+    /**
+     * Moves a song to the Recycle Bin, so a mistake can still be undone from there, then tells [done] whether it went.
+     * The song playing is let go of first: its file stays open even while paused, and Windows won't move an open file.
+     */
+    fun delete(song: Song, done: (Boolean) -> Unit) {
+        val holding = Player.current?.path == song.path
+        if (holding) Player.remove(song)
+        scope.launch {
+            val file = File(song.path)
+            var tries = if (holding) 20 else 1 // the audio thread lets go of it within moments
+            var gone = false
+            while (!gone && tries-- > 0) {
+                gone = runCatching { Desktop.getDesktop().moveToTrash(file) }.getOrDefault(false) || !file.exists()
+                if (!gone && tries > 0) delay(100)
+            }
+            if (gone) {
+                Player.remove(song)
+                UserLibrary.forget(song)
+                ArtStore.forget(song)
+                songs = songs?.filterNot { it.path == song.path }
+            }
+            done(gone)
         }
-        return gone
     }
 }
 
@@ -195,7 +252,7 @@ object MusicLibrary {
 /** [palette] is a few of the cover's own colours, for the visualizers. */
 class Art(val image: ImageBitmap, val ambient: ImageBitmap, val color: Color, val palette: List<Color> = listOf(color))
 
-val DefaultArtColor = Color(0xFF4A3F6B)
+val DefaultArtColor = Color(0xFF4A4A52) // a grey: with nothing to go on, Kiku is black, white and grey
 
 /** Covers embedded in the files, or a cover image beside them, plus a colour from each for tinting the screens. */
 object ArtStore {

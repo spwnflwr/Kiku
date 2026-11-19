@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
@@ -595,7 +596,7 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Scrolls on a narrow screen, so no chip gets squeezed until its number breaks.
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.weight(1f).nestedScroll(KeepSwipe).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassChip("Songs", tab == ResultTab.Songs, songCount) { onTab(ResultTab.Songs) }
                     if (albumCount > 0) GlassChip("Albums", tab == ResultTab.Albums, albumCount) { onTab(ResultTab.Albums) }
                     if (losslessCount > 0) GlassChip("Lossless", tab == ResultTab.Lossless, losslessCount) { onTab(ResultTab.Lossless) }

@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -101,9 +102,13 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
+import kotlin.math.roundToInt
 
 val Bg = Color(0xFF0D0D0F) // the logo's panel colour
-val Accent = Color(0xFF1ED760)
+/** The colour of what's playing, for words, icons and buttons. See [Tint]. */
+val Accent: Color get() = Tint.accent
+/** The accent as a gradient, for what has room to show one: buttons, the open page, the chosen chip. */
+val AccentBrush: Brush get() = Tint.brush
 val Subtle = Color(0xFFA7A7AD)
 val Danger = Color(0xFFE5484D)
 /** Red for words on Kiku's dark cards, where [Danger] is too dark to read easily. */
@@ -111,6 +116,65 @@ val DangerText = Color(0xFFFF6B6B)
 val SheetBg = Color(0xFF1A1A20)
 
 fun Color.darken(f: Float) = lerp(this, Color.Black, f)
+
+/** The colour [at] (0 to 1) along a gradient through these colours. */
+fun List<Color>.colorAt(at: Float): Color {
+    if (size == 1) return first()
+    val x = at.coerceIn(0f, 1f) * (size - 1)
+    val i = x.toInt().coerceAtMost(size - 2)
+    return lerp(this[i], this[i + 1], x - i)
+}
+
+private fun Color.hsb(): FloatArray = java.awt.Color.RGBtoHSB((red * 255).roundToInt(), (green * 255).roundToInt(), (blue * 255).roundToInt(), null)
+
+/**
+ * Kiku's colours follow the song playing: its cover's own colours, a rainbow for a song with no cover (Kiku's logo
+ * stands in for it), and black, white and grey while nothing plays or the cover has no colour of its own.
+ */
+object Tint {
+    val Plain = listOf(Color(0xFFF4F4F6), Color(0xFFA4A4AD), Color(0xFF4E4E57))
+    val Rainbow = listOf(Color(0xFFFF5E7E), Color(0xFFFFA94D), Color(0xFFFFE066), Color(0xFF69DB7C), Color(0xFF4DABF7), Color(0xFFB197FC))
+
+    /** The colours gradients run through, the cover's main one first. */
+    var colors by mutableStateOf(Plain); private set
+    var accent by mutableStateOf(Plain[0]); private set
+    var brush: Brush by mutableStateOf(Brush.linearGradient(Plain.take(2))); private set
+
+    /** As each song starts. Until the new cover has loaded, the last song's colours stay, rather than flashing. */
+    suspend fun follow(song: Song?) {
+        val art = song?.let { ArtStore.load(it.path, 512) }
+        val next = if (song == null) Plain else if (art == null) Rainbow else gradientOf(art.color, art.palette)
+        colors = next
+        accent = if (art != null && next !== Plain) readable(art.color) else Plain[0]
+        brush = Brush.linearGradient(
+            when {
+                next === Rainbow -> Rainbow
+                next === Plain -> Plain.take(2)
+                else -> listOf(accent, readable(next[1]))
+            }
+        )
+    }
+
+    /** A cover's colours to run a gradient through. A cover of one colour runs into its neighbour on the colour wheel. */
+    internal fun gradientOf(color: Color, palette: List<Color>): List<Color> {
+        val (_, saturation, brightness) = color.hsb()
+        if (saturation < 0.2f || brightness < 0.12f) return Plain // no colour of its own: black, white and grey
+        if (palette.size > 1) return palette
+        val (hue, s, b) = palette.first().hsb()
+        return listOf(palette.first(), Color.hsv((hue * 360f + 25f) % 360f, s, b * 0.8f))
+    }
+
+    /** [color]'s hue, made light enough to read on Kiku's dark pages and to carry black words on it. */
+    internal fun readable(color: Color): Color {
+        val (hue, s, _) = color.hsb()
+        var saturation = s.coerceIn(0.3f, 0.75f)
+        while (true) {
+            val next = Color.hsv(hue * 360f, saturation, 1f)
+            if (next.luminance() >= 0.3f || saturation <= 0.2f) return next
+            saturation -= 0.05f // a deep blue or red only gets light enough paler
+        }
+    }
+}
 
 private val Rim = Brush.linearGradient(
     0f to Color.White.copy(alpha = 0.55f),
@@ -184,7 +248,9 @@ fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
 @Composable
 fun PillButton(label: String, icon: ImageVector, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        modifier.bounceClick(onClick).height(44.dp).clip(RoundedCornerShape(14.dp)).background(bg).padding(horizontal = 18.dp),
+        // The accent paints as its gradient: the cover's colours, or the rainbow for a song without one.
+        modifier.bounceClick(onClick).height(44.dp).clip(RoundedCornerShape(14.dp)).then(if (bg == Accent) Modifier.background(AccentBrush) else Modifier.background(bg))
+            .padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -213,7 +279,7 @@ fun GlassChip(label: String, selected: Boolean, count: Int? = null, onClick: () 
     Row(
         Modifier.bounceClick(onClick).height(36.dp)
             .liquidGlass(RoundedCornerShape(12.dp))
-            .drawBehind { drawRect(Accent.copy(alpha = on)) }
+            .drawBehind { drawRect(AccentBrush, alpha = on) }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -245,7 +311,7 @@ fun PlayPauseIcon(isPlaying: Boolean, modifier: Modifier = Modifier, tint: Color
     }
 }
 
-/** The cover, or when a song has none: a live visualizer if it's the song playing ([live]), otherwise a music note. */
+/** The cover, or when a song has none: a live visualizer if it's the song playing ([live]), otherwise Kiku's mark in the rainbow. */
 @Composable
 fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
     Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
@@ -253,10 +319,10 @@ fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
             a != null -> Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             live -> SpectrumArt(Modifier.fillMaxSize(), still = Motion.effects.beatGlow == 0f)
             else -> Box(
-                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B3552), Color(0xFF17161C)))),
+                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF2C2C33), Color(0xFF141417)))),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.fillMaxSize(0.42f))
+                LogoMark(Modifier.fillMaxWidth(0.4f), colors = Tint.Rainbow)
             }
         }
     }
@@ -370,12 +436,18 @@ fun EmptyState(message: String, icon: ImageVector) {
 }
 
 /**
- * The colour of what's playing washes down from the top, and glows from there with the beat: it swells and brightens
- * on every kick and settles between them, as strongly as Settings' beat glow says.
+ * The colours of what's playing wash down from the top, and glow from there with the beat: it swells and brightens on
+ * every kick and settles between them, as strongly as Settings' beat glow says.
  */
 @Composable
-fun AppBackground(color: Color) {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to color.darken(0.35f), 0.55f to Bg)))
+fun AppBackground() {
+    Crossfade(Tint.colors, Modifier.fillMaxSize(), animationSpec = tween(900), label = "wash") { colors ->
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.horizontalGradient(colors.map { it.darken(0.55f) }))
+            drawRect(Brush.verticalGradient(0f to Bg.copy(alpha = 0f), 0.55f to Bg))
+        }
+    }
+    val color = Tint.colors.first()
     val strength = Motion.effects.beatGlow
     if (strength > 0f) Canvas(Modifier.fillMaxSize()) {
         val beat = Spectrum.bass() // the bass line's swell

@@ -2,6 +2,14 @@
 
 package com.kiku.player
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -148,15 +156,88 @@ import java.nio.charset.CodingErrorAction
 import java.time.LocalTime
 
 val Bg = Color(0xFF0D0D0F) // the logo's panel colour
-val Accent = Color(0xFF1ED760)
+/** The colour of what's playing, for words, icons and buttons. See [Tint]. */
+val Accent: Color get() = Tint.accent
+/** The accent as a gradient, for what has room to show one: buttons, the open page, the chosen chip. */
+val AccentBrush: Brush get() = Tint.brush
 val Subtle = Color(0xFFA7A7AD)
 val Danger = Color(0xFFE5484D)
 /** Red for words on Kiku's dark cards, where [Danger] is too dark to read easily. */
 val DangerText = Color(0xFFFF6B6B)
-val DefaultArtColor = Color(0xFF4A3F6B)
+val DefaultArtColor = Color(0xFF4A4A52) // a grey: with nothing to go on, Kiku is black, white and grey
 const val UNKNOWN_ARTIST = "Unknown artist"
 
 fun Color.darken(f: Float) = lerp(this, Color.Black, f)
+
+/** The colour [at] (0 to 1) along a gradient through these colours. */
+fun List<Color>.colorAt(at: Float): Color {
+    if (size == 1) return first()
+    val x = at.coerceIn(0f, 1f) * (size - 1)
+    val i = x.toInt().coerceAtMost(size - 2)
+    return lerp(this[i], this[i + 1], x - i)
+}
+
+/** Hue (0 to 360), saturation and value (0 to 1). */
+private fun Color.hsv(): FloatArray {
+    val max = maxOf(red, green, blue)
+    val spread = max - minOf(red, green, blue)
+    val hue = when {
+        spread == 0f -> 0f
+        max == red -> 60f * ((green - blue) / spread)
+        max == green -> 60f * ((blue - red) / spread + 2f)
+        else -> 60f * ((red - green) / spread + 4f)
+    }
+    return floatArrayOf((hue + 360f) % 360f, if (max == 0f) 0f else spread / max, max)
+}
+
+/**
+ * Kiku's colours follow the song playing, as on Windows: its cover's own colours, a rainbow for a song with no cover
+ * (Kiku's logo stands in for it), and black, white and grey while nothing plays or the cover has no colour of its own.
+ */
+object Tint {
+    val Plain = listOf(Color(0xFFF4F4F6), Color(0xFFA4A4AD), Color(0xFF4E4E57))
+    val Rainbow = listOf(Color(0xFFFF5E7E), Color(0xFFFFA94D), Color(0xFFFFE066), Color(0xFF69DB7C), Color(0xFF4DABF7), Color(0xFFB197FC))
+
+    /** The colours gradients run through, the cover's main one first. */
+    var colors by mutableStateOf(Plain); private set
+    var accent by mutableStateOf(Plain[0]); private set
+    var brush: Brush by mutableStateOf(Brush.linearGradient(Plain.take(2))); private set
+
+    /** As each song starts. Until the new cover has loaded, the last song's colours stay, rather than flashing. */
+    suspend fun follow(context: Context, song: Song?) {
+        val art = song?.let { loadArt(context, it.id, 1024) } // the size the player loads, so the cover is read once
+        val next = if (song == null) Plain else if (art == null) Rainbow else gradientOf(art.color, art.palette)
+        colors = next
+        accent = if (art != null && next !== Plain) readable(art.color) else Plain[0]
+        brush = Brush.linearGradient(
+            when {
+                next === Rainbow -> Rainbow
+                next === Plain -> Plain.take(2)
+                else -> listOf(accent, readable(next[1]))
+            }
+        )
+    }
+
+    /** A cover's colours to run a gradient through. A cover of one colour runs into its neighbour on the colour wheel. */
+    internal fun gradientOf(color: Color, palette: List<Color>): List<Color> {
+        val (_, saturation, value) = color.hsv()
+        if (saturation < 0.2f || value < 0.12f) return Plain // no colour of its own: black, white and grey
+        if (palette.size > 1) return palette
+        val (hue, s, v) = palette.first().hsv()
+        return listOf(palette.first(), Color.hsv((hue + 25f) % 360f, s, v * 0.8f))
+    }
+
+    /** [color]'s hue, made light enough to read on Kiku's dark pages and to carry black words on it. */
+    internal fun readable(color: Color): Color {
+        val (hue, s, _) = color.hsv()
+        var saturation = s.coerceIn(0.3f, 0.75f)
+        while (true) {
+            val next = Color.hsv(hue, saturation, 1f)
+            if (next.luminance() >= 0.3f || saturation <= 0.2f) return next
+            saturation -= 0.05f // a deep blue or red only gets light enough paler
+        }
+    }
+}
 
 // ---------- Data ----------
 
@@ -351,7 +432,7 @@ fun rememberArt(id: Long?, sizePx: Int): Art? {
 
 // ---------- Shared bits ----------
 
-/** The cover, or when a song has none: a live visualizer if it's the song playing ([live]), otherwise a music note. */
+/** The cover, or when a song has none: a live visualizer if it's the song playing ([live]), otherwise Kiku's mark in the rainbow. */
 @Composable
 fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
     Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
@@ -359,10 +440,10 @@ fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
             a != null -> Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             live -> SpectrumArt(Modifier.fillMaxSize(), still = Motion.calm)
             else -> Box(
-                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B3552), Color(0xFF17161C)))),
+                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF2C2C33), Color(0xFF141417)))),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.fillMaxSize(0.42f))
+                LogoMark(Modifier.fillMaxWidth(0.4f), colors = Tint.Rainbow)
             }
         }
     }
@@ -386,19 +467,25 @@ fun PlayPauseIcon(isPlaying: Boolean, modifier: Modifier = Modifier, tint: Color
 
 /** Apple-style squish on press instead of a ripple. */
 @Composable
-fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
+fun Modifier.bounceClick(onClick: () -> Unit): Modifier = bounceClick(null, onClick)
+
+/** As [bounceClick], with something to do on a long press too, such as a song's menu. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.bounceClick(onLongClick: (() -> Unit)?, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.93f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = source, indication = null, onClick = onClick)
+        .combinedClickable(interactionSource = source, indication = null, onLongClick = onLongClick, onClick = onClick)
 }
 
 @Composable
 fun PillButton(label: String, icon: ImageVector, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        modifier.bounceClick(onClick).height(48.dp).clip(RoundedCornerShape(14.dp)).background(bg),
+        // The accent paints as its gradient: the cover's colours, or the rainbow for a song without one.
+        modifier.bounceClick(onClick).height(48.dp).clip(RoundedCornerShape(14.dp)).then(if (bg == Accent) Modifier.background(AccentBrush) else Modifier.background(bg)),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -427,7 +514,7 @@ fun GlassChip(label: String, selected: Boolean, count: Int? = null, onClick: () 
     Row(
         Modifier.bounceClick(onClick).semantics { this.selected = selected }.height(40.dp)
             .liquidGlass(RoundedCornerShape(14.dp))
-            .drawBehind { drawRect(Accent.copy(alpha = on)) }
+            .drawBehind { drawRect(AccentBrush, alpha = on) }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -499,7 +586,7 @@ fun SearchField(
 
 // ---------- Pages ----------
 
-private val PageEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+internal val PageEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 /** How one page hands over to the next: a quick fade, and a small slide that shows which way you went. */
 internal fun pageTransition(forward: Boolean): ContentTransform {
@@ -589,7 +676,13 @@ internal fun SongListPage(
         }
     }
     val shown = sorted.orEmpty()
-    val grouped = remember(shown, order) { order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1 }
+    // Sorted by genre or by artist, the songs come under a heading for each.
+    val heading: ((Song) -> String)? = when (order) {
+        SortOrder.Genre -> { s -> s.genre.ifEmpty { NO_GENRE } }
+        SortOrder.Artist -> { s -> primaryArtist(s.artist) }
+        else -> null
+    }
+    val grouped = remember(shown, order) { heading != null && shown.distinctBy { heading(it).lowercase() }.size > 1 }
     val list = rememberLazyListState()
     FollowToTop(list)
     Box(Modifier.fillMaxSize()) {
@@ -622,9 +715,9 @@ internal fun SongListPage(
                     // Folding shut carries everything below up with it, where a fade would let the next row slide over this one.
                     AnimatedVisibility(s.id !in actions.leaving, exit = shrinkVertically(tween(300)) + fadeOut(tween(180))) {
                     Column {
-                    if (grouped && (i == 0 || !shown[i - 1].genre.equals(s.genre, ignoreCase = true))) {
+                    if (grouped && heading != null && (i == 0 || !heading(shown[i - 1]).equals(heading(s), ignoreCase = true))) {
                         Text(
-                            s.genre.ifEmpty { NO_GENRE }, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            heading(s), fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
                         )
                     }
@@ -676,11 +769,13 @@ internal fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, o
 // A paused song's row still shows which one it is, without looking like a glitch.
 internal val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
+/** A song in a list. A long press opens its menu, as the three dots do. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -> Unit, onClick: () -> Unit) {
     val art = rememberArt(song.id, 160)
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+        Modifier.fillMaxWidth().combinedClickable(onLongClick = onMenu, onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtImage(art, Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), live = isCurrent)
@@ -701,6 +796,7 @@ private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
+        if (UserLibrary.isLiked(song)) Icon(Icons.Rounded.Favorite, "In Liked songs", Modifier.size(18.dp), tint = Accent)
         IconButton(onMenu) { Icon(Icons.Rounded.MoreVert, "More options for ${song.title}", tint = Subtle) }
     }
 }
@@ -716,39 +812,66 @@ internal fun EmptyState(message: String, icon: ImageVector = Icons.Rounded.Libra
 
 // ---------- Mini player ----------
 
+private val MiniCover = 72.dp
+private val MiniBase = Color(0xFF26262B)
+
+/**
+ * The song playing, along the bottom, in the Windows taskbar player's design: the song's colours as a gradient that
+ * runs into its cover at the right end, the song, then back, play and next. A tap anywhere else opens the player.
+ */
 @Composable
 fun MiniPlayer(
     song: Song,
     art: Art?,
-    color: Color,
     isPlaying: Boolean,
-    glass: HazeState,
     progress: () -> Float,
+    onPrevious: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
     onOpen: () -> Unit,
 ) {
+    // The cover's main colour comes last, beside the cover, so the two run together. Each eases to the next song's.
+    val colors = Tint.colors.reversed()
+    val stops = List(5) { lerp(MiniBase, colors.colorAt(it / 4f), 0.62f) }
+        .mapIndexed { i, stop -> animateColorAsState(stop, tween(450), label = "miniStop$i").value }
+    val right = stops.last()
+    // Black words where the colours under them are bright, white where they're dark, whichever reads best.
+    val ink = if (stops.take(3).map { it.luminance() }.average() > 0.18) Color(0xFF1A1A1A) else Color.White
     Box(
         Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth().height(66.dp)
-            .liquidGlass(RoundedCornerShape(22.dp), glass, tint = color.darken(0.45f).copy(alpha = 0.5f))
+            .shadow(12.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onOpen),
     ) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            ArtImage(art, Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)), live = true)
-            Spacer(Modifier.width(12.dp))
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.horizontalGradient(stops, endX = if (art != null) size.width - MiniCover.toPx() else size.width))
+            // Light along the top and shade along the bottom, so it reads as one rounded piece.
+            drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.12f), 0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.16f)))
+        }
+        if (art != null) {
+            Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(MiniCover)) {
+                Image(art.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                // From exactly the gradient's last colour, so there's no edge where the cover begins.
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to right, 0.15f to right.copy(alpha = 0.85f), 0.75f to right.copy(alpha = 0f))))
+            }
+        }
+        Row(
+            Modifier.fillMaxSize().padding(start = 14.dp, end = if (art != null) MiniCover - 20.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             SongChange(song, Modifier.weight(1f)) { shown ->
                 Column {
-                    Text(shown.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.basicMarquee())
-                    Text(shown.artist, fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shown.title, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.basicMarquee())
+                    Text(shown.artist, color = ink.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            IconButton(onToggle) { PlayPauseIcon(isPlaying, Modifier.size(30.dp)) }
-            IconButton(onNext) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(28.dp)) }
+            IconButton(onPrevious) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(26.dp), tint = ink) }
+            IconButton(onToggle) { PlayPauseIcon(isPlaying, Modifier.size(30.dp), tint = ink) }
+            IconButton(onNext) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(26.dp), tint = ink) }
         }
         Box(
-            Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 18.dp, bottom = 2.dp).fillMaxWidth().height(2.dp)
-                .clip(CircleShape).background(Color.White.copy(alpha = 0.2f))
-                .drawBehind { drawRect(Color.White, size = size.copy(width = size.width * progress().coerceIn(0f, 1f))) },
+            Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 14.dp, bottom = 3.dp).fillMaxWidth().height(2.dp)
+                .clip(CircleShape).background(ink.copy(alpha = 0.22f))
+                .drawBehind { drawRect(ink, size = size.copy(width = size.width * progress().coerceIn(0f, 1f))) },
         )
     }
 }

@@ -57,4 +57,40 @@ class LibraryCheck {
         }
         Player.toggle()
     }
+
+    /**
+     * Songs deleted or added outside Kiku come and go by themselves, and the song playing lets go of its file so it can
+     * be deleted. Needs KIKU_WATCH, a folder of silent test songs, copied to a scratch folder first, so nothing of the
+     * person's is touched. Run it on its own: the folders are fixed by whichever test reads them first.
+     */
+    @Test
+    fun changesOutsideKikuShowUpAndThePlayingSongLetsGo() {
+        val source = System.getenv("KIKU_WATCH")?.let(::File) ?: return
+        val sandbox = File(System.getProperty("java.io.tmpdir"), "kiku-watch-check").apply { deleteRecursively(); mkdirs() }
+        val music = File(sandbox, "music").apply { mkdirs() }
+        source.listFiles { f -> f.extension.lowercase() in AUDIO_EXTENSIONS }!!.forEach { it.copyTo(File(music, it.name)) }
+        System.setProperty("kiku.data", File(sandbox, "data").path)
+        System.setProperty("kiku.documents", File(sandbox, "documents").path)
+        System.setProperty("kiku.music", music.path)
+        fun waitFor(what: String, check: () -> Boolean) {
+            val started = System.currentTimeMillis()
+            while (!check() && System.currentTimeMillis() - started < 10_000) Thread.sleep(100)
+            println("WATCH $what: ${check()} after ${System.currentTimeMillis() - started} ms")
+            kotlin.test.assertTrue(check(), what)
+        }
+        MusicLibrary.reload()
+        waitFor("the library loads") { (MusicLibrary.songs?.size ?: 0) >= 3 }
+        val gone = MusicLibrary.songs!!.first()
+        check(File(gone.path).delete())
+        waitFor("a song deleted outside Kiku leaves the library") { MusicLibrary.songs!!.none { it.path == gone.path } }
+        File(source, File(gone.path).name).copyTo(File(music, "Back again.mp3"))
+        waitFor("a song added outside Kiku joins it") { MusicLibrary.songs!!.any { File(it.path).name == "Back again.mp3" } }
+        val playing = MusicLibrary.songs!!.first()
+        Player.play(listOf(playing), 0)
+        Thread.sleep(800)
+        Player.toggle() // paused, which still holds the file open
+        kotlin.test.assertFalse(File(playing.path).delete(), "Windows won't delete a song that's open")
+        Player.remove(playing)
+        waitFor("once Kiku lets go of it, it can be deleted") { File(playing.path).delete() || !File(playing.path).exists() }
+    }
 }

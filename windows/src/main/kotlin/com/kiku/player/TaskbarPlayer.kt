@@ -99,12 +99,13 @@ object TaskbarUi {
 /** A point on the colour wheel, as bright as a cover's colours are made for Kiku. */
 internal fun hueColor(hue: Float) = Color.hsv(hue.coerceIn(0f, 1f) * 360f % 360f, 0.7f, 0.9f)
 
-/** The two colours of the taskbar player's gradient, left and right, laid over the box's own [base] colour. */
-internal fun pillColors(look: TaskbarLook, palette: List<Color>, base: Color): List<Color> {
-    val picked = if (look.own) look.hues.map(::hueColor) else palette
-    val left = picked.first()
-    val right = picked.getOrElse(1) { lerp(left, Color.Black, 0.4f) } // a cover of one colour fades into a darker shade of it
-    return listOf(left, right).map { lerp(base, it, look.strength) }
+/** How many colours the taskbar player's gradient eases between as the songs change. */
+private const val PILL_STOPS = 6
+
+/** The taskbar player's gradient, left to right: the song's colours, or the person's own, over the box's [base] colour. */
+internal fun pillColors(look: TaskbarLook, colors: List<Color>, base: Color): List<Color> {
+    val picked = if (look.own) look.hues.map(::hueColor) else colors
+    return List(PILL_STOPS) { lerp(base, picked.colorAt(it / (PILL_STOPS - 1f)), look.strength) }
 }
 
 /** A rectangle in the screen's real pixels, as Windows reports its own windows. */
@@ -256,7 +257,7 @@ fun TaskbarPlayerWindow() {
 private val CoverWidth = 76.dp
 
 /**
- * What sits in the taskbar: the song, then back, play and next, on a gradient of the album's colours (or the person's
+ * What sits in the taskbar: the song, then back, play and next, on a gradient of the song's colours (or the person's
  * own, or none) that runs into the album's cover at the right end, as Settings has it. With the beat on, a light in
  * the album's colour drifts along it and swells on every beat, and the cover leans in. Its window is solid, and Windows
  * rounds its corners.
@@ -267,13 +268,13 @@ internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
     val art = rememberArt(song, 160)
     val look = TaskbarUi.look
     val base = if (light) Color(0xFFF8F8F8) else Color(0xFF313131) // Windows 11's search box, on a light or dark taskbar
-    val palette = art?.palette ?: listOf(DefaultArtColor)
-    val colors = pillColors(look, palette, base)
-    val left by animateColorAsState(colors[0], tween(450), label = "pillLeft") // with the next song's cover
-    val right by animateColorAsState(colors[1], tween(450), label = "pillRight")
-    val shine by animateColorAsState(if (look.own) hueColor(look.hues[1]) else palette.getOrElse(1) { palette[0] }, tween(450), label = "pillShine")
-    // Black words where the colours are bright, white where they're dark, whichever reads best.
-    val ink = if ((colors[0].luminance() + colors[1].luminance()) / 2 > 0.18f) Color(0xFF1A1A1A) else Color.White
+    // The song's colours (the cover's, the rainbow without one, or greys), easing across as the next song starts. The
+    // cover's main colour comes last, beside the cover, so the two run together without a seam.
+    val stops = pillColors(look, Tint.colors.reversed(), base).mapIndexed { i, stop -> animateColorAsState(stop, tween(450), label = "pillStop$i").value }
+    val right = stops.last()
+    val shine by animateColorAsState(if (look.own) hueColor(look.hues[1]) else Tint.colors.getOrElse(1) { Tint.colors[0] }, tween(450), label = "pillShine")
+    // Black words where the colours under them are bright, white where they're dark, whichever reads best.
+    val ink = if (stops.take(4).map { it.luminance() }.average() > 0.18) Color(0xFF1A1A1A) else Color.White
     val beats = Motion.effects.taskbarBeat && look.strength > 0f
     val cover = if (look.cover) art else null
     val hover = remember { MutableInteractionSource() }
@@ -281,7 +282,9 @@ internal fun TaskbarPill(light: Boolean, onOpenPanel: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
             // The gradient ends where the cover begins, so the cover can fade in from exactly that colour.
-            drawRect(Brush.horizontalGradient(listOf(left, right), endX = if (cover != null) size.width - CoverWidth.toPx() else size.width))
+            drawRect(Brush.horizontalGradient(stops, endX = if (cover != null) size.width - CoverWidth.toPx() else size.width))
+            // Light along the top and shade along the bottom, so it reads as one rounded piece rather than a flat strip.
+            drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.14f * look.strength), 0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.16f * look.strength)))
         }
         if (cover != null) {
             // The middle of the cover, under a fade from the gradient's last colour, so the colours run into it. An

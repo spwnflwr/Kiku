@@ -96,13 +96,16 @@ fun main() {
     // FFmpeg's DLLs unpack here on first use, instead of into a folder in the person's home.
     System.setProperty("org.bytedeco.javacpp.cachedir", File(System.getenv("LOCALAPPDATA") ?: Folders.data.path, "Kiku/native").path)
     if (!OneKiku.claim()) return // Kiku is already running, maybe in the tray: that one comes back instead
+    // What goes wrong out of sight, on any thread or in any window, is written down beside the settings to be found later.
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        runCatching {
+            val log = File(Folders.data, "errors.txt")
+            if (log.length() < 1 shl 20) log.appendText("Kiku ${System.getProperty("jpackage.app-version").orEmpty()} at ${java.time.LocalDateTime.now()}, ${thread.name}:\n${error.stackTraceToString()}\n")
+        }
+    }
     chooseDrawing()
     watchForFreezes()
-    // Made here, before any screen: made later by the audio thread, its state could turn up in the middle of drawing a
-    // screen and stop it with "Reading a state that was created after the snapshot was taken".
-    Spectrum.reset()
-    Motion.calm // the same for its state
-    History.recent // and the play history's, which the audio thread adds to
+    makeScreenState()
     // A file locked by a backup tool reads as no playlists at all, which mustn't cost every playlist its picture.
     if (Store.readable) Covers.prune(Store.playlists.mapTo(HashSet()) { it.cover })
     Soulseek.attach() // with sharing on, it signs in straight away so people can reach what's shared
@@ -132,6 +135,7 @@ fun main() {
         }
         SideEffect { AppUi.toTaskbar = ::toTaskbar }
         LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) } // here, not in a window: the taskbar player moves while the window's hidden
+        LaunchedEffect(Player.current?.path) { Tint.follow(Player.current) } // the same: its colours change with the song
         TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
         TaskbarPlayerWindow()
         Window(
@@ -172,6 +176,28 @@ fun main() {
             KikuApp()
         }
     }
+}
+
+/**
+ * Makes every object holding screen state, before any window or thread. Made later, by the audio thread (the
+ * equalizer, the play history), a library scan (genres), a cover loading (free music) or whichever window drew first
+ * (the colours), its state could turn up in the middle of drawing a screen and stop it with "Reading a state that was
+ * created after the snapshot was taken": the screen stopped changing as a song started. Reading one value makes each.
+ */
+internal fun makeScreenState() {
+    Spectrum.reset()
+    Motion.calm
+    History.recent
+    Player.current
+    Eq.levels
+    Tint.colors
+    AppUi.page
+    TaskbarUi.look
+    TrayUi.panelAt
+    MusicLibrary.songs
+    UserLibrary.playlists
+    GenreFinder.allowed
+    FreeMusic.songs
 }
 
 /**

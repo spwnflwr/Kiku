@@ -2,6 +2,14 @@
 
 package com.kiku.player
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
 import android.database.ContentObserver
 import android.media.AudioManager
 import android.os.Handler
@@ -151,10 +159,28 @@ fun NowPlaying(
     var showSound by rememberSaveable { mutableStateOf(false) }
     val duration = ui.duration.takeIf { it > 0 } ?: song.durationMs
 
-    val glass = remember { HazeState() }
-    Box(Modifier.fillMaxSize().pointerInput(Unit) {}) { // swallow touches so they don't reach the library underneath
+    // No live blur behind the glass here: what's behind it is the cover already blurred, and blurring that again as it
+    // turned cost every frame of the music.
+    val glass: HazeState? = null
+    // A swipe down takes the player away, following the finger; let go before it's gone far and it settles back.
+    var pulled by remember { mutableFloatStateOf(0f) }
+    val away = with(LocalDensity.current) { 140.dp.toPx() }
+    Box(
+        Modifier.fillMaxSize()
+            .offset { IntOffset(0, pulled.roundToInt()) }
+            .draggable(
+                rememberDraggableState { pulled = (pulled + it).coerceAtLeast(0f) },
+                Orientation.Vertical,
+                enabled = !showSound,
+                onDragStopped = { velocity ->
+                    if (pulled > away || velocity > 2_000f) onClose()
+                    else animate(pulled, 0f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f)) { value, _ -> pulled = value }
+                },
+            )
+            .pointerInput(Unit) {}, // swallow touches so they don't reach the library underneath
+    ) {
         Box(
-            Modifier.fillMaxSize().glassSource(glass)
+            Modifier.fillMaxSize()
                 .background(Brush.verticalGradient(listOf(color.darken(0.15f), color.darken(0.6f), Bg))),
         ) {
             AmbientArt(art)
@@ -258,7 +284,7 @@ fun NowPlaying(
 }
 
 @Composable
-private fun LikeButton(song: Song, glass: HazeState) {
+private fun LikeButton(song: Song, glass: HazeState?) {
     val liked = UserLibrary.isLiked(song)
     val pop by animateFloatAsState(if (liked) 1f else 0.82f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
     Box(
@@ -275,7 +301,7 @@ private fun LikeButton(song: Song, glass: HazeState) {
 }
 
 @Composable
-private fun ModePill(label: String, icon: ImageVector, selected: Boolean, glass: HazeState, modifier: Modifier, onClick: () -> Unit) {
+private fun ModePill(label: String, icon: ImageVector, selected: Boolean, glass: HazeState?, modifier: Modifier, onClick: () -> Unit) {
     if (selected) PillButton(label, icon, Color.White, Color.Black, modifier, onClick) else GlassPill(label, icon, modifier, glass, onClick)
 }
 
@@ -577,7 +603,7 @@ private fun SeekBar(position: State<Long>, duration: Long, onSeek: (Long) -> Uni
 
 /** The transport controls, floating in one glass capsule. */
 @Composable
-private fun Controls(ui: PlayerUi, player: Player, glass: HazeState) {
+private fun Controls(ui: PlayerUi, player: Player, glass: HazeState?) {
     Row(
         Modifier.fillMaxWidth().height(88.dp).liquidGlass(RoundedCornerShape(44.dp), glass).padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

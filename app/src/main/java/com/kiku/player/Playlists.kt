@@ -159,6 +159,17 @@ internal fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
         .map { it.first().genre.ifEmpty { NO_GENRE } to it }
         .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == NO_GENRE }.thenBy(collator) { it.first })
 
+private val GUESTS = Regex("""\s+\(?(?:feat\.?|ft\.?|featuring)\s+.*""", RegexOption.IGNORE_CASE)
+
+/** The artist a song is filed under: the one named first, without guests ("Joji feat. Clams Casino" is Joji's). */
+internal fun primaryArtist(artist: String): String = artist.replace(GUESTS, "").trim().ifEmpty { artist }
+
+/** Each artist and their songs, whatever the capitalisation, with the songs nobody named last. */
+internal fun artistGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
+    songs.groupBy { primaryArtist(it.artist).lowercase() }.values
+        .map { primaryArtist(it.first().artist) to it }
+        .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == UNKNOWN_ARTIST }.thenBy(collator) { it.first })
+
 // ---------- What the person has organised ----------
 
 /** [cover] names a picture the person chose, kept by [Covers]; empty means the songs' own art makes the cover. */
@@ -398,6 +409,7 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
     AnimatedContent(open, transitionSpec = { pageTransition(forward = targetState != null) }, label = "playlistPage") { page ->
         val playlist = UserLibrary.playlists.firstOrNull { "p:" + it.id == page }
         val genre = page?.takeIf { it.startsWith("g:") }?.drop(2)
+        val artist = page?.takeIf { it.startsWith("a:") }?.drop(2)
         when {
             page == null -> PlaylistsOverview(all, overview, bottomPadding, onPlay = { actions.play(sortSongs(it, UserLibrary.sortOrder), 0) }) { open = it }
             playlist != null -> {
@@ -412,6 +424,12 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
                     item(contentType = "header") { CollectionHeader(genre, inGenre, onBack = { open = null }) }
                 }
             }
+            artist != null -> {
+                val byArtist = remember(all, artist) { all.filter { primaryArtist(it.artist).equals(artist, ignoreCase = true) } }
+                SongListPage(byArtist, songs == null, "No songs left by this artist.", null, currentId, bottomPadding, actions) {
+                    item(contentType = "header") { CollectionHeader(artist, byArtist, onBack = { open = null }) }
+                }
+            }
         }
     }
 }
@@ -419,6 +437,7 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
 @Composable
 private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPadding: Dp, onPlay: (List<Song>) -> Unit, onOpen: (String) -> Unit) {
     val genres = remember(all) { genreGroups(all) }
+    val artists = remember(all) { artistGroups(all) }
     FollowToTop(state)
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
@@ -455,6 +474,17 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
         } else {
             item(contentType = "action") {
                 ActionRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online") { GenreSorter.answer(true) }
+            }
+        }
+        if (artists.isNotEmpty()) {
+            item(contentType = "section") {
+                Text("By artist", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp))
+            }
+            items(artists.chunked(2), key = { "a:" + it.first().first }, contentType = { "cards" }) { pair ->
+                CardRow(Modifier.animateItem(fadeOutSpec = null)) {
+                    pair.forEach { (artist, songs) -> CollectionCard(artist, songs, Modifier.weight(1f), onPlay = onPlay) { onOpen("a:$artist") } }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
         }
     }

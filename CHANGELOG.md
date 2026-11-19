@@ -2,6 +2,29 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.3 (19 November 2026)
+
+**Android**
+
+- Kiku takes its colours from the song playing, as on Windows, instead of green: the cover's own colours for buttons, the open page and the glow behind the pages. A song with no cover plays in a rainbow, with Kiku's logo in rainbow colours where its cover would be, and with nothing playing Kiku is black, white and grey.
+- The mini player is redrawn like the Windows taskbar player: the song's colours as a gradient running into its cover at the right end, with back, play and next.
+- Swipe the player down to put it away. It now grows up out of the mini player and sinks back into it, faster than before.
+- A long press on a song, in a list or on Home, opens its menu, with Like at the top. Liked songs show a heart in the lists.
+- Swiping along a row on Home, like Jump back in, or the chips on Online, scrolls the row instead of turning the page.
+- By artist on the Playlists page, with a page for each artist. Sorting the library by artist puts the songs under each artist's name, as sorting by genre does, and a song "feat." someone is filed under the main artist.
+- Lighter on the processor and battery: the glow behind the pages no longer makes the glass along the bottom blur the whole screen again on every beat, the player no longer blurs live behind its buttons, and the song's position stops updating while Kiku is out of sight.
+
+**Windows**
+
+- Fixed a card on a Home shelf being cut off along its edge as the pointer rested on it, and when it was clicked.
+- Everything that holds what the screens show is now made as Kiku opens, as the play history already was, so a song starting can't catch any of it half made. Made later, by the sound or another window, it could leave part of the screen on the last song's colours after a click.
+- When something goes wrong out of sight, Kiku now writes it down in errors.txt beside its settings (in %APPDATA%\Kiku), so it can be tracked down.
+- Kiku takes its colours from the song playing instead of green: the cover's own colours for buttons, the open page, the glow behind the pages, the music bar and the taskbar player. A song with no cover plays in a rainbow, and shows Kiku's logo in rainbow colours where its cover would be. With nothing playing, or a cover with no colour of its own, Kiku is black, white and grey.
+- A new Home page: the songs you played lately as a grid of tiles under the greeting, then shelves of cards sized so whole ones fill the width, with arrows to page through the rest (Shift with the mouse wheel, or a touchpad, scrolls them too). An album shows once rather than the same cover again and again.
+- The taskbar player's gradient runs through all of the song's colours, the cover's main colour last so it flows into the cover, with light along its top so it reads as one rounded piece.
+- Songs deleted or added in File Explorer, or by any other program, leave or join Kiku's library by themselves within a couple of seconds.
+- Fixed "Couldn't delete this song" for the song playing, paused or not: Kiku now moves on to the next song and lets go of the file first.
+
 ## 1.8.1 (19 November 2026)
 
 **Android and iPhone**

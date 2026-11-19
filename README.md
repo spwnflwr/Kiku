@@ -16,7 +16,7 @@
 
 ## Features
 
-- **Your music, your device.** Plays local audio files, with background playback and lock-screen controls. A song's menu deletes it from the device: Kiku asks first, with the song's cover in view.
+- **Your music, your device.** Plays local audio files, with background playback and lock-screen controls. A song's menu (its three dots, or a long press on it) likes it, adds it to a playlist or deletes it from the device: Kiku asks first, with the song's cover in view.
 - **A Home page, and pages you swipe between.** Kiku opens on a greeting, Music of the Day and shelves of what you played lately, what's new, your playlists and your genres. Swipe sideways between Home, Library, Playlists and Online. Once a long list is scrolled down, a button takes it back to the top, and so does tapping its page in the bar again.
 - **Undo.** Taking a song out of a playlist, or deleting a playlist, offers an Undo for a few seconds that puts it back where it was.
 - **Sort and organise.** Sort by title, artist, album, genre or download date, and new songs slot into place by themselves. Kiku offers to arrange your music into genres, reading each file's tags and looking up the rest online. Fix a song's title, artist, album or genre (Kiku keeps your edits; the music file isn't changed).
@@ -25,6 +25,7 @@
 - **A visualizer driven by the actual audio.** No microphone permission needed. The player's Visual view has six looks in the colours of the song's cover (Vinyl, Orb, Halo, Stars, Bars and Waves), cover art pulses with the bass, and songs without cover art get an animated visualizer in its place.
 - **Lossless.** Plays FLAC, WAV and Apple Lossless, marks FLAC and WAV with a badge, and can filter downloads to lossless copies.
 - **Plays nearly anything.** MP3, AAC, FLAC, Apple Lossless, Ogg, Opus, WAV, AMR and Dolby (AC3 and E-AC3), using FFmpeg's decoders where a phone has none of its own. Files nothing in Kiku can open, like WMA and AIFF, stay out of the library, which says how many it left out. A song that still won't play says why.
+- **Colours from the music.** Kiku wears the colours of the song playing, taken from its cover: a rainbow for a song without one, and black, white and grey when nothing plays. The mini player along the bottom runs the song's colours into its cover; swipe the full player down to put it away.
 - **Liquid glass.** Glass surfaces with a bright rim and sheen throughout, with real background blur on Android 12 and newer.
 - **Equalizer.** Band sliders and presets, over a live view of the music's spectrum.
 - **Volume in the player.** A volume slider under the controls, which the volume buttons move too.
@@ -57,6 +58,7 @@ The iPhone version lives in [`ios/`](ios) and is built natively in SwiftUI, with
 The Windows version lives in [`windows/`](windows), built with Compose for Desktop in the same design as the Android app. It has your library, playlists and Liked songs, lyrics, the visualizers, the equalizer and loudness boost, and the Online page.
 
 - **A Home page.** Kiku opens on what you played lately, what's new, your playlists and your genres.
+- **Colours from the music.** Kiku wears the colours of the song playing, taken from its cover: a rainbow for a song without one, and black, white and grey when nothing plays. Songs deleted or added in File Explorer leave or join the library by themselves.
 - **It keeps playing when you close it.** Closing the window leaves Kiku playing in the tray by the clock (Windows may tuck the icon under the arrow of hidden icons).
 - **A player in the taskbar.** While music plays, a small player shaped like Windows 11's search box sits just left of the clock, with the song, back, play and next, on a gradient of the album's colours that runs into its cover at the right end, flaring with every kick drum. Settings sets how strong the colours are, swaps them for two of your own, and turns the cover or the beat off. Clicking the song opens the tray panel. It follows Windows' light or dark taskbar, steps aside for full-screen games and films, and hides when the taskbar is down the side of the screen or hidden. The taskbar button in the player bar swaps the window for it.
 - **The tray panel.** Clicking Kiku's tray icon, with either button, opens a panel with the song, its controls and the volume, tinted by the cover, with Open Kiku and Quit underneath. A click anywhere outside the panel, or Escape, closes it. Opening Kiku again from the Start menu brings back the one that's running, rather than starting a second. Settings turns off the taskbar player (Taskbar player), or makes closing quit Kiku (General).

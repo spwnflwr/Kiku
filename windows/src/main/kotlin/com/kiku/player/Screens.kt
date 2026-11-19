@@ -249,7 +249,7 @@ fun MainScreen(name: String, onRename: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().glassSource(glass)) {
-            AppBackground(artColor)
+            AppBackground()
             Row(Modifier.fillMaxSize()) {
                 Sidebar(Modifier.padding(start = 12.dp, top = 12.dp, bottom = bottom))
                 AnimatedContent(AppUi.page, Modifier.weight(1f).fillMaxHeight(), transitionSpec = { pageTransition(forward = true) }, label = "page") { page ->
@@ -344,7 +344,7 @@ private fun NavItem(icon: ImageVector, label: String, selected: Boolean, small: 
     val hovered by hover.collectIsHoveredAsState()
     Row(
         Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Accent.copy(alpha = 0.16f) else if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+            .then(if (selected) Modifier.background(AccentBrush, alpha = 0.2f) else Modifier.background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent))
             .hoverable(hover).pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = if (small) 8.dp else 10.dp),
@@ -468,7 +468,7 @@ private fun CollectionCard(card: Card, modifier: Modifier) {
 private fun CardPlayButton(card: Card, modifier: Modifier) {
     val playing = Player.isPlaying && Player.from == card.name
     Box(
-        modifier.size(44.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(Accent)
+        modifier.size(44.dp).shadow(10.dp, CircleShape).clip(CircleShape).background(AccentBrush)
             .bounceClick { if (playing) Player.toggle() else Player.play(sortSongs(card.songs, UserLibrary.sortOrder), 0, from = card.name) }
             .semantics { contentDescription = if (playing) "Pause ${card.name}" else "Play ${card.name}" },
         contentAlignment = Alignment.Center,
@@ -842,7 +842,7 @@ private fun DeleteDialog(song: Song) {
                 GlassPill("Keep it", Icons.Rounded.RemoveCircleOutline, Modifier.weight(1f)) { AppUi.songToDelete = null }
                 PillButton("Delete", Icons.Rounded.Delete, Danger, Color.White, Modifier.weight(1f)) {
                     AppUi.songToDelete = null
-                    AppUi.notice = if (MusicLibrary.delete(song)) "Moved “${song.title}” to the Recycle Bin" else "Couldn't delete this song"
+                    MusicLibrary.delete(song) { gone -> AppUi.notice = if (gone) "Moved “${song.title}” to the Recycle Bin" else "Couldn't delete this song" }
                 }
             }
         }
@@ -864,7 +864,7 @@ private fun AddToPlaylistDialog(song: Song) {
             SheetHeader("ADD TO PLAYLIST", song.title, song.artist, ::close) { ArtImage(art, Modifier.fillMaxSize()) }
             SheetRow("Make a new playlist with this song", onClick = { creating = true }) {
                 Box(
-                    Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(Accent, Color(0xFF0E9F6E)))),
+                    Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(AccentBrush),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.Add, null, Modifier.size(28.dp), tint = Color.Black) }
                 Spacer(Modifier.width(14.dp))

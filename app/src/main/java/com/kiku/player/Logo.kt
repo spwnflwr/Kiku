@@ -64,9 +64,12 @@ private val BARS = listOf(
     Bar(752f, 387f, 752f, 637f),
 )
 
-/** The Kiku mark. [progress] < 1 draws each bar only part of the way, so the mark forms from the centre out. */
+/**
+ * The Kiku mark. [progress] < 1 draws each bar only part of the way, so the mark forms from the centre out. Given
+ * [colors], the bars take them left to right instead of [color].
+ */
 @Composable
-fun LogoMark(modifier: Modifier = Modifier, progress: Float = 1f, color: Color = Color.White) {
+fun LogoMark(modifier: Modifier = Modifier, progress: Float = 1f, color: Color = Color.White, colors: List<Color>? = null) {
     Canvas(modifier.aspectRatio(MARK_WIDTH / MARK_HEIGHT)) {
         val k = size.width / MARK_WIDTH
         withTransform({ scale(k, k, pivot = Offset.Zero); translate(-LEFT, -TOP) }) {
@@ -74,7 +77,7 @@ fun LogoMark(modifier: Modifier = Modifier, progress: Float = 1f, color: Color =
                 val drawn = bar.drawn(progress)
                 if (drawn > 0f) {
                     drawLine(
-                        color,
+                        colors?.colorAt(((bar.x0 + bar.x1) / 2 - LEFT) / MARK_WIDTH) ?: color,
                         start = Offset(bar.x(bar.x0, drawn), bar.y(bar.y0, drawn)),
                         end = Offset(bar.x(bar.x1, drawn), bar.y(bar.y1, drawn)),
                         strokeWidth = BAR_WIDTH,

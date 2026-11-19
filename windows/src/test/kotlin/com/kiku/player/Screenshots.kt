@@ -51,6 +51,16 @@ class Screenshots {
         val road = UserLibrary.create("Road Trip", songs.map { it.path }, "Windows down, volume up: songs for the long drive home.", Covers.import(sunset)!!)
         UserLibrary.toggleLiked(songs.first { it.title == "Blinding Lights" })
 
+        // Home in each of Kiku's colours: greys with nothing playing, a cover's own, and the rainbow of a song without one.
+        songs.reversed().forEach(History::played)
+        val coverless = songs.first { runBlocking { ArtStore.load(it.path, 512) } == null }
+        shot(out, "03a-home-plain") { MainScreen("Tester") {} }
+        runBlocking { Tint.follow(songs.first { it.title == "Blinding Lights" }) }
+        shot(out, "03b-home-album") { MainScreen("Tester") {} }
+        runBlocking { Tint.follow(coverless) }
+        shot(out, "03c-home-rainbow") { MainScreen("Tester") {} }
+        runBlocking { Tint.follow(null) }
+
         shot(out, "01-terms") { TermsScreen {} }
         shot(out, "02-name") { NameScreen {} }
         shot(out, "03-library") { MainScreen("Tester") {} }
@@ -103,6 +113,7 @@ class Screenshots {
         Player.play(listOf(song), 0) // the test songs are silent
         Thread.sleep(400)
         Player.toggle()
+        runBlocking { Tint.follow(song) } // what the app does as each song starts
         shot(out, "12-tray-playing", width = px(TrayPanelWidth), height = px(trayPanelHeight(true))) {
             TrayPanel({}, {})
         }
@@ -127,8 +138,14 @@ class Screenshots {
         Player.play(listOf(songs.first { it.title == "Levitating" }), 0) // a cover of many colours
         Thread.sleep(400)
         Player.toggle()
+        runBlocking { Tint.follow(Player.current) }
         TaskbarUi.restyle(TaskbarLook(), save = false)
         for (light in listOf(false, true)) taskbar("album-many", light)
+        Player.play(listOf(coverless), 0)
+        Thread.sleep(400)
+        Player.toggle()
+        runBlocking { Tint.follow(coverless) }
+        for (light in listOf(false, true)) taskbar("rainbow", light)
         TaskbarUi.restyle(TaskbarLook(own = true), save = false) // so Settings shows the colour rows too
         for (page in SettingsPage.entries) {
             if (page == SettingsPage.Sharing) continue // only with an account signed in

@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.KeyEvent
 import org.junit.Test
 import java.io.File
@@ -21,6 +22,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class KikuTest {
@@ -125,12 +127,30 @@ class KikuTest {
     fun theTaskbarPlayerTakesTheAlbumsColoursOrYours() {
         val base = Color(0xFF313131)
         val album = listOf(Color.Red, Color.Blue, Color.Green)
-        assertEquals(listOf(base, base), pillColors(TaskbarLook(strength = 0f), album, base), "none: just the taskbar's grey")
-        assertEquals(listOf(Color.Red, Color.Blue), pillColors(TaskbarLook(strength = 1f), album, base), "the cover's first two colours")
-        assertEquals(listOf(hueColor(0.1f), hueColor(0.4f)), pillColors(TaskbarLook(1f, own = true, hues = listOf(0.1f, 0.4f)), album, base))
-        val (left, right) = pillColors(TaskbarLook(strength = 1f), listOf(Color.Red), base)
-        assertTrue(left == Color.Red && right.red < left.red, "a cover of one colour fades into a darker shade of it")
+        assertTrue(pillColors(TaskbarLook(strength = 0f), album, base).all { it == base }, "none: just the taskbar's grey")
+        val full = pillColors(TaskbarLook(strength = 1f), album, base)
+        assertTrue(full.first() == Color.Red && full.last() == Color.Green, "from the song's first colour to its last")
+        assertTrue(full.subList(2, 4).all { it.blue > it.red && it.blue > it.green }, "through the one in the middle")
+        val own = pillColors(TaskbarLook(1f, own = true, hues = listOf(0.1f, 0.4f)), album, base)
+        assertTrue(own.first() == hueColor(0.1f) && own.last() == hueColor(0.4f), "or the person's own two")
         assertEquals(hueColor(0f), hueColor(1f), "the wheel comes round to red again")
+    }
+
+    @Test
+    fun kikusColoursFollowTheCover() {
+        assertSame(Tint.Plain, Tint.gradientOf(Color(0xFF777777), listOf(Color(0xFF777777))), "a grey cover gives black, white and grey")
+        val one = Tint.gradientOf(Color(0xFFC02020), listOf(Color(0xFFE03030)))
+        assertTrue(one.size == 2 && one[0] != one[1], "a cover of one colour still gets a gradient")
+        val two = listOf(Color.Red, Color.Blue)
+        assertEquals(two, Tint.gradientOf(Color.Red, two), "a colourful cover keeps its own colours")
+        for (dark in listOf(Color(0xFF0A1A60), Color(0xFF500808), Color(0xFF103010))) {
+            val accent = Tint.readable(dark)
+            assertTrue(accent.luminance() >= 0.29f, "$dark is lightened enough to read on the dark pages and carry black words")
+        }
+        val blue = Tint.readable(Color(0xFF0A1A60))
+        assertTrue(blue.blue > blue.red && blue.blue > blue.green, "keeping its hue")
+        assertEquals(Color.Red, listOf(Color.Red, Color.Blue).colorAt(0f))
+        assertEquals(Color.Blue, listOf(Color.Red, Color.Blue).colorAt(1f))
     }
 
     @Test
@@ -196,6 +216,30 @@ class KikuTest {
         assertEquals(listOf("D:\\Songs"), Store.folders)
         assertEquals(listOf(Playlist("p1", "Road Trip", listOf("C:\\Music\\a.mp3"), "Songs for the drive", "cover.jpg")), Store.playlists)
         assertTrue(Store.toldAboutTray)
+    }
+
+    @Test
+    fun everyObjectHoldingScreenStateIsMadeBeforeAnyWindow() {
+        val sources = File("src/main/kotlin/com/kiku/player").takeIf { it.isDirectory } ?: File("windows/src/main/kotlin/com/kiku/player")
+        val main = File(sources, "Main.kt").readText().replace("\r\n", "\n")
+        val startup = main.substringAfter("fun main()").substringBefore("application {") + main.substringAfter("fun makeScreenState()").substringBefore("\n}")
+        fun bodyAt(text: String, open: Int): String {
+            var depth = 0
+            for (i in open until text.length) when (text[i]) {
+                '{' -> depth++
+                '}' -> if (--depth == 0) return text.substring(open, i)
+            }
+            return text.substring(open)
+        }
+        val holders = sources.listFiles { f -> f.extension == "kt" }!!.flatMap { file ->
+            val text = file.readText()
+            Regex("""^(?:internal |private )?object (\w+)[^\n{]*\{""", RegexOption.MULTILINE).findAll(text)
+                .filter { Regex("""mutable\w*StateOf|mutableStateListOf|mutableStateMapOf""").containsMatchIn(bodyAt(text, it.range.last)) }
+                .map { it.groupValues[1] }.toList()
+        }
+        assertTrue(holders.size >= 10, "found the objects: $holders")
+        val missing = holders.filterNot { Regex("""\b$it\.""").containsMatchIn(startup) }
+        assertTrue(missing.isEmpty(), "made only when first used, their state can turn up in the middle of drawing a screen: $missing")
     }
 
     @Test

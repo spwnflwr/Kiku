@@ -165,12 +165,13 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
         Modifier.padding(12.dp).fillMaxWidth().height(80.dp)
             .liquidGlass(RoundedCornerShape(22.dp), glass, tint = color.darken(0.45f).copy(alpha = 0.55f)),
     ) {
-        // The cover's colours washing in from the left, flaring a little on each kick when the beat glow's on.
-        val wash = art?.palette ?: listOf(color)
+        // The song's colours (see Tint) washing in from the left, flaring a little on each kick when the beat glow's on.
+        val wash = Tint.colors
         val glow = Motion.effects.beatGlow
         Canvas(Modifier.fillMaxSize()) {
             val kick = if (glow > 0f) Spectrum.kick() * glow else 0f
-            drawRect(Brush.horizontalGradient(listOf(wash.first().copy(alpha = 0.32f + 0.25f * kick), wash.getOrElse(1) { wash.first() }.copy(alpha = 0.1f), Color.Transparent), endX = size.width * 0.55f))
+            val strength = 0.32f + 0.25f * kick
+            drawRect(Brush.horizontalGradient(wash.mapIndexed { i, c -> c.copy(alpha = strength * (1f - i.toFloat() / wash.size)) } + Color.Transparent, endX = size.width * 0.6f))
         }
         // No faint spectrum behind it any more: over the colours it read as grey blobs flickering behind the controls.
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

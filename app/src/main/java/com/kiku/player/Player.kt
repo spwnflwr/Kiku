@@ -1,5 +1,6 @@
 package com.kiku.player
 
+import androidx.compose.runtime.withFrameNanos
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,6 +56,7 @@ fun rememberPlayerUi(player: Player): PlayerUi {
 @Composable
 fun rememberPosition(player: Player): State<Long> = produceState(player.currentPosition, player) {
     while (true) {
+        withFrameNanos { } // only while the screen is drawing: with Kiku out of sight, this rests instead of waking 10 times a second
         value = player.currentPosition
         delay(if (!player.isPlaying) 300 else if (Motion.lighter) 200 else 100)
     }
