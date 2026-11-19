@@ -515,4 +515,10 @@ enum Covers {
         try? FileManager.default.removeItem(at: url)
         ArtStore.shared.forgetPicture(url)
     }
+
+    /// Clears out the pictures no playlist uses any more.
+    static func prune(keeping inUse: Set<String>) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where !inUse.contains(name) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+    }
 }

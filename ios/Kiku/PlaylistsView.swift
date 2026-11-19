@@ -9,39 +9,54 @@ private enum Route: Hashable {
 struct PlaylistsView: View {
     @State private var path = [Route]()
     @State private var creating = false
+    @State private var atTop = true
+    @Environment(\.pageVisible) private var visible
 
     var body: some View {
         let all = MusicLibrary.shared.songs ?? []
         let library = UserLibrary.shared
         NavigationStack(path: $path) {
-            List {
-                Text("Playlists")
-                    .font(.system(size: 30, weight: .bold))
-                    .tracking(-0.6)
-                    .plainRow(top: 20, bottom: 10, horizontal: 20)
-                ActionRow(icon: "plus", label: "New playlist") { creating = true }
-                    .plainRow(top: 5, bottom: 5)
-                CardRows(items: library.playlists.map { CardItem(name: $0.name, songs: songsIn($0, all: all), route: .playlist($0.id), playlist: $0) }) { path.append($0) }
-                Text("By genre")
-                    .font(.system(size: 18, weight: .bold))
-                    .plainRow(top: 18, bottom: 6, horizontal: 20)
-                if GenreSorter.shared.arranged {
-                    if GenreSorter.shared.remaining > 0 {
-                        Text("Finding genres online, \(GenreSorter.shared.remaining) left…")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color.kikuSubtle)
-                            .plainRow(bottom: 6, horizontal: 20)
+            ScrollViewReader { proxy in
+                List {
+                    Text("Playlists")
+                        .font(.system(size: 30, weight: .bold))
+                        .tracking(-0.6)
+                        .plainRow(top: 20, bottom: 10, horizontal: 20)
+                        .id(listTop)
+                        .onAppear { atTop = true }
+                        .onDisappear { atTop = false }
+                    ActionRow(icon: "plus", label: "New playlist") { creating = true }
+                        .plainRow(top: 5, bottom: 5)
+                    CardRows(items: library.playlists.map { CardItem(name: $0.name, songs: songsIn($0, all: all), route: .playlist($0.id), playlist: $0) }) { path.append($0) }
+                    Text("By genre")
+                        .font(.system(size: 18, weight: .bold))
+                        .plainRow(top: 18, bottom: 6, horizontal: 20)
+                    if GenreSorter.shared.arranged {
+                        if GenreSorter.shared.remaining > 0 {
+                            Text("Finding genres online, \(GenreSorter.shared.remaining) left…")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.kikuSubtle)
+                                .plainRow(bottom: 6, horizontal: 20)
+                        }
+                        CardRows(items: genreGroups(all).map { CardItem(name: $0.name, songs: $0.songs, route: .genre($0.name)) }) { path.append($0) }
+                    } else {
+                        ActionRow(icon: "square.on.circle.fill", label: "Arrange by genre", detail: "Looks up genres your files don't name online") {
+                            GenreSorter.shared.answer(arrange: true)
+                        }
+                        .plainRow(top: 5, bottom: 5)
                     }
-                    CardRows(items: genreGroups(all).map { CardItem(name: $0.name, songs: $0.songs, route: .genre($0.name)) }) { path.append($0) }
-                } else {
-                    ActionRow(icon: "square.on.circle.fill", label: "Arrange by genre", detail: "Looks up genres your files don't name online") {
-                        GenreSorter.shared.answer(arrange: true)
-                    }
-                    .plainRow(top: 5, bottom: 5)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .overlay(alignment: .bottomTrailing) {
+                    BackToTop(visible: !atTop) { withAnimation { proxy.scrollTo(listTop, anchor: .top) } }
+                }
+                // The tab tapped again: first back out of an open playlist, then up to the top, as Apple's own apps do.
+                .onChange(of: AppUI.shared.toTop) { _, _ in
+                    guard visible else { return }
+                    if path.isEmpty { withAnimation { proxy.scrollTo(listTop, anchor: .top) } } else { path.removeAll() }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .background { AppBackground() }
             .statusBarFade()
             .toolbar(.hidden, for: .navigationBar)
@@ -59,6 +74,13 @@ struct PlaylistsView: View {
                     library.createPlaylist(name: name, description: description, cover: cover)
                 }
             }
+        }
+        // One picked on Home. This runs again when the page comes back on screen, so it waits for that if need be.
+        .task(id: AppUI.shared.openCollection) {
+            guard let picked = AppUI.shared.openCollection else { return }
+            let id = String(picked.dropFirst(2))
+            if picked.hasPrefix("p:") { path = [.playlist(id)] } else if picked.hasPrefix("g:") { path = [.genre(id)] }
+            AppUI.shared.openCollection = nil
         }
     }
 }
@@ -285,6 +307,7 @@ private struct GenrePage: View {
         SongListPage(songs: songs, loading: false, emptyText: "No songs left in this genre.") {
             CollectionHeader(title: genre, songs: songs)
                 .plainRow(horizontal: 20)
+                .id(listTop)
         }
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -305,6 +328,7 @@ private struct PlaylistPage: View {
             SongListPage(songs: songs, loading: false, emptyText: "This playlist is empty.\nTap Add songs to fill it.", playlist: playlist) {
                 CollectionHeader(title: playlist.name, songs: songs, playlist: playlist)
                     .plainRow(horizontal: 20)
+                    .id(listTop)
                 HStack(spacing: 10) {
                     GlassPill(label: "Add songs", icon: "plus") { picking = true }
                     ShareLink(item: shareText(playlist, songs: songs)) {
@@ -333,7 +357,9 @@ private struct PlaylistPage: View {
             }
             .alert("Delete this playlist?", isPresented: $deleting) {
                 Button("Delete", role: .destructive) {
+                    let at = UserLibrary.shared.playlists.firstIndex { $0.id == playlist.id } ?? 0
                     UserLibrary.shared.deletePlaylist(id: playlist.id)
+                    AppUI.shared.say("Deleted “\(playlist.name)”") { UserLibrary.shared.restorePlaylist(playlist, at: at) }
                     dismiss()
                 }
                 Button("Keep it", role: .cancel) {}

@@ -144,6 +144,8 @@ private struct SongEdit: Codable {
         sortOrder = defaults.string(forKey: "sort").flatMap(SongOrder.init(rawValue:)) ?? .titleAz
         if let data = defaults.data(forKey: "playlists"), let saved = try? JSONDecoder().decode([Playlist].self, from: data) {
             playlists = saved
+            // A deleted playlist's picture was kept for an Undo until now. Only once the playlists were read, never on a guess.
+            Covers.prune(keeping: Set(saved.map(\.cover)))
         }
         if let data = defaults.data(forKey: "edits"), let saved = try? JSONDecoder().decode([String: SongEdit].self, from: data) {
             edits = saved
@@ -214,10 +216,24 @@ private struct SongEdit: Codable {
         toggleSong(playlistID: likedID, path: song.id)
     }
 
+    /// Its picture stays until Kiku next starts, so an Undo can bring the playlist back whole.
     func deletePlaylist(id: String) {
-        if let gone = playlists.first(where: { $0.id == id }) { Covers.delete(gone.cover) }
         playlists.removeAll { $0.id == id }
         savePlaylists()
+    }
+
+    /// A playlist deleted by mistake, back where it was.
+    func restorePlaylist(_ playlist: Playlist, at index: Int) {
+        guard !playlists.contains(where: { $0.id == playlist.id }) else { return }
+        playlists.insert(playlist, at: min(max(index, 0), playlists.count))
+        savePlaylists()
+    }
+
+    /// A song taken out of a playlist by mistake, back where it was.
+    func putBack(playlistID: String, path: String, at index: Int) {
+        update(playlistID) { playlist in
+            if !playlist.songPaths.contains(path) { playlist.songPaths.insert(path, at: min(max(index, 0), playlist.songPaths.count)) }
+        }
     }
 
     /// A deleted file takes its playlist entries and edits with it, so a new file at that path starts clean.

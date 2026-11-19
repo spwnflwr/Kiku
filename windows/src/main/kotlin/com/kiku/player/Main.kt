@@ -96,11 +96,15 @@ fun main() {
     // FFmpeg's DLLs unpack here on first use, instead of into a folder in the person's home.
     System.setProperty("org.bytedeco.javacpp.cachedir", File(System.getenv("LOCALAPPDATA") ?: Folders.data.path, "Kiku/native").path)
     if (!OneKiku.claim()) return // Kiku is already running, maybe in the tray: that one comes back instead
+    chooseDrawing()
     watchForFreezes()
     // Made here, before any screen: made later by the audio thread, its state could turn up in the middle of drawing a
     // screen and stop it with "Reading a state that was created after the snapshot was taken".
     Spectrum.reset()
     Motion.calm // the same for its state
+    History.recent // and the play history's, which the audio thread adds to
+    // A file locked by a backup tool reads as no playlists at all, which mustn't cost every playlist its picture.
+    if (Store.readable) Covers.prune(Store.playlists.mapTo(HashSet()) { it.cover })
     Soulseek.attach() // with sharing on, it signs in straight away so people can reach what's shared
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp), position = WindowPosition(Alignment.Center))
@@ -168,6 +172,27 @@ fun main() {
             KikuApp()
         }
     }
+}
+
+/**
+ * How Kiku's windows are drawn, set before the first one opens. OpenGL: with Direct3D, Kiku crashed inside the drawing
+ * library ("skiko") as a window changed size on a laptop whose separate graphics card sleeps and wakes, and OpenGL
+ * also measured lighter. If Kiku crashes while drawing anyway, the Java runtime leaves a report beside Kiku.exe, and the
+ * next start switches to the other way: Direct3D, on the graphics built into the processor.
+ */
+private fun chooseDrawing() {
+    runCatching {
+        val home = System.getProperty("jpackage.app-path")?.let { File(it).parentFile } ?: return@runCatching
+        val crashes = home.listFiles { f -> f.name.startsWith("hs_err_pid") && f.name.endsWith(".log") }.orEmpty()
+            .filter { it.lastModified() > Store.drawingCheckedAt }.map { it.readText() }.filter { "skiko" in it }
+        // Away from whichever way the newest crash was drawing, as the report's stack names it.
+        crashes.lastOrNull()?.let { report -> Store.direct3d = "Direct3D" !in report }
+        home.listFiles { f -> f.name.startsWith("hs_err_pid") }?.forEach { it.delete() } // read: they'd only pile up
+        Store.drawingCheckedAt = System.currentTimeMillis()
+        Store.save()
+    }
+    if (System.getProperty("skiko.renderApi") != null) return // chosen by hand
+    if (Store.direct3d) System.setProperty("skiko.directx.gpu.priority", "integrated") else System.setProperty("skiko.renderApi", "OPENGL")
 }
 
 /**

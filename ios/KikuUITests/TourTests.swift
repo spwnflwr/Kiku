@@ -73,27 +73,30 @@ final class TourTests: XCTestCase {
         type("Tester", into: nameField)
         tap(app.buttons["Continue"], "Continue")
 
-        // The genre question, then the library arranged by genre
+        // The genre question, on Home, where Kiku opens
         let arrange = app.alerts.buttons["Arrange"]
         XCTAssertTrue(arrange.waitForExistence(timeout: 20), "the genre question appears")
         snap("02-genre-question")
         arrange.tap()
         pause(2)
-        snap("03-library-by-genre")
+        snap("02b-home")
 
-        // Sorting is one dropdown beside the search
-        tap(app.buttons["sort-menu"], "the sort menu")
-        pause(1)
-        snap("03b-sort-menu")
-        tap(app.buttons["Genre"].firstMatch, "Genre, in the sort menu")
-        pause(1)
-
-        // Music of the Day
+        // Music of the Day, on Home
         tap(app.buttons["Turn on"], "Turn on")
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow While Using App"]
         if allow.waitForExistence(timeout: 30) { allow.tap() } // it can take a while on a freshly made simulator
         pause(7)
         snap("04-music-of-the-day")
+
+        // The library arranged by genre. Sorting is one dropdown beside the search.
+        tap(tab("Library"), "Library tab")
+        pause(2)
+        snap("03-library-by-genre")
+        tap(app.buttons["sort-menu"], "the sort menu")
+        pause(1)
+        snap("03b-sort-menu")
+        tap(app.buttons["Genre"].firstMatch, "Genre, in the sort menu")
+        pause(1)
 
         // Playlists
         tap(tab("Playlists"), "Playlists tab")
@@ -253,15 +256,15 @@ final class TourTests: XCTestCase {
         app.swipeDown(velocity: .fast)
         pause(1)
 
-        // Swiping a song asks before deleting
+        // Deleting a song goes through its menu and asks first; a swipe on its row no longer offers to.
         app.swipeUp(velocity: .slow)
         pause(1)
-        let row = button(startingWith: "Levitating")
-        if row.waitForExistence(timeout: 5) {
-            row.swipeLeft()
+        let more = app.buttons["More options for Levitating"]
+        if more.waitForExistence(timeout: 5) {
+            more.tap()
             pause(1)
-            snap("22-swiped")
-            app.buttons["Delete"].firstMatch.tap()
+            snap("22-song-menu")
+            tap(app.buttons["Delete from device"], "Delete from device")
             pause(1)
             snap("23-delete-question")
             tap(app.buttons["confirm-delete"], "Delete")
@@ -271,6 +274,13 @@ final class TourTests: XCTestCase {
         } else {
             XCTFail("Not on screen: Levitating")
         }
+
+        // A swipe sideways turns the page, from Library to Playlists
+        app.swipeLeft()
+        pause(1.5)
+        let newPlaylist = button(startingWith: "New playlist")
+        XCTAssertTrue(newPlaylist.waitForExistence(timeout: 5) && newPlaylist.isHittable, "a swipe left turns from Library to Playlists")
+        snap("24b-swiped-to-playlists")
 
         // After a restart the account is still there, read back from the Keychain.
         app.terminate()

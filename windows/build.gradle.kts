@@ -9,7 +9,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val kikuVersion = "1.8.0" // Windows identifies an installed version by this, so every release gets a new one
+val kikuVersion = "1.8.1" // Windows identifies an installed version by this, so every release gets a new one
 val kikuUpgradeUuid = "5a0f3c7e-9b8d-4e21-a6f4-2c1d7e9b4a63" // never change: it's how Windows knows a new version replaces the old
 
 dependencies {
@@ -56,7 +56,10 @@ compose.desktop {
 }
 
 // Tests unpack FFmpeg's DLLs inside the build folder, not into the home folder.
-tasks.test { systemProperty("org.bytedeco.javacpp.cachedir", layout.buildDirectory.dir("javacpp").get().asFile.path) }
+tasks.test {
+    systemProperty("org.bytedeco.javacpp.cachedir", layout.buildDirectory.dir("javacpp").get().asFile.path)
+    System.getenv("KIKU_RENDER_API")?.let { systemProperty("skiko.renderApi", it) } // e.g. OPENGL, to try a drawing mode
+}
 
 // The terms people read in the app are the published documents themselves.
 sourceSets["main"].resources.srcDir(rootProject.file("docs/legal"))

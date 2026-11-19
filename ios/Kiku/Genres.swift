@@ -7,11 +7,28 @@ let noGenre = "Other"
 private let lookupPauseNanoseconds: UInt64 = 3_200_000_000 // Apple's search allows about 20 requests a minute
 private let notGenres: Set<String> = ["unknown", "<unknown>", "other", "none", "genre", "misc", "music"]
 
-/// A genre in readable form, or nil for the placeholders that tagging tools leave behind.
+/// The many ways tags spell one genre, by their lower-case spelling, as on Android and Windows.
+private let sameGenre: [String: String] = [
+    "hip hop": "Hip-Hop", "hip-hop": "Hip-Hop", "hiphop": "Hip-Hop", "rap": "Hip-Hop", "hip-hop/rap": "Hip-Hop", "rap/hip hop": "Hip-Hop",
+    "r&b": "R&B", "rnb": "R&B", "r'n'b": "R&B", "r & b": "R&B", "rhythm and blues": "R&B", "r&b/soul": "R&B",
+    "electronica": "Electronic", "electro": "Electronic", "edm": "Electronic",
+    "alt": "Alternative", "alt rock": "Alternative", "alt-rock": "Alternative", "alternative rock": "Alternative",
+    "kpop": "K-Pop", "k pop": "K-Pop", "k-pop": "K-Pop", "jpop": "J-Pop", "j pop": "J-Pop", "j-pop": "J-Pop",
+    "lofi": "Lo-Fi", "lo fi": "Lo-Fi", "lo-fi": "Lo-Fi",
+    "ost": "Soundtrack", "original soundtrack": "Soundtrack", "soundtracks": "Soundtrack", "score": "Soundtrack",
+    "singer/songwriter": "Singer-Songwriter", "singer-songwriter": "Singer-Songwriter", "singer songwriter": "Singer-Songwriter",
+]
+
+/// A genre in one readable spelling, or nil for the placeholders that tagging tools leave behind. A tag naming several
+/// ("Trap; Hip-Hop", "Hip-Hop/Rap") files the song under its first, and spellings of one genre ("rap", "Hip Hop") meet.
 func cleanGenre(_ raw: String?) -> String? {
-    let genre = (raw ?? "").before(";").removing(pattern: #"^\(\d+\)"#).trimmed
-    if !genre.contains(where: \.isLetter) || notGenres.contains(genre.lowercased()) { return nil }
-    return genre == genre.lowercased() ? genre.prefix(1).uppercased() + String(genre.dropFirst()) : genre
+    let whole = (raw ?? "").removing(pattern: #"^\s*\(\d+\)"#).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmed
+    if let same = sameGenre[whole.lowercased()] { return same }
+    let parts = whole.split(whereSeparator: { ";,/|".contains($0) }).map { String($0).trimmed }
+    guard let genre = parts.first(where: { $0.contains(where: \.isLetter) }), !notGenres.contains(genre.lowercased()) else { return nil }
+    if let same = sameGenre[genre.lowercased()] { return same }
+    guard genre == genre.lowercased() else { return genre }
+    return genre.split(separator: " ").map { $0.prefix(1).uppercased() + String($0.dropFirst()) }.joined(separator: " ")
 }
 
 /// True if one name holds the other as whole words, which allows for extras like "feat. Someone" or "(Remastered)".

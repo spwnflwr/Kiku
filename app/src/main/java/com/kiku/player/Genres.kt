@@ -31,11 +31,29 @@ internal const val NO_GENRE = "Other"
 private const val LOOKUP_PAUSE_MS = 3_200L // Apple's search allows about 20 requests a minute
 private val NOT_GENRES = setOf("unknown", "<unknown>", "other", "none", "genre", "misc", "music")
 
-/** A genre in readable form, or null for the placeholders that tagging tools leave behind. */
+/** The many ways tags spell one genre, by their lower-case spelling, as on Windows. */
+private val SAME_GENRE = mapOf(
+    "hip hop" to "Hip-Hop", "hip-hop" to "Hip-Hop", "hiphop" to "Hip-Hop", "rap" to "Hip-Hop", "hip-hop/rap" to "Hip-Hop", "rap/hip hop" to "Hip-Hop",
+    "r&b" to "R&B", "rnb" to "R&B", "r'n'b" to "R&B", "r & b" to "R&B", "rhythm and blues" to "R&B", "r&b/soul" to "R&B",
+    "electronica" to "Electronic", "electro" to "Electronic", "edm" to "Electronic",
+    "alt" to "Alternative", "alt rock" to "Alternative", "alt-rock" to "Alternative", "alternative rock" to "Alternative",
+    "kpop" to "K-Pop", "k pop" to "K-Pop", "k-pop" to "K-Pop", "jpop" to "J-Pop", "j pop" to "J-Pop", "j-pop" to "J-Pop",
+    "lofi" to "Lo-Fi", "lo fi" to "Lo-Fi", "lo-fi" to "Lo-Fi",
+    "ost" to "Soundtrack", "original soundtrack" to "Soundtrack", "soundtracks" to "Soundtrack", "score" to "Soundtrack",
+    "singer/songwriter" to "Singer-Songwriter", "singer-songwriter" to "Singer-Songwriter", "singer songwriter" to "Singer-Songwriter",
+)
+
+/**
+ * A genre in one readable spelling, or null for the placeholders that tagging tools leave behind. A tag naming several
+ * ("Trap; Hip-Hop", "Hip-Hop/Rap") files the song under its first, and spellings of one genre ("rap", "Hip Hop") meet.
+ */
 internal fun cleanGenre(raw: String?): String? {
-    val genre = raw.orEmpty().substringBefore(';').trim()
-    if (genre.none { it.isLetter() } || genre.lowercase() in NOT_GENRES) return null
-    return if (genre == genre.lowercase()) genre.replaceFirstChar { it.uppercase() } else genre
+    val whole = raw.orEmpty().trim().replace(Regex("\\s+"), " ")
+    SAME_GENRE[whole.lowercase()]?.let { return it }
+    val genre = whole.split(';', ',', '/', '|').map { it.trim() }.firstOrNull { part -> part.any { it.isLetter() } } ?: return null
+    if (genre.lowercase() in NOT_GENRES) return null
+    SAME_GENRE[genre.lowercase()]?.let { return it }
+    return if (genre == genre.lowercase()) genre.split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) } else genre
 }
 
 /** True if one name holds the other as whole words, which allows for extras like "feat. Someone" or "(Remastered)". */

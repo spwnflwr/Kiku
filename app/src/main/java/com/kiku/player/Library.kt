@@ -519,25 +519,18 @@ internal class SongActions(
     /** Rows folding shut before they're removed. */
     val leaving: List<Long>,
     val leave: (Song, () -> Unit) -> Unit,
+    /** Says what was just done, with an Undo that runs [takeBack]. */
+    val offerUndo: (text: String, takeBack: () -> Unit) -> Unit,
 )
 
 @Composable
 internal fun LibraryScreen(
     songs: List<Song>?,
-    userName: String,
     currentId: Long?,
     bottomPadding: Dp,
     actions: SongActions,
     onSettings: () -> Unit,
-    onFindOnline: (String) -> Unit,
 ) {
-    val greeting = remember {
-        when (LocalTime.now().hour) {
-            in 5..11 -> "Good morning"
-            in 12..17 -> "Good afternoon"
-            else -> "Good evening"
-        }
-    }
     val all = songs.orEmpty()
     SongListPage(all, songs == null, "No music on this device yet.\nOpen Online to find some.", null, currentId, bottomPadding, actions) {
         item(contentType = "header") {
@@ -545,13 +538,8 @@ internal fun LibraryScreen(
                 Modifier.statusBarsPadding().fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 24.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LogoMark(Modifier.width(34.dp))
-                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        "$greeting, $userName", fontSize = 28.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.6).sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
+                    Text("Library", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
                     Text(
                         if (songs == null) "Loading your library…" else "${songCount(songs.size)} on this device",
                         color = Subtle, fontSize = 13.sp,
@@ -569,12 +557,6 @@ internal fun LibraryScreen(
                 }
                 IconButton(onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
             }
-        }
-        item(contentType = "daily") {
-            DailyCard(all, onFindOnline = onFindOnline, onPlaySong = { song ->
-                val list = sortSongs(all, UserLibrary.sortOrder)
-                actions.play(list, list.indexOf(song))
-            })
         }
     }
 }
@@ -608,7 +590,10 @@ internal fun SongListPage(
     }
     val shown = sorted.orEmpty()
     val grouped = remember(shown, order) { order == SortOrder.Genre && shown.distinctBy { it.genre.lowercase() }.size > 1 }
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+    val list = rememberLazyListState()
+    FollowToTop(list)
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
         header()
         item(contentType = "search") {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -643,26 +628,18 @@ internal fun SongListPage(
                             modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
                         )
                     }
-                    SongRow(
-                        s, s.id == currentId, detail, inPlaylist = openPlaylist != null, onMenu = { menuSong = s },
-                        onSwipe = {
-                            // Inside a playlist, a swipe only takes the song out of it: the file is safe, so there's nothing to ask.
-                            if (openPlaylist == null) {
-                                actions.delete(s)
-                            } else {
-                                actions.leave(s) { UserLibrary.toggleSong(openPlaylist.id, s.path) }
-                                actions.notify("Removed from ${openPlaylist.name}")
-                            }
-                        },
-                    ) { actions.play(shown, i) }
+                    // No swiping: a sideways swipe turns to the next tab, and one swipe too far used to offer to delete the song.
+                    SongRow(s, s.id == currentId, detail, onMenu = { menuSong = s }) { actions.play(shown, i) }
                     }
                     }
                 }
             }
         }
     }
+    BackToTop(list, bottomPadding)
+    }
     menuSong?.let { song ->
-        SongMenu(song, openPlaylist, actions.edited, onDelete = { actions.delete(song) }, onClose = { menuSong = null })
+        SongMenu(song, openPlaylist, actions.edited, onDelete = { actions.delete(song) }, onClose = { menuSong = null }, offerUndo = actions.offerUndo)
     }
 }
 
@@ -699,87 +676,32 @@ internal fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, o
 // A paused song's row still shows which one it is, without looking like a glitch.
 internal val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SongRow(song: Song, isCurrent: Boolean, detail: String, inPlaylist: Boolean, onMenu: () -> Unit, onSwipe: () -> Unit, onClick: () -> Unit) {
+private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -> Unit, onClick: () -> Unit) {
     val art = rememberArt(song.id, 160)
-    // A swipe only asks: returning false springs the row back while whatever it asked takes over.
-    val swipe = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) onSwipe()
-            false
-        },
-        positionalThreshold = { it * 0.4f },
-    )
-    // Far enough to count: the icon pops and the phone ticks, so the finger feels it before letting go.
-    val armed = swipe.targetValue == SwipeToDismissBoxValue.EndToStart
-    val pop by animateFloatAsState(if (armed) 1.35f else 0.85f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "swipeIcon")
-    val haptics = LocalHapticFeedback.current
-    LaunchedEffect(armed) { if (armed) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-    SwipeToDismissBox(
-        swipe,
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            val swiping = swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            Box(
-                Modifier.fillMaxSize()
-                    .drawWithContent {
-                        // Only the uncovered part, icon included: the row itself is see-through.
-                        if (swiping) {
-                            val left = size.width + swipe.requireOffset()
-                            val inset = 4.dp.toPx()
-                            drawRoundRect(
-                                if (inPlaylist) Color(0xFF4A4A55) else Danger,
-                                Offset(left + inset, inset),
-                                Size((size.width - left - inset * 2).coerceAtLeast(0f), size.height - inset * 2),
-                                CornerRadius(14.dp.toPx()),
-                            )
-                            clipRect(left = left) { this@drawWithContent.drawContent() }
-                        }
-                    }
-                    .padding(end = 24.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (swiping) {
-                    Icon(
-                        if (inPlaylist) Icons.Rounded.RemoveCircleOutline else Icons.Rounded.Delete, null,
-                        Modifier.graphicsLayer { scaleX = pop; scaleY = pop }, tint = Color.White,
-                    )
-                }
-            }
-        },
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp)
-                .semantics {
-                    // Screen readers can't swipe a row, so the same action is offered in their actions menu.
-                    customActions = listOf(CustomAccessibilityAction(if (inPlaylist) "Remove from playlist" else "Delete song") {
-                        onSwipe()
-                        true
-                    })
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ArtImage(art, Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), live = isCurrent)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isCurrent) {
-                        SpectrumBars(Modifier.size(16.dp), bars = 4, brush = SolidColor(Accent), rest = { RestBars[it] })
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(
-                        song.title, color = if (isCurrent) Accent else Color.White, fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+        ArtImage(art, Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), live = isCurrent)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isCurrent) {
+                    SpectrumBars(Modifier.size(16.dp), bars = 4, brush = SolidColor(Accent), rest = { RestBars[it] })
+                    Spacer(Modifier.width(8.dp))
                 }
                 Text(
-                    "${song.artist} • $detail", color = Subtle, fontSize = 13.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    song.title, color = if (isCurrent) Accent else Color.White, fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onMenu) { Icon(Icons.Rounded.MoreVert, "More options for ${song.title}", tint = Subtle) }
+            Text(
+                "${song.artist} • $detail", color = Subtle, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
+        IconButton(onMenu) { Icon(Icons.Rounded.MoreVert, "More options for ${song.title}", tint = Subtle) }
     }
 }
 
@@ -811,7 +733,6 @@ fun MiniPlayer(
             .liquidGlass(RoundedCornerShape(22.dp), glass, tint = color.darken(0.45f).copy(alpha = 0.5f))
             .clickable(onClick = onOpen),
     ) {
-        SpectrumBars(Modifier.fillMaxSize(), bars = SPECTRUM_BANDS, brush = SolidColor(Color.White.copy(alpha = 0.09f)))
         Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             ArtImage(art, Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)), live = true)
             Spacer(Modifier.width(12.dp))

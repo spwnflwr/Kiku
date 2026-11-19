@@ -115,6 +115,9 @@ class KikuTest {
         assertEquals("Pop", cleanGenre(" pop "))
         assertEquals("R&B", cleanGenre("R&B"))
         assertEquals("Rock", cleanGenre("Rock; Metal"))
+        assertEquals("Hip-Hop", cleanGenre("Hip-Hop/Rap"))
+        assertEquals("Hip-Hop", cleanGenre("rap"))
+        assertEquals("Singer-Songwriter", cleanGenre("Singer/Songwriter"))
     }
 
     @Test

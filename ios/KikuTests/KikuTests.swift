@@ -76,6 +76,17 @@ final class KikuTests: XCTestCase {
         XCTAssertEqual(cleanGenre("(17)Rock"), "Rock")
     }
 
+    func testSpellingsOfOneGenreMeet() {
+        for spelling in ["hip hop", "Hip Hop", "hiphop", "Rap", "Hip-Hop/Rap"] {
+            XCTAssertEqual(cleanGenre(spelling), "Hip-Hop", spelling)
+        }
+        XCTAssertEqual(cleanGenre("rnb"), "R&B")
+        XCTAssertEqual(cleanGenre("K-pop"), "K-Pop")
+        XCTAssertEqual(cleanGenre("Trap; Hip-Hop"), "Trap")
+        XCTAssertEqual(cleanGenre("Pop/Rock"), "Pop")
+        XCTAssertEqual(cleanGenre("drum and  bass"), "Drum And Bass")
+    }
+
     func testOnlineGenresOnlyCountForTheRightSong() {
         XCTAssertTrue(sameName("The Weeknd feat. Daft Punk", "the weeknd"))
         XCTAssertTrue(sameName("Blinding Lights", "The Weeknd - Blinding Lights"))

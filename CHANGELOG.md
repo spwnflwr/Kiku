@@ -2,6 +2,25 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.1 (19 November 2026)
+
+**Android and iPhone**
+
+- A Home page, where Kiku now opens, as on Windows: a greeting, Music of the Day, Shuffle everything, then shelves of what you played lately (Jump back in), what was added lately, your playlists and your genres. A playlist or genre opens straight onto its page. Library is now just your songs.
+- Swipe sideways to move between Home, Library, Playlists and Online. On Android the bar along the bottom follows your finger.
+- Once a list is scrolled a way down, a round button takes it back to the top. Tapping the page you're on in the bar does the same; on iPhone it first backs out of an open playlist, as Apple's own apps do.
+- A swipe on a song no longer offers to delete it, or in a playlist to take it out, which a sideways swipe that slipped could set off. Both are in the song's menu, and deleting a file still asks first.
+- Undo: taking a song out of a playlist or deleting a playlist shows an Undo for five seconds, which puts it back where it was, picture and all.
+- The many spellings of one genre meet under one name, as on Windows: "Hip-Hop/Rap", "rap" and "Hip Hop" are all Hip-Hop, and a tag naming several genres files the song under its first.
+- The faint grey bars that moved behind the song's name in the mini player are gone. They looked like a smear.
+
+**Windows**
+
+- The faint grey bars that moved behind the song's name in the music bar along the bottom are gone. They looked like a glitch.
+- Undo, as on the phones: taking a song out of a playlist or deleting a playlist offers an Undo for six seconds.
+- Fixed Kiku crashing as a window changed size, which stopped the music. It happened inside the drawing library, with Direct3D, on laptops whose separate graphics card sleeps and wakes. Kiku now draws with OpenGL, which also costs less of the processor (the library playing a song: about half), and if it ever crashes while drawing, the next start switches to the other way by itself.
+- Fixed a way 1.8.0 could stumble as a song started: the play history for the Home page was first made by the audio thread, which can trip the screen up. It's made as Kiku opens now, and can never stop a song from starting.
+
 ## 1.8.0 (18 November 2026)
 
 **All devices**

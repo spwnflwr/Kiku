@@ -199,6 +199,19 @@ class KikuTest {
     }
 
     @Test
+    fun aSettingsFileThatCantBeReadIsNotTakenForAnEmptyOne() {
+        Store.file = File.createTempFile("kiku", ".json").apply {
+            deleteOnExit()
+            writeText("{ not json")
+        }
+        Store.load()
+        assertFalse(Store.readable, "a broken file mustn't let Kiku clear out playlist pictures")
+        Store.file = File(Store.file.parentFile, "kiku-missing-${System.nanoTime()}.json")
+        Store.load()
+        assertTrue(Store.readable, "no file at all is a fresh start")
+    }
+
+    @Test
     fun textSavedWithTheWrongEncodingReadsRight() {
         assertEquals("CAN’T SEE", fixMojibake("CANâ€™T SEE"))
         assertEquals("Beyoncé", fixMojibake("Beyoncé"))

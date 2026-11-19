@@ -1,5 +1,10 @@
 package com.kiku.player
 
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Code
 import android.Manifest
 import android.app.Activity
@@ -153,6 +158,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private enum class Tab(val label: String, val icon: ImageVector) {
+    Home("Home", Icons.Rounded.Home),
     Library("Library", Icons.Rounded.LibraryMusic),
     Playlists("Playlists", Icons.AutoMirrored.Rounded.QueueMusic),
     Online("Online", Icons.Rounded.Public),
@@ -177,6 +183,7 @@ class MainActivity : ComponentActivity() {
         Spectrum.attach(applicationContext)
         GenreSorter.attach(this)
         DailyMusic.attach(this)
+        History.attach(this)
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         controllerFuture.addListener({ player = runCatching { controllerFuture.get() }.getOrNull() }, ContextCompat.getMainExecutor(this))
         setContent { MusicApp(player) }
@@ -272,19 +279,26 @@ private fun MainScreen(player: Player?) {
     val current = ui?.mediaId?.let { byId[it] ?: FreeMusic.songOf(it) }
     val art = rememberArt(current?.id, 1024)
     val artColor by animateColorAsState(art?.color ?: DefaultArtColor, tween(900), label = "artColor")
-    var tab by rememberSaveable { mutableStateOf(Tab.Library) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    // Each tab's own count of taps on it while open, which sends its list back to the top.
+    val toTop = remember { mutableStateListOf(*Array(Tab.entries.size) { 0 }) }
+    // A playlist or genre ("p:" or "g:" and its id or name) to open on the Playlists tab, from Home.
+    var openCollection by rememberSaveable { mutableStateOf<String?>(null) }
     var onlineSearch by rememberSaveable { mutableStateOf<String?>(null) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // A way to take back what the notice says was just done, such as a song taken out of a playlist by mistake.
+    var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
     val lastNotice = remember { mutableStateOf("") } // still shown while it fades away
     notice?.let { lastNotice.value = it }
-    LaunchedEffect(notice) {
+    LaunchedEffect(notice, undo) {
         if (notice != null) {
-            delay(2400)
+            delay(if (undo != null) 5_000 else 2_400) // longer when there's something to take back
             notice = null
+            undo = null
         }
     }
     var awaitingConsent by remember { mutableStateOf<Song?>(null) }
@@ -320,12 +334,20 @@ private fun MainScreen(player: Player?) {
         delete = { songToDelete = it },
         // Updates the notification and lock screen too, without interrupting the music.
         edited = { song -> player?.let { p -> queuePosition(p, song)?.let { p.replaceMediaItem(it, song.toMediaItem()) } } },
-        notify = { notice = it },
+        notify = {
+            notice = it
+            undo = null
+        },
+        offerUndo = { text, takeBack ->
+            notice = text
+            undo = takeBack
+        },
         leaving = leaving,
         leave = ::leave,
     )
 
     LaunchedEffect(ui?.isPlaying) { Spectrum.run(ui?.isPlaying == true) }
+    LaunchedEffect(current?.id) { current?.let(History::played) }
     // A song listened to from Online starts here once enough of it has arrived.
     val latestPlayer by rememberUpdatedState(player)
     DisposableEffect(Unit) {
@@ -338,7 +360,11 @@ private fun MainScreen(player: Player?) {
         if (GenreSorter.arranged) songs?.let { GenreSorter.fillIn(it) }
     }
     // Before the pages below, so anything open inside a page gets the back button first.
-    BackHandler(tab != Tab.Library) { tab = Tab.Library }
+    BackHandler(tab != Tab.Home) { tab = Tab.Home }
+    // Swiping sideways moves between the tabs, like turning pages; the bar below follows the finger.
+    val pager = rememberPagerState(initialPage = tab.ordinal) { Tab.entries.size }
+    LaunchedEffect(pager.settledPage) { tab = Tab.entries[pager.settledPage] }
+    LaunchedEffect(tab) { if (pager.settledPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
 
     val glass = remember { HazeState() }
     val pages = rememberSaveableStateHolder()
@@ -349,19 +375,27 @@ private fun MainScreen(player: Player?) {
         Box(Modifier.fillMaxSize().glassSource(glass)) {
             AppBackground(artColor)
             // Each tab is its own page with its own list. Sharing one list let rows recycled from one tab draw over the other.
-            AnimatedContent(tab, transitionSpec = { pageTransition(forward = targetState > initialState) }, label = "tab") { page ->
+            HorizontalPager(pager, Modifier.fillMaxSize(), key = { Tab.entries[it].name }) { index ->
+                val page = Tab.entries[index]
                 pages.SaveableStateProvider(page.name) {
-                    when (page) {
-                        Tab.Library -> LibraryScreen(
-                            songs, name, current?.id, bottomPadding, actions,
-                            onSettings = { showSettings = true },
-                            onFindOnline = {
-                                onlineSearch = it
-                                tab = Tab.Online
-                            },
-                        )
-                        Tab.Playlists -> PlaylistsScreen(songs, current?.id, bottomPadding, actions)
-                        Tab.Online -> FindMusicScreen(name, onlineSearch, current?.id, bottomPadding, actions.play) { onlineSearch = null }
+                    CompositionLocalProvider(LocalToTop provides toTop[index]) {
+                        when (page) {
+                            Tab.Home -> HomeScreen(
+                                songs, name, bottomPadding, actions,
+                                onSettings = { showSettings = true },
+                                onFindOnline = {
+                                    onlineSearch = it
+                                    tab = Tab.Online
+                                },
+                                onOpenCollection = {
+                                    openCollection = it
+                                    tab = Tab.Playlists
+                                },
+                            )
+                            Tab.Library -> LibraryScreen(songs, current?.id, bottomPadding, actions, onSettings = { showSettings = true })
+                            Tab.Playlists -> PlaylistsScreen(songs, current?.id, bottomPadding, actions, openCollection) { openCollection = null }
+                            Tab.Online -> FindMusicScreen(name, onlineSearch, current?.id, bottomPadding, actions.play) { onlineSearch = null }
+                        }
                     }
                 }
             }
@@ -388,7 +422,18 @@ private fun MainScreen(player: Player?) {
                 ) {
                     Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp), tint = Accent)
                     Spacer(Modifier.width(8.dp))
-                    Text(lastNotice.value, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(lastNotice.value, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    undo?.let { takeBack ->
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Undo", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Accent,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                takeBack()
+                                undo = null
+                                notice = null
+                            }.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
             AnimatedVisibility(current != null) {
@@ -403,7 +448,9 @@ private fun MainScreen(player: Player?) {
                     )
                 }
             }
-            BottomNav(tab, glass) { tab = it }
+            BottomNav(Tab.entries[pager.targetPage], pager.currentPage + pager.currentPageOffsetFraction, glass) { picked ->
+                if (picked == tab) toTop[picked.ordinal]++ else tab = picked
+            }
         }
         AnimatedVisibility(
             showNowPlaying && current != null,
@@ -415,7 +462,7 @@ private fun MainScreen(player: Player?) {
             }
         }
     }
-    if (!GenreSorter.asked && tab == Tab.Library && !showNowPlaying && songs.orEmpty().size >= 2) GenrePrompt()
+    if (!GenreSorter.asked && (tab == Tab.Home || tab == Tab.Library) && !showNowPlaying && songs.orEmpty().size >= 2) GenrePrompt()
     songToDelete?.let { song ->
         DeleteSheet(
             song,
@@ -507,8 +554,7 @@ private fun AppBackground(color: Color) {
 
 /** The floating glass bar for moving between pages. A soft pill glides to whichever one is open. */
 @Composable
-private fun BottomNav(tab: Tab, glass: HazeState, onSelect: (Tab) -> Unit) {
-    val at by animateFloatAsState(tab.ordinal.toFloat(), spring(dampingRatio = 0.72f, stiffness = 420f), label = "navPill")
+private fun BottomNav(tab: Tab, at: Float, glass: HazeState, onSelect: (Tab) -> Unit) {
     BoxWithConstraints(
         Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp).fillMaxWidth().height(64.dp)
             .liquidGlass(RoundedCornerShape(24.dp), glass),

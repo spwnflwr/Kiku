@@ -79,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -184,6 +185,11 @@ object Covers {
         folder = File(context.filesDir, "covers")
     }
 
+    /** Pictures of playlists deleted earlier: kept for an Undo while Kiku ran, gone at the next start. */
+    fun prune(inUse: Set<String>) {
+        folder.listFiles()?.filter { it.name !in inUse }?.forEach { it.delete() }
+    }
+
     /** Only a plain name, as Kiku makes them. */
     fun file(name: String): File? = name.takeIf { it.isNotEmpty() && File(it).name == it }?.let { File(folder, it) }
 
@@ -267,6 +273,7 @@ object UserLibrary {
             val paths = playlist.getJSONArray("songs")
             playlists += Playlist(playlist.getString("id"), playlist.getString("name"), List(paths.length()) { paths.getString(it) }, playlist.optString("description"), playlist.optString("cover"))
         }
+        Covers.prune(playlists.mapTo(HashSet()) { it.cover })
         val allEdits = JSONObject(saved.getString("edits", "{}").orEmpty())
         for (path in allEdits.keys()) {
             val edit = allEdits.getJSONObject(path)
@@ -314,10 +321,22 @@ object UserLibrary {
         toggleSong(LIKED_ID, song.path)
     }
 
+    /** Its picture stays until Kiku next starts, so an Undo can bring the playlist back whole. */
     fun deletePlaylist(id: String) {
-        playlists.firstOrNull { it.id == id }?.let { Covers.delete(it.cover) }
         playlists.removeAll { it.id == id }
         savePlaylists()
+    }
+
+    /** A playlist deleted by mistake, back where it was. */
+    fun restorePlaylist(playlist: Playlist, at: Int) {
+        if (playlists.any { it.id == playlist.id }) return
+        playlists.add(at.coerceIn(0, playlists.size), playlist)
+        savePlaylists()
+    }
+
+    /** A song taken out of a playlist by mistake, back where it was. */
+    fun putBack(id: String, path: String, at: Int) = update(id) {
+        if (path in it.songPaths) it else it.copy(songPaths = it.songPaths.toMutableList().apply { add(at.coerceIn(0, size), path) })
     }
 
     /** A deleted file takes its playlist entries and edits with it, so a new file at that path starts clean. */
@@ -363,9 +382,16 @@ internal fun songsIn(playlist: Playlist, all: List<Song>): List<Song> {
 // ---------- The Playlists page ----------
 
 @Composable
-internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding: Dp, actions: SongActions) {
+internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding: Dp, actions: SongActions, request: String? = null, onRequestTaken: () -> Unit = {}) {
     // What's open: "p:" and a playlist's id, "g:" and a genre, or null for the overview.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
+    // One picked on the Home page.
+    LaunchedEffect(request) {
+        if (request != null) {
+            open = request
+            onRequestTaken()
+        }
+    }
     val overview = rememberLazyListState()
     val all = songs.orEmpty()
     BackHandler(open != null) { open = null }
@@ -377,7 +403,7 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
             playlist != null -> {
                 val inPlaylist = remember(all, playlist) { songsIn(playlist, all) }
                 SongListPage(inPlaylist, songs == null, "This playlist is empty.\nTap Add songs to fill it.", playlist, currentId, bottomPadding, actions) {
-                    item(contentType = "header") { PlaylistHeader(playlist, inPlaylist, all, onBack = { open = null }) }
+                    item(contentType = "header") { PlaylistHeader(playlist, inPlaylist, all, actions.offerUndo, onBack = { open = null }) }
                 }
             }
             genre != null -> {
@@ -393,6 +419,8 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
 @Composable
 private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPadding: Dp, onPlay: (List<Song>) -> Unit, onOpen: (String) -> Unit) {
     val genres = remember(all) { genreGroups(all) }
+    FollowToTop(state)
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
         item(contentType = "title") {
             Text(
@@ -429,6 +457,8 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
                 ActionRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online") { GenreSorter.answer(true) }
             }
         }
+    }
+    BackToTop(state, bottomPadding)
     }
 }
 
@@ -551,7 +581,7 @@ private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Uni
 
 /** An open playlist's header, with adding songs, renaming and deleting. Liked songs can only be added to. */
 @Composable
-private fun PlaylistHeader(playlist: Playlist, songs: List<Song>, all: List<Song>, onBack: () -> Unit) {
+private fun PlaylistHeader(playlist: Playlist, songs: List<Song>, all: List<Song>, offerUndo: (String, () -> Unit) -> Unit, onBack: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
@@ -584,7 +614,9 @@ private fun PlaylistHeader(playlist: Playlist, songs: List<Song>, all: List<Song
             onCancel = { deleting = false },
         ) {
             deleting = false
+            val at = UserLibrary.playlists.indexOfFirst { it.id == playlist.id }
             UserLibrary.deletePlaylist(playlist.id)
+            offerUndo("Deleted “${playlist.name}”") { UserLibrary.restorePlaylist(playlist, at) }
             onBack()
         }
     }
@@ -647,7 +679,7 @@ private enum class MenuPage { Actions, AddToPlaylist, Edit }
 /** What the three dots on a song open: add it to a playlist, edit its details, remove or delete it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SongMenu(song: Song, openPlaylist: Playlist?, onEdited: (Song) -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
+internal fun SongMenu(song: Song, openPlaylist: Playlist?, onEdited: (Song) -> Unit, onDelete: () -> Unit, onClose: () -> Unit, offerUndo: (String, () -> Unit) -> Unit = { _, _ -> }) {
     var page by remember { mutableStateOf(MenuPage.Actions) }
     when (page) {
         MenuPage.Actions -> ModalBottomSheet(onClose, containerColor = SheetBg, contentColor = Color.White) {
@@ -665,7 +697,9 @@ internal fun SongMenu(song: Song, openPlaylist: Playlist?, onEdited: (Song) -> U
                 MenuRow(Icons.Rounded.Edit, "Edit song details") { page = MenuPage.Edit }
                 if (openPlaylist != null) {
                     MenuRow(Icons.Rounded.RemoveCircleOutline, "Remove from this playlist") {
+                        val at = openPlaylist.songPaths.indexOf(song.path)
                         UserLibrary.toggleSong(openPlaylist.id, song.path)
+                        offerUndo("Removed from ${openPlaylist.name}") { UserLibrary.putBack(openPlaylist.id, song.path, at) }
                         onClose()
                     }
                 }

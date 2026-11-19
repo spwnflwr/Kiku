@@ -50,6 +50,10 @@ object Store {
     var taskbarPlayer = true
     /** Paths of the songs played lately, newest first. */
     var recent = emptyList<String>()
+    /** Draw with Direct3D rather than OpenGL, after OpenGL crashed here. */
+    var direct3d = false
+    /** When crash reports were last looked for, so each is only counted once. */
+    var drawingCheckedAt = 0L
     /** Whether genres the files don't name may be looked up online, or null until the person is asked. */
     var genreLookup: Boolean? = null
     /** Its background colours. */
@@ -60,13 +64,17 @@ object Store {
     var bluetoothDelayMs = 200
     /** Kiku's effects as chosen in Settings, or null to go by what the PC can do. */
     var effects: Effects? = null
+    /** False when the settings file is there but couldn't be read, so nothing gets cleared out on the strength of it. */
+    var readable = true; private set
 
     init {
         load()
     }
 
     fun load() {
-        val json = runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() }
+        val read = runCatching { JSONObject(file.readText()) }
+        readable = read.isSuccess || !file.exists()
+        val json = read.getOrElse { JSONObject() }
         name = json.optString("name")
         termsAccepted = json.optBoolean("termsAccepted")
         sort = SortOrder.entries.firstOrNull { it.name == json.optString("sort") } ?: SortOrder.TitleAz
@@ -79,6 +87,8 @@ object Store {
         closeToTray = json.optBoolean("closeToTray", true)
         taskbarPlayer = json.optBoolean("taskbarPlayer", true)
         recent = json.optJSONArray("recent")?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
+        direct3d = json.optBoolean("direct3d")
+        drawingCheckedAt = json.optLong("drawingCheckedAt")
         genreLookup = if (json.has("genreLookup")) json.optBoolean("genreLookup") else null
         taskbarLook = json.optJSONObject("taskbarLook")?.let { look ->
             val fallback = TaskbarLook()
@@ -123,6 +133,8 @@ object Store {
             .put("closeToTray", closeToTray)
             .put("taskbarPlayer", taskbarPlayer)
             .put("recent", JSONArray(recent))
+            .put("direct3d", direct3d)
+            .put("drawingCheckedAt", drawingCheckedAt)
             .put("genreLookup", genreLookup) // null leaves it out
             .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })).put("cover", taskbarLook.cover))
             .put("volume", volume.toDouble())
@@ -179,10 +191,18 @@ object UserLibrary {
     fun edit(id: String, name: String, description: String, cover: String) =
         changed(playlists.map { if (it.id == id) it.copy(name = name, description = description, cover = cover) else it })
 
-    fun delete(id: String) {
-        playlists.firstOrNull { it.id == id }?.let { Covers.delete(it.cover) }
-        changed(playlists.filterNot { it.id == id })
+    /** Its picture stays until Kiku next starts, so an Undo can bring the playlist back whole. */
+    fun delete(id: String) = changed(playlists.filterNot { it.id == id })
+
+    /** A playlist deleted by mistake, back where it was. */
+    fun restore(playlist: Playlist, at: Int) {
+        if (playlists.none { it.id == playlist.id }) changed(playlists.toMutableList().apply { add(at.coerceIn(0, size), playlist) })
     }
+
+    /** A song taken out of a playlist by mistake, back where it was. */
+    fun putBack(id: String, path: String, at: Int) = changed(
+        playlists.map { if (it.id != id || path in it.songPaths) it else it.copy(songPaths = it.songPaths.toMutableList().apply { add(at.coerceIn(0, size), path) }) }
+    )
 
     fun toggleSong(id: String, path: String) = changed(
         playlists.map { if (it.id != id) it else it.copy(songPaths = if (path in it.songPaths) it.songPaths - path else it.songPaths + path) }

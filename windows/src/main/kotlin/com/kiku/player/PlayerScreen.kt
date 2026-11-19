@@ -172,7 +172,7 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
             val kick = if (glow > 0f) Spectrum.kick() * glow else 0f
             drawRect(Brush.horizontalGradient(listOf(wash.first().copy(alpha = 0.32f + 0.25f * kick), wash.getOrElse(1) { wash.first() }.copy(alpha = 0.1f), Color.Transparent), endX = size.width * 0.55f))
         }
-        SpectrumBars(Modifier.fillMaxSize(), bars = SPECTRUM_BANDS, brush = SolidColor(Color.White.copy(alpha = 0.07f)))
+        // No faint spectrum behind it any more: over the colours it read as grey blobs flickering behind the controls.
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 ArtImage(

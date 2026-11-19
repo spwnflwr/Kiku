@@ -56,11 +56,14 @@ object History {
     /** Called as each song starts. Songs only passing through from Online aren't kept. */
     fun played(song: Song) {
         if (song.passing) return
-        val next = (listOf(song.path) + recent.filterNot { it == song.path }).take(30)
-        if (next == recent) return
-        recent = next
-        Store.recent = next
-        saving.launch { Store.save() }
+        // Never in the way of the song starting: this runs as it opens.
+        runCatching {
+            val next = (listOf(song.path) + recent.filterNot { it == song.path }).take(30)
+            if (next == recent) return
+            recent = next
+            Store.recent = next
+            saving.launch { Store.save() }
+        }
     }
 }
 

@@ -144,12 +144,13 @@ extension EnvironmentValues {
 private let libraryIcon = UIImage(systemName: "music.note.square.stack.fill") != nil ? "music.note.square.stack.fill" : "rectangle.stack.fill"
 
 enum AppTab: Int, CaseIterable, Identifiable {
-    case library, playlists, online
+    case home, library, playlists, online
 
     var id: Int { rawValue }
 
     var label: String {
         switch self {
+        case .home: return "Home"
         case .library: return "Library"
         case .playlists: return "Playlists"
         case .online: return "Online"
@@ -158,6 +159,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .home: return "house.fill"
         case .library: return libraryIcon
         case .playlists: return "music.note.list"
         case .online: return "globe"
@@ -169,10 +171,11 @@ enum AppTab: Int, CaseIterable, Identifiable {
 @Observable final class AppUI {
     static let shared = AppUI()
 
-    var tab = AppTab.library {
-        didSet { previousTab = oldValue }
-    }
-    private(set) var previousTab = AppTab.library
+    var tab = AppTab.home
+    /// Goes up each time the open tab is tapped again, asking its page to go back to the top.
+    var toTop = 0
+    /// A playlist ("p:" and its id) or genre ("g:" and its name) picked on Home, for the Playlists page to open.
+    var openCollection: String?
     var onlineSearch: String?
     var showNowPlaying = false
     var showSettings = false
@@ -180,17 +183,31 @@ enum AppTab: Int, CaseIterable, Identifiable {
     var songToDelete: Song?
     var artColor = Color.kikuDefaultArt
     private(set) var toast: String?
+    /// Takes back what the toast says was just done, such as a song taken out of a playlist by mistake.
+    private(set) var undo: (() -> Void)?
 
     @ObservationIgnored private var toastWork: DispatchWorkItem?
 
     private init() {}
 
-    func say(_ message: String) {
+    func say(_ message: String, undo: (() -> Void)? = nil) {
         toast = message
+        self.undo = undo
         toastWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.toast = nil }
+        let work = DispatchWorkItem { [weak self] in
+            self?.toast = nil
+            self?.undo = nil
+        }
         toastWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (undo == nil ? 2.5 : 5), execute: work) // longer with something to take back
+    }
+
+    func takeBack() {
+        let action = undo
+        toastWork?.cancel()
+        toast = nil
+        undo = nil
+        action?()
     }
 
     func findOnline(_ query: String) {

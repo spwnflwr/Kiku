@@ -336,6 +336,11 @@ object Covers {
     fun delete(name: String) {
         file(name)?.delete()
     }
+
+    /** Pictures of playlists deleted earlier: kept for an Undo while Kiku ran, gone at the next start. */
+    fun prune(inUse: Set<String>) {
+        folder.listFiles()?.filter { it.name !in inUse }?.forEach { it.delete() }
+    }
 }
 
 @Composable

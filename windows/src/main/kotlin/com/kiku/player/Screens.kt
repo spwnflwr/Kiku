@@ -178,6 +178,14 @@ object AppUi {
     var page by mutableStateOf<Page>(Page.Home)
     var showPlayer by mutableStateOf(false)
     var notice by mutableStateOf<String?>(null)
+    /** A way to take back what [notice] says was just done; the notice then offers Undo, and stays a little longer. */
+    var undo by mutableStateOf<(() -> Unit)?>(null)
+
+    /** Says what was just done, with an Undo that runs [takeBack]. */
+    fun offerUndo(text: String, takeBack: () -> Unit) {
+        notice = text
+        undo = takeBack
+    }
     var songToDelete by mutableStateOf<Song?>(null)
     var songToFile by mutableStateOf<Song?>(null)
     var showSettings by mutableStateOf(false)
@@ -229,10 +237,11 @@ fun MainScreen(name: String, onRename: () -> Unit) {
     // Saved even if the lyrics never open. A station has none to look up.
     LaunchedEffect(current?.path) { current?.takeUnless { it.online?.live == true }?.let { fetchLyrics(it) } }
     LaunchedEffect(Player.problem) { Player.problem?.let { AppUi.notice = it } }
-    LaunchedEffect(AppUi.notice) {
+    LaunchedEffect(AppUi.notice, AppUi.undo) {
         if (AppUi.notice != null) {
-            delay(2600)
+            delay(if (AppUi.undo != null) 6_000 else 2_600)
             AppUi.notice = null
+            AppUi.undo = null
             Player.problem = null
         }
     }
@@ -278,6 +287,17 @@ fun MainScreen(name: String, onRename: () -> Unit) {
                 Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp), tint = Accent)
                 Spacer(Modifier.width(8.dp))
                 Text(AppUi.notice.orEmpty(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                AppUi.undo?.let { takeBack ->
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "Undo", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Accent,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).pointerHoverIcon(PointerIcon.Hand).clickable {
+                            takeBack()
+                            AppUi.undo = null
+                            AppUi.notice = null
+                        }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }
@@ -523,8 +543,10 @@ private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
             confirmButton = {
                 TextButton({
                     deleting = false
+                    val at = UserLibrary.playlists.indexOfFirst { it.id == id }
                     UserLibrary.delete(id)
                     AppUi.open(Page.Playlists)
+                    AppUi.offerUndo("Deleted “${playlist.name}”") { UserLibrary.restore(playlist, at) }
                 }) { Text("Delete", color = DangerText, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton({ deleting = false }) { Text("Keep it") } },
@@ -770,8 +792,9 @@ private fun SongMenu(song: Song, playlist: Playlist?, open: Boolean, onPlay: () 
         MenuItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist…", onClose = onClose) { AppUi.songToFile = song }
         if (playlist != null) {
             MenuItem(Icons.Rounded.RemoveCircleOutline, "Remove from this playlist", onClose = onClose) {
+                val at = playlist.songPaths.indexOf(song.path)
                 UserLibrary.toggleSong(playlist.id, song.path)
-                AppUi.notice = "Removed from ${playlist.name}"
+                AppUi.offerUndo("Removed from ${playlist.name}") { UserLibrary.putBack(playlist.id, song.path, at) }
             }
         }
         MenuItem(Icons.Rounded.FolderOpen, "Show in folder", onClose = onClose) {

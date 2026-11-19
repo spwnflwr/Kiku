@@ -30,16 +30,6 @@ extension View {
 }
 
 struct LibraryView: View {
-    @AppStorage("name") private var name = ""
-
-    private var greeting: String {
-        switch Calendar.current.component(.hour, from: Date()) {
-        case 5...11: return "Good morning"
-        case 12...17: return "Good afternoon"
-        default: return "Good evening"
-        }
-    }
-
     var body: some View {
         let songs = MusicLibrary.shared.songs
         let all = songs ?? []
@@ -50,18 +40,10 @@ struct LibraryView: View {
                 emptyText: "No music here yet.\nImport songs from Files, or find some on the Online page."
             ) {
                 HStack(spacing: 14) {
-                    LogoMark().frame(width: 34)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("\(greeting), \(name)")
-                            .font(.system(size: 28, weight: .bold))
-                            .tracking(-0.6)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.8)
-                        Text(songs == nil ? "Loading your library…" : "\(songCount(all.count)) on this device")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Color.kikuSubtle)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Library")
+                        .font(.system(size: 30, weight: .bold))
+                        .tracking(-0.6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         AppUI.shared.showSettings = true
                     } label: {
@@ -73,12 +55,8 @@ struct LibraryView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Settings")
                 }
-                .plainRow(top: 20, bottom: 8, horizontal: 20)
-                DailyCard(songs: all) { song in
-                    let list = sortSongs(all, UserLibrary.shared.sortOrder)
-                    playOrOpen(list, list.firstIndex(of: song) ?? 0)
-                }
-                .plainRow(top: 8, bottom: 2)
+                .plainRow(top: 20, bottom: 4, horizontal: 20)
+                .id(listTop)
             } footer: {
                 if songs?.isEmpty == true {
                     PillButton(label: "Import songs", icon: "square.and.arrow.down") { AppUI.shared.showImporter = true }
@@ -100,6 +78,8 @@ struct SongListPage<Header: View, Footer: View>: View {
     @ViewBuilder let footer: () -> Footer
 
     @State private var query = ""
+    @State private var atTop = true
+    @Environment(\.pageVisible) private var visible
 
     private enum Row: Identifiable {
         case heading(String)
@@ -152,55 +132,66 @@ struct SongListPage<Header: View, Footer: View>: View {
     var body: some View {
         let order = UserLibrary.shared.sortOrder
         let list = shown
-        List {
-            header()
-            HStack(spacing: 10) {
-                SearchField(query: $query, placeholder: "Songs, artists, albums")
-                SortMenu(order: order)
-            }
-            .task(id: query) {
-                if !query.trimmed.isEmpty { try? await Task.sleep(nanoseconds: 180_000_000) }
-                if !Task.isCancelled { search = query.trimmed }
-            }
-            .plainRow(top: 12, bottom: 12)
-            HStack(spacing: 10) {
-                PillButton(label: "Play", icon: "play.fill") { if !list.isEmpty { playOrOpen(list, 0) } }
-                GlassPill(label: "Shuffle", icon: "shuffle") { Player.shared.play(list, shuffled: true) }
-            }
-            .plainRow(top: 4, bottom: 4)
-            if order == .genre && GenreSorter.shared.remaining > 0 {
-                Text("Finding genres online, \(GenreSorter.shared.remaining) left…")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.kikuSubtle)
-                    .plainRow(top: 4, horizontal: 20)
-            }
-            if loading {
-                ForEach(0..<8, id: \.self) { _ in SkeletonRow().plainRow(top: 8, bottom: 8) }
-            }
-            if !loading {
-                if list.isEmpty {
-                    EmptyState(message: query.trimmed.isEmpty ? emptyText : "Nothing matches “\(query)”")
-                        .plainRow()
-                    footer()
-                } else {
-                    ForEach(rows(list)) { row in
-                        switch row {
-                        case let .heading(name):
-                            Text(name)
-                                .font(.system(size: 18, weight: .bold))
-                                .plainRow(top: 14, bottom: 4, horizontal: 20)
-                        case let .song(song, index):
-                            SongRow(song: song, detail: detail(song, order), playlist: playlist) { playOrOpen(list, index) }
-                                .plainRow(top: 7, bottom: 7, horizontal: 16)
+        ScrollViewReader { proxy in
+            List {
+                header()
+                HStack(spacing: 10) {
+                    SearchField(query: $query, placeholder: "Songs, artists, albums")
+                    SortMenu(order: order)
+                }
+                .task(id: query) {
+                    if !query.trimmed.isEmpty { try? await Task.sleep(nanoseconds: 180_000_000) }
+                    if !Task.isCancelled { search = query.trimmed }
+                }
+                .plainRow(top: 12, bottom: 12)
+                // Once the search scrolls up out of sight, the way back up appears.
+                .onAppear { atTop = true }
+                .onDisappear { atTop = false }
+                HStack(spacing: 10) {
+                    PillButton(label: "Play", icon: "play.fill") { if !list.isEmpty { playOrOpen(list, 0) } }
+                    GlassPill(label: "Shuffle", icon: "shuffle") { Player.shared.play(list, shuffled: true) }
+                }
+                .plainRow(top: 4, bottom: 4)
+                if order == .genre && GenreSorter.shared.remaining > 0 {
+                    Text("Finding genres online, \(GenreSorter.shared.remaining) left…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.kikuSubtle)
+                        .plainRow(top: 4, horizontal: 20)
+                }
+                if loading {
+                    ForEach(0..<8, id: \.self) { _ in SkeletonRow().plainRow(top: 8, bottom: 8) }
+                }
+                if !loading {
+                    if list.isEmpty {
+                        EmptyState(message: query.trimmed.isEmpty ? emptyText : "Nothing matches “\(query)”")
+                            .plainRow()
+                        footer()
+                    } else {
+                        ForEach(rows(list)) { row in
+                            switch row {
+                            case let .heading(name):
+                                Text(name)
+                                    .font(.system(size: 18, weight: .bold))
+                                    .plainRow(top: 14, bottom: 4, horizontal: 20)
+                            case let .song(song, index):
+                                SongRow(song: song, detail: detail(song, order), playlist: playlist) { playOrOpen(list, index) }
+                                    .plainRow(top: 7, bottom: 7, horizontal: 16)
+                            }
                         }
                     }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: list.map(\.id))
+            .overlay(alignment: .bottomTrailing) {
+                BackToTop(visible: !atTop) { withAnimation { proxy.scrollTo(listTop, anchor: .top) } }
+            }
+            .onChange(of: AppUI.shared.toTop) { _, _ in
+                if visible { withAnimation { proxy.scrollTo(listTop, anchor: .top) } }
+            }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.immediately)
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: list.map(\.id))
         .background { AppBackground() }
         .statusBarFade()
         .toolbar(.hidden, for: .tabBar)
@@ -301,25 +292,7 @@ private struct SongRow: View {
             .accessibilityLabel("\(song.title), \(song.artist), \(detail)")
             SongMenu(song: song, playlist: playlist)
         }
-        // Inside a playlist a swipe only takes the song out of it. Anywhere else it asks before deleting the file.
-        .swipeActions(edge: .trailing) {
-            if let playlist {
-                Button {
-                    UserLibrary.shared.toggleSong(playlistID: playlist.id, path: song.id)
-                    AppUI.shared.say("Removed from \(playlist.name)")
-                } label: {
-                    Label("Remove", systemImage: "minus.circle")
-                }
-                .tint(Color(hex: 0x4A4A55))
-            } else {
-                Button {
-                    AppUI.shared.songToDelete = song
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                }
-                .tint(Color.kikuDanger)
-            }
-        }
+        // No swipe on a row: sideways turns the page, and a swipe that slipped used to offer to delete the song.
     }
 }
 
@@ -350,7 +323,11 @@ private struct SongMenu: View {
             }
             Button("Edit song details") { editing = true }
             if let playlist {
-                Button("Remove from this playlist") { library.toggleSong(playlistID: playlist.id, path: song.id) }
+                Button("Remove from this playlist") {
+                    let at = playlist.songPaths.firstIndex(of: song.id) ?? 0
+                    library.toggleSong(playlistID: playlist.id, path: song.id)
+                    AppUI.shared.say("Removed from \(playlist.name)") { library.putBack(playlistID: playlist.id, path: song.id, at: at) }
+                }
             }
             Button("Delete from device", role: .destructive) { AppUI.shared.songToDelete = song }
         } label: {

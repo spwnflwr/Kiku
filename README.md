@@ -16,9 +16,11 @@
 
 ## Features
 
-- **Your music, your device.** Plays local audio files, with background playback and lock-screen controls. Swipe a song to the left to delete it from the device: Kiku asks first, with the song's cover in view.
+- **Your music, your device.** Plays local audio files, with background playback and lock-screen controls. A song's menu deletes it from the device: Kiku asks first, with the song's cover in view.
+- **A Home page, and pages you swipe between.** Kiku opens on a greeting, Music of the Day and shelves of what you played lately, what's new, your playlists and your genres. Swipe sideways between Home, Library, Playlists and Online. Once a long list is scrolled down, a button takes it back to the top, and so does tapping its page in the bar again.
+- **Undo.** Taking a song out of a playlist, or deleting a playlist, offers an Undo for a few seconds that puts it back where it was.
 - **Sort and organise.** Sort by title, artist, album, genre or download date, and new songs slot into place by themselves. Kiku offers to arrange your music into genres, reading each file's tags and looking up the rest online. Fix a song's title, artist, album or genre (Kiku keeps your edits; the music file isn't changed).
-- **Playlists and Liked songs.** Playlists and genres show as covers, made from their songs' art, and open onto a big cover with their total length. Give a playlist a picture of your own and a description, and share it as a list of songs. Tap the heart in the player to add a song to Liked songs. Swiping a song inside a playlist only takes it out of the playlist.
+- **Playlists and Liked songs.** Playlists and genres show as covers, made from their songs' art, and open onto a big cover with their total length. Give a playlist a picture of your own and a description, and share it as a list of songs. Tap the heart in the player to add a song to Liked songs.
 - **Lyrics that find themselves.** The first time a song plays, Kiku looks up its lyrics on [LRCLIB](https://lrclib.net) and saves them as a `.txt` file in `Documents/Kiku/Lyrics`. Timed lyrics scroll along with the song, even offline. Edit a file and Kiku uses your version; delete it and Kiku looks again.
 - **A visualizer driven by the actual audio.** No microphone permission needed. The player's Visual view has six looks in the colours of the song's cover (Vinyl, Orb, Halo, Stars, Bars and Waves), cover art pulses with the bass, and songs without cover art get an animated visualizer in its place.
 - **Lossless.** Plays FLAC, WAV and Apple Lossless, marks FLAC and WAV with a badge, and can filter downloads to lossless copies.
@@ -37,7 +39,7 @@
 
 ## Installing on Android
 
-Download `Kiku-1.7.apk` from the [latest release](../../releases/latest) and open it. Android first asks you to let your browser or file manager install apps. Kiku isn't on Google Play, so Play Protect may offer to scan it, or warn that it doesn't know the app: scanning is fine, and its More details link offers to install anyway.
+Download the Kiku `.apk` from the [latest release](../../releases/latest) and open it. Android first asks you to let your browser or file manager install apps. Kiku isn't on Google Play, so Play Protect may offer to scan it, or warn that it doesn't know the app: scanning is fine, and its More details link offers to install anyway.
 
 From 1.4 on, Kiku is signed with its own key. Earlier APKs were signed with a developer test key, which Play Protect treats as suspicious, and which also means 1.4 can't update them: uninstall Kiku 1.3 first. That deletes its playlists, Liked songs and the Online account it created; songs in `Music/Kiku` and lyrics in `Documents/Kiku` stay.
 

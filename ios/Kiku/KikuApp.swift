@@ -344,16 +344,31 @@ struct MainScreen: View {
             if let toast = ui.toast {
                 VStack {
                     Spacer()
-                    Text(toast)
-                        .font(.system(size: 14, weight: .medium))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .liquidGlass(cornerRadius: 16)
-                        .padding(.bottom, 170)
+                    HStack(spacing: 4) {
+                        Text(toast).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                        if ui.undo != nil {
+                            Button {
+                                ui.takeBack()
+                            } label: {
+                                Text("Undo")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(Color.kikuGreen)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, ui.undo == nil ? 16 : 6)
+                    .padding(.vertical, ui.undo == nil ? 10 : 0)
+                    .liquidGlass(cornerRadius: 16)
+                    .padding(.bottom, 170)
                 }
                 .transition(.opacity)
                 .zIndex(2)
-                .allowsHitTesting(false)
+                .allowsHitTesting(ui.undo != nil) // only to reach Undo; the space around it lets touches through
             }
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.9), value: ui.showNowPlaying)
@@ -390,34 +405,35 @@ struct MainScreen: View {
         }
         .onChange(of: player.current?.id) { _, id in
             if id == nil { ui.showNowPlaying = false }
+            if let song = player.current { History.shared.played(song) }
         }
     }
 
     private var askingAboutGenres: Binding<Bool> {
         Binding(
-            get: { !GenreSorter.shared.asked && ui.tab == .library && !ui.showNowPlaying && (library.songs?.count ?? 0) >= 2 },
+            get: { !GenreSorter.shared.asked && (ui.tab == .home || ui.tab == .library) && !ui.showNowPlaying && (library.songs?.count ?? 0) >= 2 },
             set: { _ in }
         )
     }
 
-    /// A real tab view underneath, because it keeps each page's place while taking the others fully off the screen, out
-    /// of reach of screen readers. Kiku draws its own bar, so the system's stays hidden.
+    /// The pages side by side, so a swipe sideways turns to the next one as on Android. Each keeps its place while away,
+    /// and Kiku draws its own bar below.
     private var pages: some View {
         TabView(selection: $ui.tab) {
             ForEach(AppTab.allCases) { page in
                 Group {
                     switch page {
+                    case .home: HomeView()
                     case .library: LibraryView()
                     case .playlists: PlaylistsView()
                     case .online: OnlineView()
                     }
                 }
-                .modifier(PageReveal(page: page))
                 .environment(\.pageVisible, ui.tab == page)
-                .toolbar(.hidden, for: .tabBar)
                 .tag(page)
             }
         }
+        .tabViewStyle(.page(indexDisplayMode: .never))
     }
 
     private var bottomBars: some View {
@@ -442,23 +458,6 @@ struct MainScreen: View {
     }
 }
 
-/// The old page is gone before the new one appears, so two pages' words never show on top of each other, and a small
-/// slide shows which way you went.
-private struct PageReveal: ViewModifier {
-    let page: AppTab
-    @State private var revealed = false
-
-    func body(content: Content) -> some View {
-        content
-            .offset(x: revealed ? 0 : (page.rawValue > AppUI.shared.previousTab.rawValue ? 40 : -40))
-            .opacity(revealed ? 1 : 0)
-            .onAppear {
-                withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.36)) { revealed = true }
-            }
-            .onDisappear { revealed = false }
-    }
-}
-
 /// The floating glass bar for moving between pages. A soft pill glides to whichever one is open.
 private struct BottomNav: View {
     @Namespace private var pill
@@ -469,7 +468,11 @@ private struct BottomNav: View {
             ForEach(AppTab.allCases) { item in
                 let selected = ui.tab == item
                 Button {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) { ui.tab = item }
+                    if selected {
+                        ui.toTop += 1 // tapped again: back to the top of it
+                    } else {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) { ui.tab = item }
+                    }
                 } label: {
                     VStack(spacing: 2) {
                         Image(systemName: item.icon).font(.system(size: 20))
@@ -505,8 +508,8 @@ private struct MiniPlayer: View {
 
     var body: some View {
         let player = Player.shared
+        // No bars moving behind the words: grey ones showed through the glass as a smear.
         ZStack(alignment: .bottom) {
-            SpectrumBars(bars: spectrumBands, color: Color.white.opacity(0.09))
             HStack(spacing: 12) {
                 ArtImage(song: song, live: true)
                     .frame(width: 46, height: 46)
