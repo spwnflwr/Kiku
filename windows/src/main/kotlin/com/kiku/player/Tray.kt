@@ -1,10 +1,9 @@
 package com.kiku.player
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -62,7 +60,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.res.useResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,7 +84,7 @@ import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 import kotlin.math.roundToInt
 
-/** Where the tray panel is open: the screen point that was clicked, or null while it's closed. */
+// tray panel spot
 object TrayUi {
     var panelAt by mutableStateOf<Point?>(null)
     @Volatile var closedAt = 0L
@@ -96,9 +93,14 @@ object TrayUi {
         closedAt = System.currentTimeMillis()
         panelAt = null
     }
+
+    // not on the click that just closed it
+    fun open(at: Point) {
+        if (System.currentTimeMillis() - closedAt > 300) panelAt = at
+    }
 }
 
-/** Kiku's icon by the clock. A click with either button opens [TrayPanelWindow], a double-click Kiku itself. Null without a tray. */
+// tray icon
 @Composable
 fun rememberKikuTrayIcon(onOpen: () -> Unit): TrayIcon? {
     val icon = remember { if (SystemTray.isSupported()) TrayIcon(trayImage(), "Kiku") else null }
@@ -107,9 +109,7 @@ fun rememberKikuTrayIcon(onOpen: () -> Unit): TrayIcon? {
         if (icon == null) return@DisposableEffect onDispose {}
         icon.addMouseListener(object : MouseAdapter() {
             override fun mouseReleased(e: MouseEvent) {
-                // Pressing the icon while the panel is open has just closed it, as a click outside it, so this release
-                // mustn't open it again. The second click of a double-click is the action below's.
-                if (e.clickCount < 2 && System.currentTimeMillis() - TrayUi.closedAt > 300) TrayUi.panelAt = e.locationOnScreen
+                if (e.clickCount < 2) TrayUi.open(e.locationOnScreen)
             }
         })
         icon.addActionListener {
@@ -124,7 +124,7 @@ fun rememberKikuTrayIcon(onOpen: () -> Unit): TrayIcon? {
     return icon
 }
 
-/** The logo at each size Windows may want for the tray, as screens zoom from 100% to 300%. */
+// tray icon sizes
 private fun trayImage(): Image {
     val base = SystemTray.getSystemTray().trayIconSize.width
     val logo = useResource("kiku.png") { ImageIO.read(it) }
@@ -132,7 +132,7 @@ private fun trayImage(): Image {
     return BaseMultiResolutionImage(*sizes.map { shrink(logo, it) }.toTypedArray())
 }
 
-/** Halves step by step, keeping transparency, so a small icon stays crisp rather than jagged. */
+// halve in steps so the icon isnt jagged trash
 private fun shrink(source: BufferedImage, size: Int): BufferedImage {
     var image = source
     while (true) {
@@ -150,13 +150,10 @@ private fun shrink(source: BufferedImage, size: Int): BufferedImage {
 
 internal val TrayPanelWidth = 340.dp
 
-/** How tall the tray panel is, playing something or not. Its insides are laid out to fill exactly this. */
+// panel height
 internal fun trayPanelHeight(playing: Boolean) = if (playing) 300.dp else 164.dp
 
-/**
- * The panel the tray icon opens, beside it, like Windows' own flyouts by the clock. It goes away at a click anywhere
- * outside it, on Escape, or after choosing something in it.
- */
+// tray panel
 @Composable
 fun TrayPanelWindow(onOpen: () -> Unit, onQuit: () -> Unit) {
     val at = TrayUi.panelAt ?: return
@@ -175,33 +172,42 @@ fun TrayPanelWindow(onOpen: () -> Unit, onQuit: () -> Unit) {
             escape
         },
     ) {
+        remember { window.drawWithoutGpu() }
         LaunchedEffect(Unit) {
             roundCorners(window.windowHandle)
             window.isAlwaysOnTop = true
             window.toFront()
-            // Windows lets the app that owns a clicked tray icon take the focus, so Escape reaches the panel.
+            // focus for esc
             runCatching { User32.INSTANCE.SetForegroundWindow(WinDef.HWND(Pointer(window.windowHandle))) }
             window.requestFocus()
         }
-        // Watches the mouse itself rather than waiting for the panel to lose the focus: after a right-click on the tray,
-        // Windows keeps the focus on the taskbar, so the panel would never have had it to lose.
+        // poll the mouse. after a right-click windows never gives us focus, thanks microsoft
         LaunchedEffect(Unit) { closeOnClickOutside(window.windowHandle, TrayUi::close) }
+        // slides up into place instead of just popping on
+        val enter = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { enter.animateTo(1f, tween(280, easing = PageEasing)) }
         CompositionLocalProvider(LocalContentColor provides Color.White, LocalTooltips provides false) {
-            TrayPanel(
-                onOpen = {
-                    TrayUi.close()
-                    onOpen()
-                },
-                onQuit = onQuit,
-            )
+            Box(Modifier.fillMaxSize().background(Color(0xFF111114))) {
+                TrayPanel(
+                    onOpen = {
+                        TrayUi.close()
+                        onOpen()
+                    },
+                    onQuit = onQuit,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = enter.value
+                        translationY = (1f - enter.value) * 16.dp.toPx()
+                    },
+                )
+            }
         }
     }
 }
 
-/** Calls [close] as soon as a mouse button goes down anywhere outside the window [windowHandle], whichever app has the focus. */
+// click outside → close
 internal suspend fun closeOnClickOutside(windowHandle: Long, close: () -> Unit) {
     val handle = WinDef.HWND(Pointer(windowHandle))
-    var wasDown = true // a button still held from the click that opened it doesn't count
+    var wasDown = true // ignore the button still held from the open click
     while (true) {
         delay(30)
         val down = mouseButtonDown()
@@ -212,7 +218,7 @@ internal suspend fun closeOnClickOutside(windowHandle: Long, close: () -> Unit) 
 
 private fun mouseButtonDown() = runCatching { listOf(0x01, 0x02, 0x04).any { User32.INSTANCE.GetAsyncKeyState(it) < 0 } }.getOrDefault(false)
 
-/** Both in the screen's real pixels, so it holds at any display scaling. When either can't be read, it counts as inside. */
+// real px, unknown = inside
 private fun cursorOver(window: WinDef.HWND): Boolean = runCatching {
     val cursor = WinDef.POINT()
     val box = WinDef.RECT()
@@ -220,7 +226,7 @@ private fun cursorOver(window: WinDef.HWND): Boolean = runCatching {
     cursor.x in box.left until box.right && cursor.y in box.top until box.bottom
 }.getOrDefault(true)
 
-/** Above the click when the taskbar is at the bottom (and below it when it's at the top), kept on that screen. */
+// above/below click
 private fun panelCorner(at: Point, size: DpSize): Point {
     val screens = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.defaultConfiguration }
     val screen = screens.firstOrNull { it.bounds.contains(at) } ?: screens.first()
@@ -236,15 +242,12 @@ private fun panelCorner(at: Point, size: DpSize): Point {
     return Point(x, y)
 }
 
-/**
- * What the tray panel shows: the song with its cover's colour washing down from the top, where it's up to, its
- * controls and the volume; underneath, opening Kiku and quitting.
- */
+// panel content
 @Composable
 internal fun TrayPanel(onOpen: () -> Unit, onQuit: () -> Unit, modifier: Modifier = Modifier) {
     val song = Player.current
     val art = rememberArt(song, 160)
-    val shape = RoundedCornerShape(8.dp) // as Windows rounds the window's corners
+    val shape = RoundedCornerShape(8.dp) // rounded
     Column(
         modifier.size(TrayPanelWidth, trayPanelHeight(song != null)).clip(shape)
             .background(Brush.verticalGradient(listOf((art?.color ?: DefaultArtColor).darken(0.62f), Color(0xFF111114))))

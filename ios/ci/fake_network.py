@@ -54,7 +54,7 @@ subprocess.run([sys.executable, "-I", os.path.join(here, "make_flac.py"), os.pat
 FLAC = open(os.path.join(here, "beat.flac"), "rb").read()
 log("test track bytes:", len(AUDIO))
 
-# name, slot free, speed, queue, how they behave when asked for a file
+# peer setup
 UPLOADERS = {
     "moonlit_records": (1, 6_500_000, 0, "ready"),
     "vinylhead": (1, 1_400_000, 0, "flaky"),
@@ -65,7 +65,7 @@ UPLOADERS = {
     "sneaky": (1, 5_000_000, 0, "ready"),
     "quiet_one": (1, 9_000_000, 0, "silent"),
 }
-# Real MPEG frames (silence): Apple's decoder goes by a file's extension, so anything called .mp3 has to really be one.
+# real silent mp3 frames bc apple checks, picky bastard
 MP3 = (bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)) * 1200
 N = len(MP3)
 F = len(FLAC)
@@ -170,7 +170,7 @@ def serve_client(s):
                 continue
             s.sendall(msg(1, b"\1" + pstr(b"welcome") + struct.pack("<I", IP) + pstr(b"x" * 32) + b"\0"))
             s.sendall(msg(160, struct.pack("<I", 1) + pstr(b"forbidden phrase")))
-            s.sendall(msg(64, b"\0" * 100_000))  # an unhandled big message, to be skipped
+            s.sendall(msg(64, b"\0" * 100_000))  # skip the fat message
             client = s
         elif code == 26:
             token = r.u32()
@@ -229,7 +229,7 @@ def guard(fn, *a):
         log("STAND-IN ERROR", fn.__name__, repr(e))
 
 
-# ---------- Strangers using what Kiku shares ----------
+# strangers fucking with kiku's shares
 
 shares_now = 0
 stranger_jobs = {}
@@ -247,7 +247,7 @@ def react_to_share_count(files):
         time.sleep(1)
         stranger("browser_bob", browse_and_attack)
     elif files == 0:
-        stranger("late_larry", expect_nothing)  # sharing is off, so a stranger must get nowhere
+        stranger("late_larry", expect_nothing)  # sharing off, they get nothing
 
 
 def stranger(name, job):
@@ -316,7 +316,7 @@ def browse_and_attack(s):
     expect("the list is one folder, and gives away no real paths", code == 5 and list(folders) == ["Kiku"] and all("/" not in n and "storage" not in n for n in names))
     expect("only audio is offered", bool(names) and all(n.rsplit(".", 1)[-1].lower() in ("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav") for n in names))
 
-    # What the search tree's parent will ask for, now we know what's here.
+    # parent's search
     words = names[0].rsplit(".", 1)[0].replace("-", " ").split()
     parent_query["q"] = " ".join(w for w in words if not w.isdigit())
     browsed.set()
@@ -330,7 +330,7 @@ def browse_and_attack(s):
     contents = R(zlib.decompress(r.b[r.p :]))
     expect("any other folder shows nothing", contents.u32() == 8 and contents.s() == b"C:\\Windows" and contents.u32() == 0)
 
-    # Everything Kiku must refuse, including every way of climbing out of the folder.
+    # every shitty request kiku must refuse, path climbs included
     first = names[0].encode()
     for attack in [
         b"../../../../data/data/com.kiku.player.debug/shared_prefs/kiku.xml",
@@ -350,7 +350,7 @@ def browse_and_attack(s):
         expect("refused %r" % attack[:50], code == 50 and said == attack and reason == b"File not shared.", reason.decode())
 
     wanted = b"Kiku\\" + first
-    # Far too big to be a request: it must be skipped without harm, and the connection keeps working.
+    # huge request, skip it and keep going
     s.sendall(msg(36, bytes(100_000)))
     upload_wanted.update(path=wanted, offset=0)
     s.sendall(msg(43, pstr(wanted)))
@@ -384,7 +384,7 @@ def receive_upload(s, tok):
     original = FLAC if path.lower().endswith(b".flac") else MP3
     log("UPLOAD RECEIVED", path.decode(), "bytes", len(data), "from offset", offset)
     expect("every byte matches the original", data == original[offset:])
-    s.close()  # the downloader closes first
+    s.close()  # downloader closes first
     next_upload_round()
 
 
@@ -479,7 +479,7 @@ def serve_peer_messages(s):
             if UPLOADERS[PATH_OWNER[path]][3] != "silent":
                 s.sendall(msg(44, pstr(path) + struct.pack("<I", 3)))
         elif code == 40:
-            # Kiku is offering a file it shares, to someone who asked for it. We accept.
+            # accept offer
             direction, tok = r.u32(), r.u32()
             path = r.s()
             size = struct.unpack_from("<Q", r.b, r.p)[0]
@@ -520,9 +520,9 @@ def send_file(s, tok, path):
     s.sendall(struct.pack("<I", tok))
     offset = struct.unpack("<Q", read_exact(s, 8))[0]
     if b"Not Really Music" in path:
-        data = b"MZ" + bytes(39_998)  # a program with a music file's name
+        data = b"MZ" + bytes(39_998)  # exe pretending to be music lol nice try
     elif b"Sneaky" in path:
-        data = b"ID3\x04\0\0\0\0\0\0" + bytes(39_990)  # looks like an MP3 until something actually reads it
+        data = b"ID3\x04\0\0\0\0\0\0" + bytes(39_990)  # fake mp3, looks legit till you read it
     else:
         data = FLAC if path.lower().endswith(b".flac") else MP3
     log("FILE START", path.decode(), "offset", offset)
@@ -540,7 +540,7 @@ def send_file(s, tok, path):
         time.sleep(0.05)
     log("FILE SENT", path.decode(), sent)
     try:
-        s.recv(1)  # the downloader closes first
+        s.recv(1)  # downloader closes first
     except OSError:
         pass
 

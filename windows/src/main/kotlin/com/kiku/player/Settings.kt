@@ -1,5 +1,16 @@
 package com.kiku.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.OpenWith
@@ -90,11 +101,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.MouseInfo
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 
@@ -107,19 +118,24 @@ internal enum class SettingsPage(val label: String, val icon: ImageVector) {
     About("About", Icons.Rounded.Info),
 }
 
-/** Settings as Windows 11 lays its own out: the kinds of setting down the side, and the open one's cards beside them. */
+// settings window, win11 style
 @Composable
-internal fun SettingsDialog(name: String, onRename: () -> Unit, start: SettingsPage = SettingsPage.General) {
+internal fun SettingsDialog(name: String, onRename: () -> Unit, start: SettingsPage = SettingsPage.General, bottom: Dp = 0.dp) {
     var page by remember { mutableStateOf(start) }
     fun close() {
         AppUi.showSettings = false
     }
-    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) { // its own width, not a dialog's usual
-        Row(Modifier.width(900.dp).height(640.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg)) {
+    // a panel NOT a Dialog: the dialog ate every click outside it, so you couldnt even pause. now the player bar sits on top and works. esc = Main.kt
+    val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }) {
+        AnimatedVisibility(shown, enter = fadeIn(tween(200))) { Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f))) }
+        Box(Modifier.fillMaxSize().padding(top = 12.dp, bottom = bottom), contentAlignment = Alignment.Center) {
+            AnimatedVisibility(shown, enter = fadeIn(tween(220)) + scaleIn(tween(380, easing = PageEasing), initialScale = 0.94f)) {
+        Row(Modifier.width(900.dp).heightIn(max = 640.dp).fillMaxHeight().clip(RoundedCornerShape(26.dp)).background(SheetBg).pointerInput(Unit) { detectTapGestures { } }) {
             Column(Modifier.width(230.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.03f)).padding(14.dp)) {
                 Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.padding(start = 10.dp, top = 6.dp, bottom = 18.dp))
                 for (each in SettingsPage.entries) {
-                    if (each == SettingsPage.Sharing && Soulseek.account == null) continue // nothing to share without signing in
+                    if (each == SettingsPage.Sharing && Soulseek.account == null) continue // need sign in
                     SettingsTab(each, each == page) { page = each }
                 }
             }
@@ -143,6 +159,8 @@ internal fun SettingsDialog(name: String, onRename: () -> Unit, start: SettingsP
                 }
             }
         }
+            }
+        }
     }
 }
 
@@ -163,7 +181,7 @@ private fun SettingsTab(page: SettingsPage, selected: Boolean, onClick: () -> Un
     }
 }
 
-// ---------- The pages ----------
+// pages
 
 @Composable
 private fun GeneralSettings(name: String, onRename: () -> Unit) {
@@ -185,7 +203,7 @@ private fun GeneralSettings(name: String, onRename: () -> Unit) {
         var radio by remember { mutableIntStateOf(Store.bluetoothDelayMs) }
         fun pick(fraction: Float) {
             radio = (fraction * MAX_BLUETOOTH_DELAY_MS / 10).roundToInt() * 10
-            Store.bluetoothDelayMs = radio // at once, so the visuals show the change while dragging
+            Store.bluetoothDelayMs = radio // live while dragging
         }
         SliderLine(
             Icons.Rounded.Bluetooth, "Bluetooth delay", "$radio ms",
@@ -258,7 +276,7 @@ private fun MusicFolderSettings() {
         downloads = path
         Store.downloadFolder = path
         Store.save()
-        MusicLibrary.reload() // a folder outside the library joins it
+        MusicLibrary.reload() // outside folder joins
     }
     SettingsGroup("Downloads") {
         SettingsRow(
@@ -279,7 +297,7 @@ private fun MusicFolderSettings() {
 
 @Composable
 private fun TaskbarSettings() {
-    // As it looks on this taskbar, with what's playing.
+    // taskbar preview
     if (Player.current != null) {
         val light = remember { taskbarIsLight() }
         Box(
@@ -287,8 +305,13 @@ private fun TaskbarSettings() {
                 .background(if (light) Color(0xFFEEF1F5) else Color(0xFF1C1F26)),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(TaskbarPlayerSize).clip(RoundedCornerShape(8.dp))) { TaskbarPill(light) {} }
+            // live like the real one: buttons, drag moves it, the song opens the panel
+            Box(Modifier.size(TaskbarPlayerSize).clip(RoundedCornerShape(8.dp))) { TaskbarPill(light, movable = true) { TrayUi.open(MouseInfo.getPointerInfo().location) } }
         }
+        Text(
+            "Try it here: play, pause and skip, click the song for the rest, or drag it along the taskbar",
+            fontSize = 12.sp, color = Subtle, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        )
     }
     SettingsGroup(null) {
         ToggleLine(
@@ -308,7 +331,7 @@ private fun TaskbarSettings() {
     val look = TaskbarUi.look
     val effects = Motion.effects
     SettingsGroup("Look") {
-        ToggleLine(Icons.Rounded.Image, "Album cover", "At the right end, fading into the colours", look.cover) { TaskbarUi.restyle(look.copy(cover = it)) }
+        ToggleLine(Icons.Rounded.Image, "Album cover", "At the right end, fading into the colours. Kiku's logo when a song has none", look.cover) { TaskbarUi.restyle(look.copy(cover = it)) }
         SettingsDivider()
         SliderLine(
             Icons.Rounded.Gradient, "Colours", if (look.strength == 0f) "None" else "${(look.strength * 100).roundToInt()}%",
@@ -393,7 +416,7 @@ private fun EffectsSettings() {
     }
 }
 
-/** The three presets side by side, the one in use outlined, and the one that suits this PC marked. */
+// presets
 @Composable
 private fun PresetCards(effects: Effects, suits: EffectsPreset) {
     val chosen = EffectsPreset.of(effects)
@@ -426,12 +449,12 @@ private fun PresetCards(effects: Effects, suits: EffectsPreset) {
     }
 }
 
-/** What Kiku is using of this PC right now, measured every second and a half, so a change below shows its cost. */
+// usage meter
 @Composable
 private fun UsageRow() {
     var usage by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { Usage.sample() } // the first measure only starts the count
+        withContext(Dispatchers.IO) { Usage.sample() } // first one just starts the count
         while (true) {
             delay(1_500)
             usage = withContext(Dispatchers.IO) { Usage.sample() }
@@ -532,13 +555,20 @@ private fun AboutSettings() {
             dismissButton = { TextButton({ erasing = false }) { Text("Keep it") } },
         )
     }
-    if (about) {
-        AlertDialog(
-            onDismissRequest = { about = false },
-            containerColor = SheetBg,
-            icon = { LogoMark(Modifier.width(48.dp)) },
-            title = { Text("Kiku", fontWeight = FontWeight.Bold) },
-            text = {
+    if (about) Dialog(onDismissRequest = { about = false }) {
+        // pops in, and the logo draws itself like on launch
+        val seen = remember { MutableTransitionState(false).apply { targetState = true } }
+        val draw = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { draw.animateTo(1f, tween(1100, delayMillis = 150, easing = CubicBezierEasing(0.65f, 0f, 0.35f, 1f))) }
+        AnimatedVisibility(seen, enter = fadeIn(tween(200)) + scaleIn(tween(380, easing = PageEasing), initialScale = 0.9f)) {
+            Column(
+                Modifier.width(380.dp).clip(RoundedCornerShape(26.dp)).background(SheetBg).padding(horizontal = 26.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LogoMark(Modifier.width(48.dp), progress = draw.value)
+                Spacer(Modifier.height(14.dp))
+                Text("Kiku", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
                 Text(
                     "Made by hannya-man\n\n" +
                         "A personal project: free, open source under the MIT License, and offered as is, with no warranty.\n\n" +
@@ -546,17 +576,17 @@ private fun AboutSettings() {
                         "Free songs from Audius and, through Openverse, Jamendo, ccMixter, Wikimedia Commons and Freesound. " +
                         "Radio stations listed by radio-browser.info.\n\n" +
                         "Plays audio with FFmpeg, used under the LGPL 2.1.",
-                    textAlign = TextAlign.Center,
+                    fontSize = 14.sp, lineHeight = 20.sp, color = Color.White.copy(alpha = 0.8f), textAlign = TextAlign.Center,
                 )
-            },
-            confirmButton = { TextButton({ about = false }) { Text("Close") } },
-        )
+                TextButton({ about = false }, Modifier.align(Alignment.End).padding(top = 8.dp)) { Text("Close") }
+            }
+        }
     }
 }
 
-// ---------- Building blocks ----------
+// building blocks
 
-/** One card of settings under its heading. Rows inside are divided by [SettingsDivider]. */
+// settings card
 @Composable
 private fun SettingsGroup(title: String?, content: @Composable ColumnScope.() -> Unit) {
     if (title != null) {
@@ -571,11 +601,11 @@ private fun SettingsGroup(title: String?, content: @Composable ColumnScope.() ->
     )
 }
 
-/** A hairline between two rows, starting where their words do, as in Apple's lists. */
+// divider
 @Composable
 private fun SettingsDivider() = HorizontalDivider(Modifier.padding(start = 54.dp), color = Color.White.copy(alpha = 0.07f))
 
-/** A setting that opens something, or shows something when [onClick] is null. */
+// link row
 @Composable
 private fun SettingsRow(
     icon: ImageVector,
@@ -612,7 +642,7 @@ private fun SettingsRow(
     }
 }
 
-/** A setting that's on or off, the whole row clickable. */
+// switch row
 @Composable
 private fun ToggleLine(icon: ImageVector, label: String, detail: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(
@@ -633,10 +663,7 @@ private fun ToggleLine(icon: ImageVector, label: String, detail: String, checked
     }
 }
 
-/**
- * A setting set by sliding: its name and value on one line with what it does under them, and the slider across the
- * card below, where it has room to be dragged precisely.
- */
+// slider row
 @Composable
 private fun SliderLine(
     icon: ImageVector,

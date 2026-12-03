@@ -1,7 +1,6 @@
 import XCTest
 
-/// Walks through the whole app on a simulated iPhone against a local stand-in network, saving a screenshot of each stop.
-/// A step that fails is recorded and the tour carries on, so one problem doesn't hide the rest.
+// tour the whole damn app on the fake network w/ screenshots
 final class TourTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -31,7 +30,7 @@ final class TourTests: XCTestCase {
         }
     }
 
-    /// The keyboard can take a few seconds to come up the first time on a fresh simulator.
+    // keyboard takes forever on fresh sims, ugh
     private func type(_ text: String, into field: XCUIElement) {
         field.tap()
         if !app.keyboards.firstMatch.waitForExistence(timeout: 15) {
@@ -39,7 +38,7 @@ final class TourTests: XCTestCase {
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), "tapping a text box brings up the keyboard")
         }
         field.typeText(text)
-        // A fresh simulator can follow the first typing with Apple's one-time "slide to type" introduction.
+        // that fucking "slide to type" popup again
         let introduction = app.otherElements["UIContinuousPathIntroductionView"].buttons["Continue"]
         if introduction.waitForExistence(timeout: 2) { introduction.tap() }
     }
@@ -53,7 +52,7 @@ final class TourTests: XCTestCase {
     func testTour() {
         app.launch()
 
-        // The terms come before anything else
+        // terms first, lawyers happy
         let agree = app.buttons["Agree and continue"]
         XCTAssertTrue(agree.waitForExistence(timeout: 20), "the terms come first")
         pause(1.5)
@@ -65,7 +64,7 @@ final class TourTests: XCTestCase {
         pause(1)
         tap(agree, "Agree and continue")
 
-        // First launch
+        // first launch
         let nameField = app.textFields["name-field"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 20), "the name screen appears")
         pause(1.5)
@@ -73,7 +72,7 @@ final class TourTests: XCTestCase {
         type("Tester", into: nameField)
         tap(app.buttons["Continue"], "Continue")
 
-        // The genre question, on Home, where Kiku opens
+        // genre question
         let arrange = app.alerts.buttons["Arrange"]
         XCTAssertTrue(arrange.waitForExistence(timeout: 20), "the genre question appears")
         snap("02-genre-question")
@@ -81,14 +80,14 @@ final class TourTests: XCTestCase {
         pause(2)
         snap("02b-home")
 
-        // Music of the Day, on Home
+        // music of the day
         tap(app.buttons["Turn on"], "Turn on")
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow While Using App"]
-        if allow.waitForExistence(timeout: 30) { allow.tap() } // it can take a while on a freshly made simulator
+        if allow.waitForExistence(timeout: 30) { allow.tap() } // fresh sims are slow as shit
         pause(7)
         snap("04-music-of-the-day")
 
-        // The library arranged by genre. Sorting is one dropdown beside the search.
+        // genres
         tap(tab("Library"), "Library tab")
         pause(2)
         snap("03-library-by-genre")
@@ -98,7 +97,7 @@ final class TourTests: XCTestCase {
         tap(app.buttons["Genre"].firstMatch, "Genre, in the sort menu")
         pause(1)
 
-        // Playlists
+        // playlists
         tap(tab("Playlists"), "Playlists tab")
         pause(2)
         snap("05-playlists")
@@ -123,7 +122,7 @@ final class TourTests: XCTestCase {
         pause(1)
         snap("08-genre-page")
 
-        // Real audio, and each way of watching it
+        // audio + visuals
         tap(button(startingWith: "Beat Check"), "Beat Check")
         pause(3)
         snap("09-mini-player")
@@ -148,7 +147,7 @@ final class TourTests: XCTestCase {
         tap(app.buttons["Sound"], "Sound")
         pause(2)
         snap("15-sound")
-        // A drag mustn't carry the sheet away (it used to, taking the sliders with it): only Done closes it.
+        // drag mustnt close the eq sheet (it did, took the sliders with it, wtf)
         app.swipeDown(velocity: .fast)
         pause(1)
         XCTAssertTrue(app.buttons["Done"].exists, "a drag leaves the sound sheet where it is")
@@ -161,7 +160,7 @@ final class TourTests: XCTestCase {
         pause(1)
         snap("15b-liked-songs")
 
-        // Online: one step to an account, then a search and a download
+        // online
         tap(tab("Online"), "Online tab")
         pause(2)
         snap("16-sign-in")
@@ -176,21 +175,21 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 15), "signing in leads to the search field")
         snap("17-signed-in")
 
-        // A file that claims to be music but isn't must not be kept.
+        // fake music must get rejected
         type("not really\n", into: search)
         pause(5)
         tap(app.buttons["Download"].firstMatch, "Download")
         XCTAssertTrue(app.staticTexts["That file isn't really music, so it wasn't saved."].waitForExistence(timeout: 15), "the fake song is refused")
         snap("18-fake-refused")
 
-        // The best copy's owner refuses, so Kiku moves on to someone else's by itself.
+        // refused → next source, no crying
         tap(app.buttons["Clear search"], "Clear search")
         type("starboy\n", into: search)
         pause(5)
         snap("18b-results")
         tap(app.buttons.matching(identifier: "Download").firstMatch, "Starboy's Download")
 
-        // A dialog left open while that download finishes and the library refreshes behind it has to stay open.
+        // dialog stays open
         tap(tab("Playlists"), "Playlists tab")
         let back = app.navigationBars.buttons.firstMatch
         if back.waitForExistence(timeout: 2) { back.tap() }
@@ -214,7 +213,7 @@ final class TourTests: XCTestCase {
         tap(app.buttons["Done"], "Done, on the downloads list")
         pause(1)
 
-        // A fake that passes a first look is caught by actually decoding it, and someone else's real copy comes instead.
+        // decoding catches the sneaky fakes
         tap(app.buttons["Clear search"], "Clear search")
         type("die for you\n", into: search)
         pause(5)
@@ -222,7 +221,7 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["In your library"].waitForExistence(timeout: 40), "a fake copy is swapped for a real one")
         snap("19b-fake-swapped")
 
-        // Settings
+        // settings
         tap(tab("Library"), "Library tab")
         pause(2)
         app.swipeDown(velocity: .fast)
@@ -235,8 +234,7 @@ final class TourTests: XCTestCase {
         app.swipeDown(velocity: .fast)
         pause(1)
 
-        // Sharing is explained first. Then strangers on the stand-in network browse, attack and download, and it logs the verdicts.
-        // The switch itself, at the row's right end: tapping a SwiftUI toggle's words doesn't flip it.
+        // sharing gets attacked on purpose, logs who wins
         let shareToggle = app.switches["share-toggle"]
         if shareToggle.waitForExistence(timeout: 5) {
             shareToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
@@ -256,7 +254,7 @@ final class TourTests: XCTestCase {
         app.swipeDown(velocity: .fast)
         pause(1)
 
-        // Deleting a song goes through its menu and asks first; a swipe on its row no longer offers to.
+        // delete via menu, no more swipe disasters
         app.swipeUp(velocity: .slow)
         pause(1)
         let more = app.buttons["More options for Levitating"]
@@ -275,14 +273,14 @@ final class TourTests: XCTestCase {
             XCTFail("Not on screen: Levitating")
         }
 
-        // A swipe sideways turns the page, from Library to Playlists
+        // swipe pages
         app.swipeLeft()
         pause(1.5)
         let newPlaylist = button(startingWith: "New playlist")
         XCTAssertTrue(newPlaylist.waitForExistence(timeout: 5) && newPlaylist.isHittable, "a swipe left turns from Library to Playlists")
         snap("24b-swiped-to-playlists")
 
-        // After a restart the account is still there, read back from the Keychain.
+        // keychain survives restart or we're fucked
         app.terminate()
         app.launch()
         tap(tab("Online"), "Online tab", timeout: 20)

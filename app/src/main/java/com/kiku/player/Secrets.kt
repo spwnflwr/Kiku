@@ -10,10 +10,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Keeps the network password encrypted on the device. The key lives in the Android Keystore, which never hands it to
- * the app, so a copy of the app's saved files alone doesn't reveal the password.
- */
+// keystore password
 internal object Secrets {
     private const val STORE = "AndroidKeyStore"
     private const val ALIAS = "kiku-network-password"
@@ -38,14 +35,14 @@ internal object Secrets {
         return Base64.encodeToString(cipher.iv + cipher.doFinal(plain.toByteArray()), Base64.NO_WRAP)
     }
 
-    /** Null if it can't be read, for example after the keystore was wiped. The person then simply picks a new name. */
+    // null = cant decrypt, pick a new name
     fun decrypt(stored: String): String? = runCatching {
         val bytes = Base64.decode(stored, Base64.NO_WRAP)
         val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_BYTES)) }
         String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES))
     }.getOrNull()
 
-    /** Nobody has to think of it or type it, and because the network sends it unencrypted, it can't be a reused password. */
+    // random pw, the network sends it in plain text (yes really) so never reuse
     fun newPassword(): String {
         val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
         return Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.NO_PADDING or Base64.URL_SAFE)

@@ -8,7 +8,7 @@ private let hop = fftSize / 2
 private let lowestHz: Float = 40
 private let highestHz: Float = 16_000
 
-/// In-place radix-2 FFT. Both arrays must be the same power-of-two size.
+// fft
 func fft(_ re: inout [Float], _ im: inout [Float]) {
     let n = re.count
     var j = 0
@@ -54,7 +54,7 @@ func bandEdgeHz(_ band: Int) -> Float {
     lowestHz * pow(highestHz / lowestHz, Float(band) / Float(spectrumBands))
 }
 
-/// Turns `fftSize` mono samples (-1...1) into `spectrumBands` log-spaced levels (0...1).
+// bands
 final class SpectrumAnalyzer {
     private var re = [Float](repeating: 0, count: fftSize)
     private var im = [Float](repeating: 0, count: fftSize)
@@ -67,7 +67,7 @@ final class SpectrumAnalyzer {
         }
         fft(&re, &im)
         let binHz = sampleRate / Float(fftSize)
-        let fullScale = Float(fftSize) / 4 // what a full-volume sine peaks at under a Hann window
+        let fullScale = Float(fftSize) / 4 // hann sine peak
         for band in 0..<out.count {
             let low = bandEdgeHz(band)
             let high = bandEdgeHz(band + 1)
@@ -78,30 +78,29 @@ final class SpectrumAnalyzer {
                 for bin in first...last { peak = max(peak, re[bin] * re[bin] + im[bin] * im[bin]) }
             }
             let decibels = 10 * log10(peak / (fullScale * fullScale) + 1e-12)
-            // Music gets quieter going up the scale; tilting about 3 dB per octave keeps the treble bars moving.
+            // +3db/oct tilt
             let tilted = decibels + 3 * log2((low * high).squareRoot() / 1000)
             out[band] = min(max((tilted + 55) / 50, 0), 1)
         }
     }
 }
 
-/// Live audio levels for the visualizers, read straight from what the engine plays, so no microphone permission is
-/// needed. Buffers arrive in bursts, so each analyzed frame is stamped with when to show it and revealed at that moment.
+// visualizer levels, no mic permission
 final class Spectrum {
     static let shared = Spectrum()
 
-    /// Current bar heights (0...1). Only touched on the main thread.
+    // main thread only
     private var levels = [Float](repeating: 0, count: spectrumBands)
     private var lastAdvance: UInt64 = 0
     private var fresh = [Float](repeating: 0, count: spectrumBands)
 
-    // Audio thread only.
+    // audio thread only
     private let analyzer = SpectrumAnalyzer()
     private var block = [Float](repeating: 0, count: fftSize)
     private var filled = 0
     private var showAt: UInt64 = 0
 
-    // A short queue of analyzed frames waiting to be shown, guarded by the lock.
+    // frame queue
     private let lock = NSLock()
     private var queue = [[Float]](repeating: [Float](repeating: 0, count: spectrumBands), count: 128)
     private var queueTimes = [UInt64](repeating: 0, count: 128)
@@ -119,13 +118,13 @@ final class Spectrum {
         lock.lock()
         let looked = lastLooked
         lock.unlock()
-        if time > looked + 1_000_000_000 { return } // nobody's looking: save the battery
+        if time > looked + 1_000_000_000 { return } // save battery
         let frames = Int(buffer.frameLength)
         let count = Int(buffer.format.channelCount)
         let rate = Float(buffer.format.sampleRate)
         guard count > 0, rate > 0 else { return }
         let hopTime = UInt64(Double(hop) / Double(rate) * 1e9)
-        // Bluetooth headphones and AirPods play a little behind what the phone sends them, and iOS says by how much.
+        // bt latency from ios
         let latency = UInt64(max(AVAudioSession.sharedInstance().outputLatency, 0) * 1e9)
         showAt = max(showAt, time)
         if showAt > time + 500_000_000 { showAt = time + 500_000_000 }
@@ -148,8 +147,7 @@ final class Spectrum {
         }
     }
 
-    /// Moves the bars on: they jump up instantly and fall gently, like a real level meter. Several views call this each
-    /// frame, and only the first counts.
+    // step bars, first caller wins
     func advance() {
         let time = now()
         if lastAdvance != 0 && time < lastAdvance + 2_000_000 { return }
@@ -167,12 +165,12 @@ final class Spectrum {
         for i in 0..<levels.count { levels[i] = max(fresh[i], levels[i] * fall) }
     }
 
-    /// How hard the low end is hitting right now (0...1), for things that pulse with the beat.
+    // bass 0..1
     func bass() -> Float {
         levels[0..<6].reduce(0, +) / 6
     }
 
-    /// Height of bar `i` of `bars`.
+    // bar height
     func band(_ i: Int, of bars: Int) -> Float {
         let first = i * spectrumBands / bars
         let end = max((i + 1) * spectrumBands / bars, first + 1)
@@ -184,9 +182,7 @@ final class Spectrum {
 
 // MARK: - Drawing
 
-/// Redraws while music is playing and the page is on screen, and stops completely otherwise. `fps` frames a second at
-/// most, whatever the screen's own rate: 60 for the visualizer, and 30 for the glow and bars elsewhere, which look the
-/// same at 30 and would otherwise redraw a 120 Hz screen 120 times a second. Lighter effects keep everything to 30.
+// redraw only while playing + visible, battery matters
 struct LiveCanvas: View {
     @Environment(\.pageVisible) private var visible
     var fps: Double = 30
@@ -205,12 +201,12 @@ struct LiveCanvas: View {
     }
 }
 
-/// Equalizer bars rising from the bottom edge. Silence draws nothing, unless `rest` gives a bar a height to sit at.
+// bars
 struct SpectrumBars: View {
     let bars: Int
     let color: Color
     var rest: ((Int) -> Float)?
-    /// Still bars stay at their resting height instead of following the music.
+    // still bars
     var still = calmMotion
 
     var body: some View {
@@ -220,7 +216,7 @@ struct SpectrumBars: View {
             for i in 0..<bars {
                 let level = still ? (rest?(i) ?? 0) : max(rest?(i) ?? 0, Spectrum.shared.band(i, of: bars))
                 let height = size.height * CGFloat(level)
-                if height < width { continue } // anything shorter would just be a dot
+                if height < width { continue } // min height
                 let bar = CGRect(x: slot * CGFloat(i) + (slot - width) / 2, y: size.height - height, width: width, height: height)
                 context.fill(Path(roundedRect: bar, cornerRadius: width / 2), with: .color(color))
             }
@@ -230,7 +226,7 @@ struct SpectrumBars: View {
 
 private let ringColors = Gradient(colors: [.kikuGreen, Color(hex: 0x4FC3F7), Color(hex: 0xB388FF), Color(hex: 0xFF80AB), .kikuGreen])
 
-/// The live spectrum as a ring: bass at the top, treble at the bottom.
+// ring
 struct SpectrumRing: View {
     var colors = ringColors
 
@@ -262,7 +258,7 @@ struct SpectrumRing: View {
     }
 }
 
-/// Stands in for missing cover art: the logo ringed by the live spectrum.
+// no-cover ring
 struct LiveArt: View {
     var body: some View {
         GeometryReader { geometry in
@@ -278,14 +274,12 @@ struct LiveArt: View {
 
 // MARK: - The visualizer
 
-/// The looks of the full player's Visual view. A tap moves on to the next.
+// visual looks
 private enum VisualStyle: String, CaseIterable {
     case vinyl = "Vinyl", orb = "Orb", halo = "Halo", stars = "Stars", bars = "Bars", waves = "Waves"
 }
 
-/// The big visualizer in the player: a dark stage lit by the cover's colours, and on it one of the looks, drawn as lines
-/// of light. The glow is each line drawn again, wider and fainter, never a blur, so a slow phone keeps up. Lighter
-/// effects draw fewer lines and no glow, but the looks still move: watching them is the point.
+// visualizer stage. glow = wide faint strokes, no blur
 struct VisualizerStage: View {
     let art: Art?
     let color: Color
@@ -331,8 +325,7 @@ struct VisualizerStage: View {
         .accessibilityIdentifier("visualizer")
     }
 
-    /// Two or more of the cover's colours to light the stage with. A cover of one colour gets a neighbouring hue as its
-    /// second, and a grey one a lighter grey, so there's always a pair to blend.
+    // stage colours
     private var colors: [Color] {
         if let palette = art?.palette, palette.count > 1 { return palette }
         let first = art?.palette.first ?? color
@@ -344,13 +337,12 @@ struct VisualizerStage: View {
     }
 }
 
-/// How far a look's own movement has got. It moves on only while the look is drawn, which is while the music plays, so
-/// everything rests when the music does, and never jumps more than a tenth of a second.
+// look clock
 private final class LookClock {
     private(set) var seconds: Double = 0
     private var last: UInt64 = 0
 
-    /// Moves on to now and says by how much, in seconds.
+    // advance
     @discardableResult func tick() -> Double {
         let now = DispatchTime.now().uptimeNanoseconds
         let step = last == 0 || now < last ? 0 : min(Double(now - last) / 1e9, 0.1)
@@ -364,7 +356,7 @@ private func circle(_ hub: CGPoint, _ radius: CGFloat) -> Path {
     Path(ellipseIn: CGRect(x: hub.x - radius, y: hub.y - radius, width: radius * 2, height: radius * 2))
 }
 
-/// A line of light: wide and faint underneath when `glow`, then its colour, then a thin white-hot core.
+// glow line
 private func lightLine(_ context: GraphicsContext, _ path: Path, _ shading: GraphicsContext.Shading, width: CGFloat, glow: Bool, opacity: Double = 1) {
     func style(_ lineWidth: CGFloat) -> StrokeStyle { StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round) }
     var light = context
@@ -384,7 +376,7 @@ private func lightLine(_ context: GraphicsContext, _ path: Path, _ shading: Grap
 
 private func middle(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
 
-/// A closed outline through the middle of each pair of neighbouring points, curving at them, so it has no corners.
+// smooth closed path
 private func smoothLoop(_ points: [CGPoint]) -> Path {
     var path = Path()
     path.move(to: middle(points[points.count - 1], points[0]))
@@ -393,7 +385,7 @@ private func smoothLoop(_ points: [CGPoint]) -> Path {
     return path
 }
 
-/// An open line made the same way, from the first point to the last.
+// smooth open path
 private func smoothLine(_ points: [CGPoint]) -> Path {
     var path = Path()
     path.move(to: points[0])
@@ -402,7 +394,7 @@ private func smoothLine(_ points: [CGPoint]) -> Path {
     return path
 }
 
-/// `values` read in between their entries, so a few bands make a smooth outline.
+// interp
 private func sampled(_ values: [Float], _ at: Float) -> Float {
     let i = min(max(Int(at), 0), values.count - 1)
     let j = min(i + 1, values.count - 1)
@@ -410,7 +402,7 @@ private func sampled(_ values: [Float], _ at: Float) -> Float {
     return values[i] * (1 - f) + values[j] * f
 }
 
-/// The square middle of a cover, filling a circle.
+// cover circle
 private func drawCover(_ context: GraphicsContext, _ image: UIImage, hub: CGPoint, radius: CGFloat) {
     var clipped = context
     clipped.clip(to: circle(hub, radius))
@@ -419,7 +411,7 @@ private func drawCover(_ context: GraphicsContext, _ image: UIImage, hub: CGPoin
     clipped.draw(Image(uiImage: image), in: CGRect(x: hub.x - width * scale / 2, y: hub.y - height * scale / 2, width: width * scale, height: height * scale))
 }
 
-/// The stage: near black, lit by two soft lights in the cover's colours that drift slowly and brighten on the beat.
+// stage bg
 private struct StageLight: View {
     let colors: [Color]
     @State private var clock = LookClock()
@@ -446,10 +438,10 @@ private struct StageLight: View {
 private final class Turntable {
     let clock = LookClock()
     var angle: Double = 0
-    var arm: Double = 1 // 1 on the record, 0 lifted clear of it
+    var arm: Double = 1 // 1 on 0 off
 }
 
-/// A record with the cover for its label, turning while the music plays. The arm lifts off when it's paused.
+// vinyl
 private struct Vinyl: View {
     let image: UIImage?
     let colors: [Color]
@@ -464,14 +456,14 @@ private struct Vinyl: View {
             deck.arm += ((playing ? 1 : 0) - deck.arm) * min(1, step * 5)
             let hub = CGPoint(x: size.width / 2, y: size.height / 2)
             let record = min(size.width, size.height) * 0.38
-            // Light from behind the record, swelling with the bass.
+            // backlight
             let halo = record * (1.32 + 0.06 * beat)
             context.fill(circle(hub, halo), with: .radialGradient(Gradient(stops: [
                 .init(color: colors[0].opacity(0.5 + 0.35 * Double(beat)), location: 0.7),
                 .init(color: colors[1].opacity(0.16), location: 0.86),
                 .init(color: .clear, location: 1),
             ]), center: hub, startRadius: 0, endRadius: halo))
-            // Black vinyl with fine grooves, and two bands of light that stay put while it turns, as on a real one.
+            // grooves
             let disc = circle(hub, record)
             context.fill(disc, with: .color(Color(red: 0.043, green: 0.043, blue: 0.051)))
             var groove = record * 0.42
@@ -507,7 +499,7 @@ private struct Vinyl: View {
     }
 }
 
-/// A tonearm pivoting off the top right of the record: resting on it at `down` 1, swung clear of it at 0.
+// tonearm
 private func tonearm(_ context: GraphicsContext, hub: CGPoint, record: CGFloat, down: Double) {
     let pivot = CGPoint(x: hub.x + record * 0.98, y: hub.y - record * 0.98)
     let degrees = 83 + 25 * down
@@ -521,12 +513,12 @@ private func tonearm(_ context: GraphicsContext, hub: CGPoint, record: CGFloat, 
     }
     let needle = along(pivot, record * 0.8)
     let width = record * 0.035
-    let lift = CGPoint(x: -width, y: width * 1.5) // its shadow falls a little down and to the left
+    let lift = CGPoint(x: -width, y: width * 1.5) // shadow
     line(CGPoint(x: pivot.x + lift.x, y: pivot.y + lift.y), CGPoint(x: needle.x + lift.x, y: needle.y + lift.y), .color(.black.opacity(0.35)), width * 1.2)
     let metal = Gradient(colors: [Color(red: 0.93, green: 0.93, blue: 0.95), Color(red: 0.6, green: 0.6, blue: 0.64)])
     line(along(pivot, -record * 0.16), needle, .linearGradient(metal, startPoint: pivot, endPoint: needle), width)
-    line(along(pivot, -record * 0.2), along(pivot, -record * 0.11), .color(Color(red: 0.33, green: 0.33, blue: 0.36)), width * 2.2) // the counterweight
-    let head = (degrees + 28) * Double.pi / 180 // the headshell, turned in a little
+    line(along(pivot, -record * 0.2), along(pivot, -record * 0.11), .color(Color(red: 0.33, green: 0.33, blue: 0.36)), width * 2.2) // counterweight
+    let head = (degrees + 28) * Double.pi / 180 // headshell
     line(needle, CGPoint(x: needle.x + CGFloat(cos(head)) * record * 0.13, y: needle.y + CGFloat(sin(head)) * record * 0.13), .color(Color(red: 0.85, green: 0.85, blue: 0.87)), width * 1.9)
     context.fill(circle(pivot, record * 0.085), with: .color(Color(red: 0.165, green: 0.165, blue: 0.19)))
     let knob = Gradient(colors: [Color(red: 0.74, green: 0.74, blue: 0.78), Color(red: 0.33, green: 0.33, blue: 0.36)])
@@ -535,12 +527,12 @@ private func tonearm(_ context: GraphicsContext, hub: CGPoint, record: CGFloat, 
 
 private final class OrbState {
     let clock = LookClock()
-    var ripples: [Double] = [-9, -9, -9, -9] // when each ripple set off, in the clock's seconds
+    var ripples: [Double] = [-9, -9, -9, -9] // ripple times
     var lastBeat: Float = 0
     var lastKick: Double = -9
 }
 
-/// A glowing core inside two outlines of light the music pushes out, sending ripples off on the kicks.
+// orb
 private struct Orb: View {
     let colors: [Color]
     @State private var orb = OrbState()
@@ -553,7 +545,7 @@ private struct Orb: View {
             let side = min(size.width, size.height)
             let hub = CGPoint(x: size.width / 2, y: size.height / 2)
             let levels = (0..<24).map { Spectrum.shared.band($0, of: 24) }
-            if beat > 0.45 && beat - orb.lastBeat > 0.08 && t - orb.lastKick > 0.3 { // the bass jumping up: a kick
+            if beat > 0.45 && beat - orb.lastBeat > 0.08 && t - orb.lastKick > 0.3 { // kick
                 if let oldest = orb.ripples.indices.min(by: { orb.ripples[$0] < orb.ripples[$1] }) { orb.ripples[oldest] = t }
                 orb.lastKick = t
             }
@@ -581,7 +573,7 @@ private struct Orb: View {
                 let reach = side * (layer == 0 ? 0.17 : 0.1)
                 let spin = t * (layer == 0 ? 0.18 : -0.26)
                 let outline = (0..<points).map { i -> CGPoint in
-                    // Mirrored, bass at the bottom and treble at the top on both sides.
+                    // mirrored
                     let level = CGFloat(sampled(levels, Float(i < half ? i : points - 1 - i) / Float(half) * Float(levels.count - 1)))
                     let wobble = CGFloat(sin(Double(i) * 6 * Double.pi / Double(points) + t * 0.9 + Double(layer) * 2)) * side * 0.008
                     let angle = Double.pi / 2 + 2 * Double.pi * Double(i) / Double(points) + spin
@@ -594,7 +586,7 @@ private struct Orb: View {
     }
 }
 
-/// The cover in a circle, ringed by fine bars of the music: bass at the bottom, rising both sides to the treble at the top.
+// halo
 private struct Halo: View {
     let image: UIImage?
     let colors: [Color]
@@ -645,8 +637,8 @@ private struct Halo: View {
 private final class StarField {
     let clock = LookClock()
     var angles: [Double]
-    var depths: [Double] // 0 in the middle, 1 at the edge
-    var usual: Double = -1 // the bass over the last second or so; -1 until there is some
+    var depths: [Double] // 0 center 1 edge
+    var usual: Double = -1 // avg bass, -1 till known
 
     init(count: Int) {
         angles = (0..<count).map { _ in Double.random(in: 0..<(2 * .pi)) }
@@ -654,7 +646,7 @@ private final class StarField {
     }
 }
 
-/// Flying through stars: they drift out of a nebula in the cover's colours, and streak past when a kick stands out.
+// stars
 private struct Stars: View {
     let colors: [Color]
     @State private var field = StarField(count: Effects.lighter ? 80 : 150)
@@ -669,8 +661,7 @@ private struct Stars: View {
             let hub = CGPoint(x: size.width / 2, y: size.height / 2)
             let nebula = side * (0.36 + 0.08 * CGFloat(beat))
             context.fill(circle(hub, nebula), with: .radialGradient(Gradient(colors: [colors[0].opacity(0.32 + 0.3 * beat), colors[1].opacity(0.08), .clear]), center: hub, startRadius: 0, endRadius: nebula))
-            // A steady bass line only sets the pace; a kick standing out above it surges into warp. Measured against the
-            // song's own usual bass, so quiet and loud recordings both do it, from the first sound, not the silence before.
+            // warp on kicks only
             if field.usual < 0 {
                 if beat > 0.05 { field.usual = beat }
             } else {
@@ -681,18 +672,18 @@ private struct Stars: View {
             let speed = 0.12 + 0.3 * max(field.usual, 0) + 1.4 * surge
             let reach = max(size.width, size.height) * 0.72
             for i in 0..<field.depths.count {
-                field.depths[i] += step * speed * (0.35 + field.depths[i]) // quicker as they come closer
+                field.depths[i] += step * speed * (0.35 + field.depths[i]) // faster when close
                 if field.depths[i] > 1 {
                     field.depths[i] = 0.03 + Double.random(in: 0..<0.05)
                     field.angles[i] = Double.random(in: 0..<(2 * .pi))
                 }
                 let depth = field.depths[i]
                 let way = CGPoint(x: cos(field.angles[i]), y: sin(field.angles[i]))
-                let far = CGFloat(depth * depth) * reach // squared, so they gather in the distance like real perspective
-                let trail = far * 0.32 * CGFloat(surge) // points of light, streaking only on the surge
+                let far = CGFloat(depth * depth) * reach // perspective
+                let trail = far * 0.32 * CGFloat(surge) // streak on surge
                 let radius = 0.5 + 1.8 * CGFloat(depth)
                 let twinkle = Effects.lighter ? 1 : 0.7 + 0.3 * sin(t * 4 + Double(i) * 1.7)
-                let tint = tints[i % tints.count].opacity(min(max((depth - 0.04) * 2.2, 0), 1) * twinkle) // born faint in the middle
+                let tint = tints[i % tints.count].opacity(min(max((depth - 0.04) * 2.2, 0), 1) * twinkle) // spawn faint
                 let tip = CGPoint(x: hub.x + way.x * far, y: hub.y + way.y * far)
                 if trail < radius * 1.5 {
                     context.fill(circle(tip, radius), with: .color(tint))
@@ -714,7 +705,7 @@ private final class BarPeaks {
     init(count: Int) { peaks = [CGFloat](repeating: 0, count: count) }
 }
 
-/// A skyline of bars on a glossy floor, each with a cap that hangs on at its peak and then drops.
+// bars
 private struct Bars: View {
     let colors: [Color]
     @State private var memory = BarPeaks(count: Effects.lighter ? 28 : 40)
@@ -761,7 +752,7 @@ private final class WaveState {
     var phases = [Double](repeating: 0, count: 4)
 }
 
-/// Ribbons of light flowing across the stage, each following its own part of the music, tapering off at the edges.
+// waves
 private struct Waves: View {
     let colors: [Color]
     @State private var flow = WaveState()
@@ -775,7 +766,7 @@ private struct Waves: View {
             let middle = size.height / 2
             let side = min(size.width, size.height)
             for k in 0..<ribbons {
-                var level: Float = 0 // its share of the music: the bass for the first, then up the scale
+                var level: Float = 0 // band share
                 for part in 0..<4 { level = max(level, Spectrum.shared.band(k * 4 + part, of: 16)) }
                 flow.phases[k] += step * (1.1 + 0.5 * Double(k)) * (0.5 + 2.2 * beat) * (k % 2 == 0 ? 1 : -1)
                 let amplitude = side * 0.26 * (0.12 + CGFloat(level)) * (1 - 0.12 * CGFloat(k))
@@ -783,7 +774,7 @@ private struct Waves: View {
                 let phase = flow.phases[k]
                 let line = (0..<points).map { i -> CGPoint in
                     let x = Double(i) / Double(points - 1)
-                    let taper = pow(max(sin(Double.pi * x), 0), 1.6) // sin(π) comes out a hair below 0, and a power of that is NaN
+                    let taper = pow(max(sin(Double.pi * x), 0), 1.6) // sin(π) < 0 → NaN. keep the max or everything dies
                     let y = sin(2 * Double.pi * waves * x + phase) + 0.35 * sin(2 * Double.pi * waves * 2.1 * x - phase * 1.3 + Double(k))
                     return CGPoint(x: size.width * CGFloat(x), y: middle + CGFloat(taper * y) * amplitude)
                 }

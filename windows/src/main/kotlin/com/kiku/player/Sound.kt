@@ -12,14 +12,14 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
 
-/** One peaking band of the equalizer (the standard "cookbook" filter), for both channels of interleaved stereo. */
+// eq band, biquad cookbook, copied like everyone else
 internal class Band(hz: Float, gainDb: Float, q: Float = 0.8f) {
     private val b0: Float
     private val b1: Float
     private val b2: Float
     private val a1: Float
     private val a2: Float
-    private val state = FloatArray(4) // two delays per channel
+    private val state = FloatArray(4) // delays
 
     init {
         val a = 10.0.pow(gainDb / 40.0)
@@ -52,10 +52,7 @@ internal class Band(hz: Float, gainDb: Float, q: Float = 0.8f) {
     }
 }
 
-/**
- * Keeps a boosted signal under full scale. Loud peaks are pulled down at once and the gain recovers over about a
- * tenth of a second, so it sounds louder rather than distorted.
- */
+// limiter
 internal class Limiter {
     private var gain = 1f
 
@@ -78,10 +75,7 @@ internal class Limiter {
     }
 }
 
-/**
- * Leaves anything up to [SOFT_KNEE] as it is and bends everything louder smoothly towards full scale, never past it.
- * Rounding the peaks off, instead of turning the whole song down to fit them, is what lets a boost sound louder.
- */
+// soft clip, way less nasty than hard clipping
 internal fun softClip(x: Float): Float {
     val size = abs(x)
     if (size <= SOFT_KNEE) return x
@@ -91,12 +85,12 @@ internal fun softClip(x: Float): Float {
 
 private const val SOFT_KNEE = 0.6f
 
-/** A ready-made equalizer setting for the sound itself. */
+// sound preset
 class Preset(val name: String, val levels: List<Float>)
 
 private fun tone(name: String, vararg db: Float) = Preset(name, db.toList())
 
-/** The equalizer and loudness boost. The phones' sound presets, on the same five bands. */
+// eq + boost
 object Eq {
     val bandsHz = listOf(60f, 230f, 910f, 3_600f, 14_000f)
     const val MIN_LEVEL = -15f
@@ -117,9 +111,9 @@ object Eq {
     const val MAX_BOOST = 300
 
     var levels by mutableStateOf(Store.eq.takeIf { it.size == bandsHz.size } ?: List(bandsHz.size) { 0f }); private set
-    /** The preset the bands match, if any: kept across restarts by recognising the saved levels. */
+    // match preset
     var activePreset by mutableStateOf(presets.indexOfFirst { it.levels == levels }.takeIf { it >= 0 }); private set
-    /** Resets to 100% each session, so a forgotten boost can't surprise anyone. */
+    // boost resets each run so nobody blows their ears out
     var boost by mutableIntStateOf(100); private set
 
     @Volatile private var bands = build(levels)
@@ -148,10 +142,10 @@ object Eq {
         boost = percent.coerceIn(100, MAX_BOOST)
     }
 
-    /** Kiku's own volume, 0 to 1 as the slider shows it. It's remembered, unlike the boost. */
+    // volume
     var volume by mutableFloatStateOf(Store.volume); private set
     private var beforeMute = 1f
-    // Loudness is heard on a curve, so half way along the slider sounds about half as loud.
+    // curve, ears are logarithmic
     @Volatile private var volumeGain = Store.volume * Store.volume
     private var gainHeard = volumeGain
 
@@ -171,24 +165,20 @@ object Eq {
 
     private val limiter = Limiter()
 
-    /**
-     * On the audio thread. [beforeVolume] sees the music shaped by the equalizer and boost but not yet turned down by
-     * Kiku's volume, for the visuals: measured after it, Kiku played quietly left the bars and looks all but still.
-     */
+    // audio thread. beforeVolume = visuals hear it BEFORE the volume or they go flat at 5%
     internal fun process(samples: FloatArray, frames: Int, beforeVolume: () -> Unit = {}) {
         for (band in bands) band.process(samples, frames)
         val raise = boost / 100f
         if (raise > 1f) {
-            // Turning a boosted block down until its loudest moment fits, as the limiter does, gave back the whole boost
-            // on any song mastered loud, which is most of them. Bending only the peaks keeps the rest of it louder.
+            // tanh soft clip. the old limiter killed the boost on every loud song, fuck that
             for (i in 0 until frames * 2) samples[i] = softClip(samples[i] * raise)
         } else {
-            limiter.process(samples, frames, 1f) // only stops a raised equalizer band from clipping
+            limiter.process(samples, frames, 1f) // eq clip guard
         }
         beforeVolume()
         val target = volumeGain
         if (target != 1f || gainHeard != 1f) {
-            // Glides across the block, so a jump in volume (muting, say) doesn't click.
+            // ramp so muting doesnt click like shit
             for (f in 0 until frames) {
                 val g = gainHeard + (target - gainHeard) * f / frames
                 samples[f * 2] *= g

@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Keeps the network account in the iOS Keychain, encrypted by the phone's hardware and left out of backups.
+// keychain account
 enum Secrets {
     private static let service = "com.kiku.player.network"
 
@@ -36,7 +36,7 @@ enum Secrets {
         SecItemDelete(query as CFDictionary)
     }
 
-    /// Nobody has to think of it or type it, and because the network sends it unencrypted, it can't be a reused password.
+    // random pw
     static func newPassword() -> String {
         var bytes = [UInt8](repeating: 0, count: 18)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {

@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
 
 class KikuTest {
     init {
-        // Never the person's own folders or settings.
+        // sandbox folders, never the real ones
         val sandbox = File(System.getProperty("java.io.tmpdir"), "kiku-tests").apply { mkdirs() }
         System.setProperty("kiku.data", File(sandbox, "data").path)
         System.setProperty("kiku.music", File(sandbox, "music").apply { mkdirs() }.path)
@@ -54,7 +54,7 @@ class KikuTest {
     fun theVisualsHearTheMusicBeforeKikusVolumeTurnsItDown() {
         Eq.usePreset(0)
         Eq.changeVolume(0.05f, remember = false)
-        Eq.process(FloatArray(2_048), 1_024) // lets the volume settle
+        Eq.process(FloatArray(2_048), 1_024) // settle
         val block = sine(440.0, 1_024, level = 0.5f)
         var seen = 0f
         Eq.process(block, 1_024) { seen = peak(block, 0) }
@@ -79,8 +79,8 @@ class KikuTest {
     fun theLoudnessBoostMakesALoudSongLouderWithoutClipping() {
         Eq.usePreset(0)
         Eq.changeVolume(1f, remember = false)
-        Eq.process(FloatArray(2_048), 1_024) // lets the volume settle
-        fun loudBlock() = sine(440.0, 1_024, level = 0.3f).also { it[100] = 1f } // mastered loud: one moment at full scale
+        Eq.process(FloatArray(2_048), 1_024) // settle
+        fun loudBlock() = sine(440.0, 1_024, level = 0.3f).also { it[100] = 1f } // mastered loud as fuck
         fun rms(s: FloatArray) = sqrt(s.map { it * it }.average())
         try {
             Eq.changeBoost(200)
@@ -98,7 +98,7 @@ class KikuTest {
 
     @Test
     fun theTaskbarPlayerSitsBesideTheClockOrNowhere() {
-        // This PC's own taskbar at 100%: 1680 by 1050, the tray from 1303.
+        // this pc's taskbar
         val bar = Area(0, 1002, 1680, 1050)
         val screen = Area(0, 0, 1680, 1050)
         assertEquals(java.awt.Point(995, 1006), taskbarSpot(bar, Area(1303, 1002, 1680, 1050), screen, 300, 40, 8))
@@ -112,8 +112,18 @@ class KikuTest {
         assertEquals(995 - 600, taskbarSpot(bar, tray, screen, 300, 40, 8, shift = 600)?.x, "dragged out of the way, left of the middle too")
         assertEquals(8, taskbarSpot(bar, tray, screen, 300, 40, 8, shift = 5_000)?.x, "but never off the taskbar's left end")
         assertEquals(995, taskbarHome(bar, tray, 300, 8))
-        // 0xFFFFFFFF instead made every move and raise fail as "invalid window handle", leaving it under the taskbar.
+        // 0xFFFFFFFF broke everything
         assertEquals(-1L, com.sun.jna.Pointer.nativeValue(HWND_TOPMOST.pointer), "Windows' HWND_TOPMOST is -1 in all 64 bits")
+    }
+
+    @Test
+    fun thePlayersChipsCombineButNeverAllGoOff() {
+        assertEquals(PlayerView.Both, PlayerView.Video.tap(PlayerView.Album), "album over the video")
+        assertEquals(PlayerView.VisualVideo, PlayerView.Both.tap(PlayerView.Visual), "the visualizer takes the album's place, the video stays")
+        assertEquals(PlayerView.Visual, PlayerView.VisualVideo.tap(PlayerView.Video), "video off, the visualizer stays")
+        assertEquals(PlayerView.Video, PlayerView.Video.tap(PlayerView.Video), "the last one on stays on")
+        assertEquals(PlayerView.Album, PlayerView.Album.tap(PlayerView.Album), "plain songs always show something")
+        assertEquals(PlayerView.Visual, PlayerView.Album.tap(PlayerView.Visual), "and just swap album and visual")
     }
 
     @Test
@@ -179,6 +189,47 @@ class KikuTest {
         assertEquals("over an hour left", timeLeft(4_000))
     }
 
+    private fun download(stage: Stage, got: Long = 0, total: Long = 8_000_000, note: String? = null) =
+        Download(shared("Music\\The Weeknd - Blinding Lights.mp3", "listener")).apply {
+            this.stage = stage
+            received = got
+            this.total = total
+            this.note = note
+        }
+
+    @Test
+    fun theDownloadsPanelSaysHowFarAlongItIs() {
+        val nothing = summarize(emptyList(), speed = 0)
+        assertEquals("Nothing yet.", nothing.title)
+        assertEquals(0f, nothing.progress)
+
+        val halfway = summarize(listOf(download(Stage.Downloading, got = 4_000_000), download(Stage.Done)), speed = 0)
+        assertEquals("Downloading 1 song", halfway.eyebrow)
+        assertEquals("Almost there.", halfway.title)
+        assertEquals("50%", halfway.big)
+        assertEquals(0.5f, halfway.progress)
+        assertTrue(halfway.moving)
+        assertEquals(megabytes(4_000_000, 8_000_000), halfway.note, "no speed yet, so none shown")
+
+        val finished = summarize(listOf(download(Stage.Done), download(Stage.Done), download(Stage.Failed)), speed = 0)
+        assertEquals("2 songs in your library", finished.eyebrow)
+        assertEquals("All done.", finished.title)
+        assertEquals("2", finished.big)
+        assertEquals(1f, finished.progress, "all done = the whole logo")
+        assertFalse(finished.moving)
+
+        assertEquals("Didn't make it.", summarize(listOf(download(Stage.Failed)), speed = 0).title)
+    }
+
+    @Test
+    fun eachDownloadSaysWhatItsDoing() {
+        assertEquals("Number 3 in line at listener", downloadStatus(download(Stage.Queued, note = "Number 3 in line"), speed = 0))
+        assertEquals("Asking listener…", downloadStatus(download(Stage.Connecting), speed = 0))
+        assertEquals("The uploader is offline.", downloadStatus(download(Stage.Failed, note = "The uploader is offline."), speed = 0))
+        val coming = downloadStatus(download(Stage.Downloading, got = 2_097_152, total = 4_194_304), speed = 1_048_576)
+        assertEquals(megabytes(2_097_152, 4_194_304) + " · ${speedText(1_048_576)} · 2 s left", coming)
+    }
+
     @Test
     fun thePlayOrderKeepsTheListOrShufflesWithTheChosenSongFirst() {
         assertEquals((0 until 5).toList(), Player.arrange(5, 2, shuffled = false))
@@ -236,8 +287,7 @@ class KikuTest {
         )
         val plays = mapOf(others[3].path to 3, others[1].path to 30)
         val picked = suggestions(playlist, playlist + others, plays, liked = emptySet())
-        // Bruno Mars before a song that only shares the genre, however often that one's played; the played one first
-        // of the two that fit as well. Nothing unrelated, and nothing already in the playlist.
+        // suggestion order
         assertEquals(listOf("Nothin' on You", "Talking to the Moon", "telepatía"), picked.map { it.title })
         val unrelated = song("Enter Sandman", artist = "Metallica", genre = "Metal")
         assertEquals(listOf("Enter Sandman"), suggestions(playlist, playlist + listOf(others[2], unrelated), mapOf(unrelated.path to 1), emptySet()).map { it.title }, "nothing fits: what's been played, still")
@@ -272,8 +322,14 @@ class KikuTest {
         Store.taskbarShift = 240
         Store.visualStyle = "Stars"
         Store.plays = mapOf("C:\\Music\\a.mp3" to 4)
+        Store.videos = mapOf("C:\\Music\\a.mp3" to "D:\\Videos\\a.mp4")
+        Store.playerView = "Visual"
+        Store.videoView = "Both"
         Store.save()
         Store.plays = emptyMap()
+        Store.videos = emptyMap()
+        Store.playerView = ""
+        Store.videoView = ""
         Store.downloadFolder = ""
         Store.ownHue = null
         Store.taskbarShift = 0
@@ -294,6 +350,8 @@ class KikuTest {
         assertEquals(240, Store.taskbarShift)
         assertEquals("Stars", Store.visualStyle)
         assertEquals(mapOf("C:\\Music\\a.mp3" to 4), Store.plays)
+        assertEquals(mapOf("C:\\Music\\a.mp3" to "D:\\Videos\\a.mp4"), Store.videos, "a song keeps its music video")
+        assertEquals("Visual" to "Both", Store.playerView to Store.videoView, "the player's view, plain songs and video songs apart")
         Store.ownHue = null
         Store.save()
         Store.load()
@@ -423,10 +481,10 @@ class KikuTest {
         assertEquals("Blinding Lights (Chromatics Remix)", rankSongs(songs, "blinding lights remix", ResultOrder.BestMatch).first().title, "asked for")
     }
 
-    // The conversion the window itself uses for every key, so the test sees exactly what the app sees.
+    // same key conversion
     private val fromWindows = Class.forName("androidx.compose.ui.input.key.KeyEvent_desktopKt").getMethod("toComposeEvent", java.awt.event.KeyEvent::class.java)
 
-    /** What a key press sends: down, the typed character, up. The window's shortcuts only see what the screen leaves. */
+    // key events
     private fun space(source: java.awt.Component): List<KeyEvent> {
         val now = System.currentTimeMillis()
         return listOf(
@@ -460,7 +518,7 @@ class KikuTest {
 
     @Test
     fun windowsOwnFolderPickerTakesItsSettings() {
-        // Everything short of showing it, which needs a person: the options and the starting folder go in and come back.
+        // picker options
         val windows = File(System.getenv("WINDIR") ?: "C:\\Windows")
         var failure: Throwable? = null
         kotlin.concurrent.thread {
@@ -471,6 +529,12 @@ class KikuTest {
                         assertTrue(dialog.options and FileOpenDialog.FOS_PICKFOLDERS != 0, "it picks folders")
                         dialog.folder = windows
                         assertEquals(windows.canonicalPath.lowercase(), dialog.folder?.canonicalPath?.lowercase(), "and opens where it's told")
+                    }
+                    // the file picker: types, windows' memory slot, start folder all taken (ok() throws otherwise)
+                    FileOpenDialog.use { dialog ->
+                        dialog.setUpFile("Choose a music video", PickKind.Video, windows)
+                        assertTrue(dialog.options and FileOpenDialog.FOS_FILEMUSTEXIST != 0, "it picks files that are there")
+                        assertEquals(windows.canonicalPath.lowercase(), dialog.folder?.canonicalPath?.lowercase(), "and starts by the video it already has")
                     }
                 }
             }.exceptionOrNull()

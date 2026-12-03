@@ -1,11 +1,10 @@
 package com.kiku.player
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.heightIn
@@ -15,7 +14,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -55,7 +53,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -66,7 +63,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -86,7 +82,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -98,7 +93,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -144,11 +138,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Where the song is, for whoever draws it: ten times a second while it plays ([often], for lyrics to keep time), four
- * otherwise and while paused. Each change redraws the whole window, and a seek bar creeping a few pixels a second
- * moves less than a pixel a step at four: no smoother at the 144 a fast screen would otherwise ask for.
- */
+// position, 10/s playing, 4 otherwise
 @Composable
 internal fun rememberPosition(often: Boolean = true): State<Long> = produceState(Player.positionMs, often) {
     while (true) {
@@ -157,7 +147,7 @@ internal fun rememberPosition(often: Boolean = true): State<Long> = produceState
     }
 }
 
-// ---------- The bar along the bottom ----------
+// bottom bar
 
 @Composable
 fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
@@ -167,7 +157,7 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
         Modifier.padding(12.dp).fillMaxWidth().height(80.dp)
             .liquidGlass(RoundedCornerShape(22.dp), glass, tint = color.darken(0.45f).copy(alpha = 0.55f)),
     ) {
-        // The song's colours (see Tint) washing in from the left, flaring a little on each kick when the beat glow's on.
+        // colour wash, flares on kick
         val wash = Tint.colors
         val glow = Motion.effects.beatGlow
         Canvas(Modifier.fillMaxSize()) {
@@ -175,7 +165,7 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
             val strength = 0.32f + 0.25f * kick
             drawRect(Brush.horizontalGradient(wash.mapIndexed { i, c -> c.copy(alpha = strength * (1f - i.toFloat() / wash.size)) } + Color.Transparent, endX = size.width * 0.6f))
         }
-        // No faint spectrum behind it any more: over the colours it read as grey blobs flickering behind the controls.
+        // no spectrum here, it looked like grey blobs. ugly as shit
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 ArtImage(
@@ -212,7 +202,7 @@ fun PlayerBar(song: Song, art: Art?, color: Color, glass: HazeState) {
     if (showEqualizer) EqualizerDialog { showEqualizer = false }
 }
 
-/** Whether icon buttons say what they do when the pointer rests on them. Off in small windows, which would cut the hint off. */
+// tooltips, off when small or they get cut
 internal val LocalTooltips = staticCompositionLocalOf { true }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -234,7 +224,7 @@ internal fun IconLabel(icon: ImageVector, label: String, tint: Color = Color.Whi
 
 @Composable
 private fun Heart(song: Song, size: Int) {
-    if (song.passing) return // only heard from Online, not in the library, so there's nothing to keep
+    if (song.passing) return // online only, nothing to keep
     val liked = UserLibrary.isLiked(song)
     val pop by animateFloatAsState(if (liked) 1f else 0.82f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "heart")
     Icon(
@@ -245,7 +235,7 @@ private fun Heart(song: Song, size: Int) {
     )
 }
 
-/** Shuffle, back, play, next and repeat. */
+// transport buttons
 @Composable
 internal fun Controls(compact: Boolean) {
     val big = if (compact) 38 else 64
@@ -264,20 +254,60 @@ internal fun Controls(compact: Boolean) {
     }
 }
 
-// ---------- The full player ----------
+// full player
 
-private enum class PlayerView { Cover, Visual }
+// what the player shows: the album or the visualizer up front (or neither), the music video behind or not
+enum class PlayerView(val album: Boolean, val visual: Boolean, val video: Boolean) {
+    Album(true, false, false), Visual(false, true, false), Video(false, false, true), Both(true, false, true), VisualVideo(false, true, true);
+
+    // a chip tap: album + visual take turns up front, video toggles behind. never all off
+    fun tap(chip: PlayerView): PlayerView {
+        var front = album
+        var visualizer = visual
+        var behind = video
+        when (chip) {
+            Album -> {
+                front = !front
+                if (front) visualizer = false
+            }
+            Visual -> {
+                visualizer = !visualizer
+                if (visualizer) front = false
+            }
+            else -> behind = !behind
+        }
+        return entries.firstOrNull { it.album == front && it.visual == visualizer && it.video == behind } ?: this
+    }
+}
+
+private val VideoChips = listOf(PlayerView.Album, PlayerView.Visual, PlayerView.Video)
+
+private val PlainViews = listOf(PlayerView.Album, PlayerView.Visual)
 
 @Composable
 fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
-    var stage by remember { mutableStateOf(PlayerView.Cover) }
     var showEqualizer by remember { mutableStateOf(false) }
     val position = rememberPosition()
     val glass = remember { HazeState() }
-    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) { // nothing reaches the library underneath
+    val video = remember(song.path, MusicVideos.byPath) { MusicVideos.of(song) }
+    // songs w/ a video remember their own pick, so visual on a plain song doesnt hide your videos
+    val view = if (video != null) AppUi.videoView else AppUi.plainView
+    val videoShown = video != null && view.video
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) { // block clicks underneath
         Box(Modifier.fillMaxSize().glassSource(glass).background(Brush.verticalGradient(listOf(color.darken(0.15f), color.darken(0.6f), Bg)))) {
-            AmbientArt(art)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(0.15f), Color.Black.copy(0.6f)))))
+            Crossfade(videoShown, Modifier.fillMaxSize(), animationSpec = tween(500), label = "playerBackground") { showing ->
+                Box(Modifier.fillMaxSize()) {
+                    if (showing && video != null) {
+                        MusicVideo(video, Modifier.fillMaxSize())
+                        // spotify style shade so the words + controls read over any video
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(0.6f), 0.25f to Color.Black.copy(0.15f), 0.6f to Color.Black.copy(0.15f), 1f to Color.Black.copy(0.85f))))
+                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.42f to Color.Transparent, 0.6f to Color.Black.copy(0.35f), 1f to Color.Black.copy(0.55f))))
+                    } else {
+                        AmbientArt(art)
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(0.15f), Color.Black.copy(0.6f)))))
+                    }
+                }
+            }
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -289,19 +319,25 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                         fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+                VideoButton(song, video != null)
                 Heart(song, 24)
             }
             Row(Modifier.weight(1f).padding(vertical = 24.dp)) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     val side = minOf(maxWidth, maxHeight)
-                    AnimatedContent(stage, transitionSpec = { (fadeIn(tween(400, 90)) + scaleIn(tween(450), 0.96f)) togetherWith fadeOut(tween(200)) }, label = "stage") { shown ->
-                        when (shown) {
-                            // A bigger cover, so the record's label and the halo's cover stay sharp.
-                            PlayerView.Visual -> VisualizerStage(rememberArt(song, 600) ?: art, color, Player.isPlaying, Modifier.size(side))
-                            PlayerView.Cover -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+                    // video on/off keeps whats up front, no pointless re-animate
+                    AnimatedContent(
+                        view, transitionSpec = { (fadeIn(tween(400, 90)) + scaleIn(tween(450), 0.96f)) togetherWith fadeOut(tween(200)) }, label = "stage",
+                        contentKey = { if (it.visual) PlayerView.Visual else if (it.album) PlayerView.Album else PlayerView.Video },
+                    ) { shown ->
+                        when {
+                            // bigger cover so its sharp not blurry crap
+                            shown.visual -> VisualizerStage(rememberArt(song, 600) ?: art, color, Player.isPlaying, Modifier.size(side))
+                            !shown.album -> Spacer(Modifier.size(side)) // the video IS the picture
+                            else -> Box(Modifier.size(side), contentAlignment = Alignment.Center) {
                                 val scale by animateFloatAsState(if (Player.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
                                 val glow = Motion.effects.beatGlow
-                                if (glow > 0f) Canvas(Modifier.fillMaxSize()) { // a soft glow that swells with the bass
+                                if (glow > 0f) Canvas(Modifier.fillMaxSize()) { // bass glow
                                     val beat = Spectrum.bass()
                                     val kick = Spectrum.kick()
                                     val radius = size.minDimension * (0.62f + 0.08f * beat + 0.12f * kick)
@@ -311,7 +347,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                                     art,
                                     Modifier.fillMaxSize(0.9f)
                                         .graphicsLayer {
-                                            val pulse = scale * (1f + if (glow == 0f) 0f else (0.015f * Spectrum.bass() + 0.05f * Spectrum.kick()) * glow) // the cover breathes with the beat
+                                            val pulse = scale * (1f + if (glow == 0f) 0f else (0.015f * Spectrum.bass() + 0.05f * Spectrum.kick()) * glow) // cover pulse
                                             scaleX = pulse
                                             scaleY = pulse
                                         }
@@ -333,7 +369,7 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
             if (song.online?.live == true) LiveBar(compact = false) else SeekBar(position, Player.durationMs, compact = false)
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth()) {
-                StageSwitch(stage, glass, Modifier.align(Alignment.CenterStart)) { stage = it }
+                StageSwitch(view, if (video != null) VideoChips else PlainViews, glass, Modifier.align(Alignment.CenterStart)) { chip -> AppUi.chooseView(view.tap(chip), video != null) }
                 Row(
                     Modifier.align(Alignment.Center).liquidGlass(RoundedCornerShape(44.dp), glass).padding(horizontal = 18.dp, vertical = 8.dp),
                 ) { Controls(compact = false) }
@@ -348,22 +384,25 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
     if (showEqualizer) EqualizerDialog { showEqualizer = false }
 }
 
-/** Cover or Visual: the two words in one quiet capsule, a white pill gliding behind the one showing. */
+// chips: album/visual take turns up front, video plays behind either. each lights up when its on
 @Composable
-private fun StageSwitch(stage: PlayerView, glass: HazeState, modifier: Modifier, onPick: (PlayerView) -> Unit) {
-    val slot = 76.dp
-    val at by animateDpAsState(slot * stage.ordinal, spring(dampingRatio = 0.8f, stiffness = 400f), label = "stageSwitch")
-    Box(modifier.height(44.dp).liquidGlass(RoundedCornerShape(22.dp), glass).padding(4.dp)) {
-        Box(Modifier.offset(x = at).size(slot, 36.dp).clip(RoundedCornerShape(18.dp)).background(Color.White))
-        Row {
-            for (view in PlayerView.entries) {
-                val on by animateFloatAsState(if (view == stage) 1f else 0f, tween(220), label = "stageWord")
-                Box(
-                    Modifier.size(slot, 36.dp).clip(RoundedCornerShape(18.dp)).pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(interactionSource = null, indication = null, onClickLabel = "Show the ${view.name.lowercase()}") { onPick(view) },
-                    contentAlignment = Alignment.Center,
-                ) { Text(view.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lerp(Color.White, Color.Black, on)) }
+private fun StageSwitch(view: PlayerView, chips: List<PlayerView>, glass: HazeState, modifier: Modifier, onTap: (PlayerView) -> Unit) {
+    Row(modifier.height(44.dp).liquidGlass(RoundedCornerShape(22.dp), glass).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (chip in chips) {
+            val lit = when (chip) {
+                PlayerView.Album -> view.album
+                PlayerView.Visual -> view.visual
+                else -> view.video
             }
+            val on by animateFloatAsState(if (lit) 1f else 0f, tween(220), label = "stageChip")
+            if (chip == PlayerView.Video) Box(Modifier.padding(horizontal = 5.dp).size(1.dp, 18.dp).background(Color.White.copy(alpha = 0.22f))) // up front | behind
+            Box(
+                Modifier.height(36.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = on))
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(interactionSource = null, indication = null, onClickLabel = (if (lit) "Hide the " else "Show the ") + chip.name.lowercase()) { onTap(chip) }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(chip.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lerp(Color.White, Color.Black, on)) }
         }
     }
 }
@@ -380,7 +419,7 @@ private fun TitleText(song: Song) {
             )
             if (song.lossless) {
                 Spacer(Modifier.width(10.dp))
-                // A fixed height and a line as tall as the letters, so the word sits in the middle of its pill.
+                // center the damn word
                 Row(Modifier.height(24.dp).liquidGlass(RoundedCornerShape(8.dp)).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.GraphicEq, null, Modifier.size(13.dp), tint = Color.White.copy(alpha = 0.85f))
                     Spacer(Modifier.width(5.dp))
@@ -388,13 +427,13 @@ private fun TitleText(song: Song) {
                 }
             }
         }
-        // Creative Commons music asks to be credited where it plays, so its source and licence show; a station shows where it's from.
+        // cc credit
         val credit = song.online?.let { track -> if (track.live) track.details else track.license?.let { "${track.source}  ·  $it" } }
         if (!credit.isNullOrEmpty()) Text(credit, fontSize = 13.sp, color = Color.White.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** Where the seek bar goes while a station plays: radio has no beginning or end to move between. */
+// radio seek bar
 @Composable
 internal fun LiveBar(compact: Boolean) {
     val glow = if (Motion.calm) 1f else rememberInfiniteTransition(label = "live").animateFloat(0.35f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "liveDot").value
@@ -405,7 +444,7 @@ internal fun LiveBar(compact: Boolean) {
     }
 }
 
-/** Where lyrics would be: a station plays whatever it plays, so there are none to look up. */
+// no lyrics for radio, obviously
 @Composable
 private fun LiveNote(modifier: Modifier) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -413,22 +452,17 @@ private fun LiveNote(modifier: Modifier) {
     }
 }
 
-/**
- * Apple Music-style living background: a tiny copy of the cover stretched across the window, turning slowly. The
- * upscaling does the blurring, so it costs almost nothing.
- */
+// blurry spinning bg, apple music ripoff. ambient is pre-blurred, High = smooth upscale not blocks
 @Composable
 private fun AmbientArt(art: Art?) {
-    // A turn every 50 seconds, moved on in the frames the beat's glow already draws, rather than asking for frames of
-    // its own: every frame of a fast screen redrew the whole window, and the glass blurring it, 144 times a second.
-    // Read only where it's drawn, so the turning redraws the picture without rebuilding the screen.
+    // spins on the glow's frames, no extra frames burning cpu
     val spin = !Motion.calm
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f
         Crossfade(art, Modifier.fillMaxSize(), animationSpec = tween(900), label = "ambient") { a ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (a != null) Image(
-                    a.ambient, null, contentScale = ContentScale.Crop, alpha = 0.7f,
+                    a.ambient, null, contentScale = ContentScale.Crop, alpha = 0.7f, filterQuality = FilterQuality.High,
                     modifier = Modifier.size(140.dp).graphicsLayer { rotationZ = if (spin) Spectrum.pace() / 1e9f * 7.2f % 360f else 0f; scaleX = cover; scaleY = cover },
                 )
             }
@@ -436,13 +470,9 @@ private fun AmbientArt(art: Art?) {
     }
 }
 
-// ---------- Sliders ----------
+// sliders
 
-/**
- * A thin slider that thickens under the pointer, filling with [active] while it's used. [onDrag] reports the live
- * position (null when let go), [onCommit] the final one. Given a [track], such as a rainbow, it shows that instead,
- * with a dot of [active] where the choice is.
- */
+// thin slider
 @Composable
 internal fun ThinSlider(fraction: Float, label: String, onDrag: (Float?) -> Unit, onCommit: (Float) -> Unit, active: Color = Accent, track: Brush? = null) {
     val hover = remember { MutableInteractionSource() }
@@ -503,7 +533,7 @@ internal fun ThinSlider(fraction: Float, label: String, onDrag: (Float?) -> Unit
     }
 }
 
-/** Kiku's own volume: the speaker mutes and unmutes, and the mouse wheel works anywhere over it. */
+// volume
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun VolumeControl(modifier: Modifier = Modifier, active: Color = Accent, wide: Boolean = false) {
@@ -553,11 +583,11 @@ internal fun SeekBar(position: State<Long>, duration: Long, compact: Boolean, ac
     }
 }
 
-// ---------- Equalizer and loudness ----------
+// eq + boost
 
 private fun hzLabel(hz: Float) = if (hz < 1000) "${hz.toInt()}" else "%.1f".format(hz / 1000f).removeSuffix(".0") + "k"
 
-/** Equalizer and loudness boost, with the live spectrum moving behind the band sliders. */
+// eq panel
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EqualizerDialog(onClose: () -> Unit) {
@@ -567,7 +597,7 @@ internal fun EqualizerDialog(onClose: () -> Unit) {
                 Text("Equalizer", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 RoundButton(Icons.Rounded.Close, "Close the equalizer", 36, onClick = onClose)
             }
-            // Every preset in view at once, rather than a row that hides most of them past its edge.
+            // all presets visible, no hidden bullshit
             Text("PRESETS", fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = Subtle, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Eq.presets.forEachIndexed { index, preset -> GlassChip(preset.name, index == Eq.activePreset) { Eq.usePreset(index) } }
@@ -608,7 +638,7 @@ internal fun EqualizerDialog(onClose: () -> Unit) {
     }
 }
 
-/** One equalizer band: drag up to boost, down to cut. The green shows the distance from flat. */
+// eq band
 @Composable
 private fun EqSlider(fraction: Float, onChange: (Float) -> Unit, onCommit: () -> Unit, modifier: Modifier) {
     val change by rememberUpdatedState(onChange)
@@ -637,7 +667,7 @@ private fun EqSlider(fraction: Float, onChange: (Float) -> Unit, onCommit: () ->
     }
 }
 
-// ---------- Lyrics ----------
+// lyrics
 
 @Composable
 private fun LyricsView(song: Song, position: State<Long>, modifier: Modifier) {
@@ -647,7 +677,7 @@ private fun LyricsView(song: Song, position: State<Long>, modifier: Modifier) {
     }
     Box(
         modifier.fillMaxWidth()
-            // Lines fade out at the top and bottom edges.
+            // fade edges
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
@@ -679,12 +709,12 @@ private fun LyricsMessage(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun SyncedLyrics(lines: List<LyricLine>, position: State<Long>) {
-    // Highlight a beat early; it reads as "on time".
+    // a beat early feels on time, trust me
     val active by remember(lines) { derivedStateOf { lines.indexOfLast { it.timeMs <= position.value + 250 } } }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = max(active, 0))
     var userScrolledAt by remember { mutableLongStateOf(0L) }
     var autoScrolling by remember { mutableStateOf(false) }
-    // A scroll Kiku didn't start is the person reading ahead: stop following them around for a few seconds.
+    // user scrolled, leave them the fuck alone for a bit
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && !autoScrolling) userScrolledAt = System.currentTimeMillis()
     }
@@ -697,7 +727,7 @@ private fun SyncedLyrics(lines: List<LyricLine>, position: State<Long>) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         LazyColumn(state = listState, contentPadding = PaddingValues(top = maxHeight * 0.22f, bottom = maxHeight * 0.7f), modifier = Modifier.fillMaxSize()) {
-            // Before the first line, the first one is in focus rather than everything blurred.
+            // first line focused before start
             itemsIndexed(lines) { i, line -> LyricLineText(line.text, i - max(active, 0)) { Player.seek(line.timeMs) } }
         }
     }
@@ -708,8 +738,7 @@ private fun LyricLineText(text: String, distance: Int, onClick: () -> Unit) {
     val isActive = distance == 0
     val alpha by animateFloatAsState(if (isActive) 1f else 0.36f, tween(450), label = "lineAlpha")
     val scale by animateFloatAsState(if (isActive) 1f else 0.94f, spring(dampingRatio = 0.8f, stiffness = 200f), label = "lineScale")
-    // Apple-style depth: lines further from the current one get softer, unless Settings turns it off: every blurred
-    // line is blurred again each time the window draws.
+    // lyric depth blur. pricey as hell
     val blur by animateDpAsState(if (isActive || !Motion.effects.lyricDepth) 0.dp else (min(abs(distance), 4) * 0.7f).dp, label = "lineBlur")
     Text(
         text.ifBlank { "♪" },

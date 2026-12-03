@@ -45,7 +45,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -142,6 +141,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import androidx.compose.ui.text.TextStyle
 
 private enum class PlayerMode { Cover, Visual, Lyrics }
 
@@ -159,10 +159,9 @@ fun NowPlaying(
     var showSound by rememberSaveable { mutableStateOf(false) }
     val duration = ui.duration.takeIf { it > 0 } ?: song.durationMs
 
-    // No live blur behind the glass here: what's behind it is the cover already blurred, and blurring that again as it
-    // turned cost every frame of the music.
+    // no blur here, way too expensive
     val glass: HazeState? = null
-    // A swipe down takes the player away, following the finger; let go before it's gone far and it settles back.
+    // swipe down to close
     var pulled by remember { mutableFloatStateOf(0f) }
     val away = with(LocalDensity.current) { 140.dp.toPx() }
     Box(
@@ -177,7 +176,7 @@ fun NowPlaying(
                     else animate(pulled, 0f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f)) { value, _ -> pulled = value }
                 },
             )
-            .pointerInput(Unit) {}, // swallow touches so they don't reach the library underneath
+            .pointerInput(Unit) {}, // eat touches so they dont leak to the library
     ) {
         Box(
             Modifier.fillMaxSize()
@@ -197,13 +196,13 @@ fun NowPlaying(
                     Text("PLAYING FROM", fontSize = 11.sp, letterSpacing = 1.6.sp, color = Color.White.copy(0.7f))
                     Text(song.online?.source ?: "Your Library", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-                // Likes and playlists hold songs from the library, so a song playing from the internet has neither.
+                // internet song, no likes, sorry
                 if (song.online != null) Spacer(Modifier.size(44.dp)) else LikeButton(song, glass)
             }
 
             val live = song.online?.live == true
             AnimatedContent(
-                if (live && mode == PlayerMode.Lyrics) PlayerMode.Cover else mode, // a station has no lyrics
+                if (live && mode == PlayerMode.Lyrics) PlayerMode.Cover else mode, // no lyrics
                 Modifier.weight(1f),
                 transitionSpec = { (fadeIn(tween(400, delayMillis = 90)) + scaleIn(tween(450), initialScale = 0.96f)) togetherWith fadeOut(tween(200)) },
                 label = "playerMode",
@@ -228,7 +227,7 @@ fun NowPlaying(
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             val scale by animateFloatAsState(if (ui.isPlaying) 1f else 0.84f, spring(dampingRatio = 0.62f, stiffness = 220f), label = "artScale")
                             val side = minOf(maxWidth, maxHeight)
-                            // A soft glow behind the cover that swells with the bass.
+                            // bass glow
                             if (!Motion.calm) Canvas(Modifier.size(side)) {
                                 val beat = Spectrum.bass()
                                 if (beat > 0.02f) {
@@ -240,7 +239,7 @@ fun NowPlaying(
                                 art,
                                 Modifier.size(side)
                                     .graphicsLayer {
-                                        val pulse = scale * (1f + if (Motion.calm) 0f else Spectrum.bass() * 0.025f) // the cover breathes with the beat
+                                        val pulse = scale * (1f + if (Motion.calm) 0f else Spectrum.bass() * 0.025f) // cover pulse
                                         scaleX = pulse
                                         scaleY = pulse
                                     }
@@ -280,7 +279,7 @@ fun NowPlaying(
         SoundPanel(showSound, onClose = { showSound = false })
     }
     BackHandler(onBack = onClose)
-    BackHandler(enabled = showSound) { showSound = false } // added last, so Back closes the panel before the player
+    BackHandler(enabled = showSound) { showSound = false } // last so back closes it first
 }
 
 @Composable
@@ -305,10 +304,7 @@ private fun ModePill(label: String, icon: ImageVector, selected: Boolean, glass:
     if (selected) PillButton(label, icon, Color.White, Color.Black, modifier, onClick) else GlassPill(label, icon, modifier, glass, onClick)
 }
 
-/**
- * Equalizer and loudness boost, with the live spectrum moving behind the band sliders. It rises inside the player
- * instead of as a sheet: a sheet can be dragged, and while it was still sliding open it took drags meant for a slider.
- */
+// eq panel, inside the player not a sheet. sheets drag like shit
 @Composable
 private fun BoxScope.SoundPanel(visible: Boolean, onClose: () -> Unit) {
     AnimatedVisibility(visible, Modifier.matchParentSize(), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
@@ -322,7 +318,7 @@ private fun BoxScope.SoundPanel(visible: Boolean, onClose: () -> Unit) {
     ) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Color(0xFF1A1A20))
-                .pointerInput(Unit) { detectTapGestures { } } // a tap beside the sliders stays on the panel
+                .pointerInput(Unit) { detectTapGestures { } } // stay on the panel
                 .navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
         ) {
             if (Eq.bandsHz.isNotEmpty()) {
@@ -373,7 +369,7 @@ private fun BoxScope.SoundPanel(visible: Boolean, onClose: () -> Unit) {
 
 private fun hzLabel(hz: Int) = if (hz < 1000) "$hz" else "%.1f".format(hz / 1000f).removeSuffix(".0") + "k"
 
-/** One equalizer band: drag up to boost, down to cut. The green shows the distance from flat. */
+// eq band
 @Composable
 private fun EqSlider(fraction: Float, label: String, onChange: (Float) -> Unit, onCommit: () -> Unit, modifier: Modifier) {
     val change by rememberUpdatedState(onChange)
@@ -411,16 +407,16 @@ private fun EqSlider(fraction: Float, label: String, onChange: (Float) -> Unit, 
     }
 }
 
-/** The phone's own media volume, as in Apple Music's player. It follows the volume buttons too. */
+// system volume
 @Composable
 private fun VolumeRow() {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(AudioManager::class.java) }
-    if (audio == null || audio.isVolumeFixed) return // some devices only have a fixed volume
+    if (audio == null || audio.isVolumeFixed) return // some devices have fixed volume, lol ok
     val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var level by remember { mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC)) }
     DisposableEffect(Unit) {
-        // The system notes every volume change in its settings, so watching them catches the buttons as well.
+        // watch volume setting so the buttons work too
         val watcher = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -443,7 +439,7 @@ private fun VolumeRow() {
     }
 }
 
-/** Slide past the phone's own maximum volume. */
+// boost past max, ear damage mode
 @Composable
 private fun LoudnessControl() {
     val range = Loudness.MAX_PERCENT - 100f
@@ -462,21 +458,16 @@ private fun LoudnessControl() {
     }
 }
 
-/**
- * Apple Music-style living background: a tiny copy of the cover stretched across the screen, turning slowly.
- * The upscaling does the blurring, so it looks the same on every Android version and costs almost nothing.
- */
+// blurry spinning bg, apple music ripoff
 @Composable
 private fun AmbientArt(art: Art?) {
-    // A turn every 50 seconds, moved on in the frames the beat's glow already draws rather than asking for frames of
-    // its own, which kept a 120 Hz phone redrawing the whole screen 120 times a second. Read only where it's drawn,
-    // so the turning redraws the picture without rebuilding the screen.
+    // spins on the glow's frames, no extra frames burning the battery
     val spin = !Motion.calm
-    // Clipped because the scaled image overflows the screen, which would show above the player as it slides up.
+    // clip overflow or it peeks out on top
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val cover = hypot(maxWidth.value, maxHeight.value) / 140f * 1.05f
         Crossfade(art, Modifier.fillMaxSize(), animationSpec = tween(900), label = "ambient") { a ->
-            // Full-size box: the crossfade's alpha layer clips to its child's bounds.
+            // full size box or the crossfade clips, dumb
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (a != null) Image(
                     a.ambient, null, contentScale = ContentScale.Crop, alpha = 0.7f,
@@ -495,10 +486,7 @@ private fun TitleBlock(song: Song, small: Boolean) {
 @Composable
 private fun TitleText(song: Song, small: Boolean) {
     Column {
-        Text(
-            song.title, fontSize = if (small) 17.sp else 24.sp, fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.3).sp, maxLines = 1, modifier = Modifier.basicMarquee(),
-        )
+        SlidingTitle(song.title, TextStyle(fontSize = if (small) 17.sp else 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 song.artist, fontSize = if (small) 14.sp else 17.sp, color = Color.White.copy(alpha = 0.7f),
@@ -514,7 +502,7 @@ private fun TitleText(song: Song, small: Boolean) {
                 )
             }
         }
-        // Creative Commons music asks to be credited where it plays, so its source and licence show; a station shows where it's from.
+        // cc credit
         val credit = song.online?.let { track -> if (track.live) track.details else track.license?.let { "${track.source}  ·  $it" } }
         if (!small && !credit.isNullOrEmpty()) {
             Text(credit, fontSize = 12.sp, color = Color.White.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -522,7 +510,7 @@ private fun TitleText(song: Song, small: Boolean) {
     }
 }
 
-/** In place of the seek bar while a station plays: radio has no beginning or end to move between. */
+// radio seek bar
 @Composable
 private fun LiveBar() {
     val glow = if (Motion.calm) 1f else {
@@ -535,7 +523,7 @@ private fun LiveBar() {
     }
 }
 
-/** A thin slider that thickens while dragged. [onDrag] reports the live position (null when let go), [onCommit] the final one. */
+// thin slider
 @Composable
 private fun ThinSlider(fraction: Float, label: String, onDrag: (Float?) -> Unit, onCommit: (Float) -> Unit) {
     var dragging by remember { mutableStateOf(false) }
@@ -601,7 +589,7 @@ private fun SeekBar(position: State<Long>, duration: Long, onSeek: (Long) -> Uni
     }
 }
 
-/** The transport controls, floating in one glass capsule. */
+// transport
 @Composable
 private fun Controls(ui: PlayerUi, player: Player, glass: HazeState?) {
     Row(
@@ -628,17 +616,17 @@ private fun Controls(ui: PlayerUi, player: Player, glass: HazeState?) {
     }
 }
 
-// ---------- Lyrics ----------
+// lyrics
 
 @Composable
 private fun LyricsView(song: Song, position: State<Long>, onSeek: (Long) -> Unit, modifier: Modifier) {
-    val lyrics by produceState<Lyrics>(Lyrics.Loading, song) { // the whole song: editing its name should look again
+    val lyrics by produceState<Lyrics>(Lyrics.Loading, song) { // whole song key
         value = Lyrics.Loading
         value = fetchLyrics(song)
     }
     Box(
         modifier.fillMaxWidth()
-            // Fade lines out at the top and bottom edges.
+            // fade edges
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
@@ -673,7 +661,7 @@ private fun LyricsMessage(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun SyncedLyrics(lines: List<LyricLine>, position: State<Long>, onSeek: (Long) -> Unit) {
-    // Highlight a beat early; it reads as "on time".
+    // a beat early feels on time, trust me
     val active by remember(lines) { derivedStateOf { lines.indexOfLast { it.timeMs <= position.value + 250 } } }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = max(active, 0))
     val dragged by listState.interactionSource.collectIsDraggedAsState()
@@ -682,7 +670,7 @@ private fun SyncedLyrics(lines: List<LyricLine>, position: State<Long>, onSeek: 
         if (dragged) lastDrag = Long.MAX_VALUE else if (lastDrag == Long.MAX_VALUE) lastDrag = SystemClock.uptimeMillis()
     }
     LaunchedEffect(active) {
-        // Let the user browse; resume following 3s after they let go.
+        // user scrolling, leave them the fuck alone for 3s
         if (active < 0 || SystemClock.uptimeMillis() - lastDrag < 3_000) return@LaunchedEffect
         val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == active }
         if (item != null) listState.animateScrollBy(item.offset.toFloat(), tween(700, easing = FastOutSlowInEasing))
@@ -706,8 +694,7 @@ private fun LyricLineText(text: String, distance: Int, sharp: Boolean, onClick: 
     val isActive = distance == 0
     val alpha by animateFloatAsState(if (isActive) 1f else 0.36f, tween(450), label = "lineAlpha")
     val scale by animateFloatAsState(if (isActive) 1f else 0.94f, spring(dampingRatio = 0.8f, stiffness = 200f), label = "lineScale")
-    // Apple-style depth: lines further from the current one get softer (Android 12+; ignored on older versions). Not
-    // with lighter effects: every blurred line is blurred again each time the screen draws.
+    // lyric depth blur, 12+, off w/ lighter, expensive as fuck
     val blur by animateDpAsState(if (isActive || sharp || Motion.lighter) 0.dp else (min(abs(distance), 4) * 0.7f).dp, label = "lineBlur")
     Text(
         text.ifBlank { "♪" },

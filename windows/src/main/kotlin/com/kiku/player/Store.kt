@@ -15,23 +15,23 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 
-/** Windows' own folders, wherever the person moved them (OneDrive often takes Music and Documents). */
+// known folders (onedrive steals music and docs lol)
 object Folders {
     private fun known(id: com.sun.jna.platform.win32.Guid.GUID, fallback: String) =
         runCatching { File(Shell32Util.getKnownFolderPath(id)) }.getOrNull() ?: File(System.getProperty("user.home"), fallback)
 
-    // The kiku.* properties let tests and screenshots use folders of their own, never the person's.
+    // kiku.* props for tests, NEVER the real folders
     val music: File by lazy { System.getProperty("kiku.music")?.let(::File) ?: known(KnownFolders.FOLDERID_Music, "Music") }
     val documents: File by lazy { System.getProperty("kiku.documents")?.let(::File) ?: known(KnownFolders.FOLDERID_Documents, "Documents") }
-    /** Kiku's own settings, which never leave this PC. */
+    // settings
     val data: File by lazy {
         (System.getProperty("kiku.data")?.let(::File) ?: File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Kiku")).apply { mkdirs() }
     }
-    /** Where downloads are saved: the folder chosen in Settings, or the Kiku folder inside the Music folder. */
+    // download folder
     val downloads: File get() = Store.downloadFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(music, "Kiku")
 }
 
-/** Settings and everything the person organises, kept as one small JSON file. A test can point it elsewhere. */
+// kiku.json
 object Store {
     var file = File(Folders.data, "kiku.json")
     var name = ""
@@ -41,42 +41,47 @@ object Store {
     var folders = emptyList<String>()
     var playlists = emptyList<Playlist>()
     var netUser = ""
-    /** Encrypted by Windows for this account: see Secrets. */
+    // encrypted, see Secrets
     var netPass = ""
     var shareOn = false
-    /** Whether Kiku has said once that closing the window leaves it playing in the tray. */
+    // tray hint shown
     var toldAboutTray = false
-    /** Whether closing the window leaves Kiku playing in the tray, rather than quitting. */
+    // close to tray
     var closeToTray = true
-    /** Whether a small player sits in the taskbar beside the clock while music plays. */
+    // taskbar player on
     var taskbarPlayer = true
-    /** Paths of the songs played lately, newest first. */
+    // recent
     var recent = emptyList<String>()
-    /** How many times each song has been played, by path, for suggestions. */
+    // play counts
     var plays = emptyMap<String, Int>()
-    /** Draw with Direct3D rather than OpenGL, after OpenGL crashed here. */
+    // d3d instead of gl after gl crashed
     var direct3d = false
-    /** When crash reports were last looked for, so each is only counted once. */
+    // last crash check
     var drawingCheckedAt = 0L
-    /** Whether genres the files don't name may be looked up online, or null until the person is asked. */
+    // genre lookup ok? null = havent asked
     var genreLookup: Boolean? = null
-    /** Its background colours. */
+    // bg colours
     var taskbarLook = TaskbarLook()
-    /** Kiku's own volume, 0 to 1 as its slider shows it. */
+    // volume
     var volume = 1f
-    /** How far a Bluetooth speaker plays behind what Kiku sends it, which the visuals wait for. Windows doesn't say. */
+    // bt delay
     var bluetoothDelayMs = 200
-    /** Kiku's effects as chosen in Settings, or null to go by what the PC can do. */
+    // effects, null = auto
     var effects: Effects? = null
-    /** Where downloads are saved, as chosen in Settings; empty for the Kiku folder inside the Music folder. */
+    // download folder, empty = default
     var downloadFolder = ""
-    /** The person's own colour for Kiku, a point on the colour wheel from 0 to 1, or null to take it from the music. */
+    // own hue, null = music
     var ownHue: Float? = null
-    /** How far left of its place by the clock the taskbar player was dragged, in screen points. */
+    // taskbar drag offset
     var taskbarShift = 0
-    /** The visualizer look chosen last. */
+    // last visual
     var visualStyle = ""
-    /** False when the settings file is there but couldn't be read, so nothing gets cleared out on the strength of it. */
+    // music videos, song path -> video path
+    var videos = emptyMap<String, String>()
+    // player view for plain songs / songs w/ a video
+    var playerView = ""
+    var videoView = ""
+    // false = unreadable, dont wipe anything you idiot
     var readable = true; private set
 
     init {
@@ -118,11 +123,13 @@ object Store {
         ownHue = if (json.has("ownHue")) json.optDouble("ownHue").toFloat().coerceIn(0f, 1f) else null
         taskbarShift = json.optInt("taskbarShift").coerceAtLeast(0)
         visualStyle = json.optString("visualStyle")
+        playerView = json.optString("playerView")
+        videoView = json.optString("videoView")
+        videos = json.optJSONObject("videos")?.let { v -> v.keySet().associateWith { v.optString(it) }.filterValues { it.isNotEmpty() } }.orEmpty()
         bluetoothDelayMs = json.optInt("bluetoothDelayMs", 200).coerceIn(0, MAX_BLUETOOTH_DELAY_MS)
         effects = json.optJSONObject("effects")?.let(Effects::fromJson) ?: when {
             !json.has("lighterEffects") -> null
-            // The one switch there was before: on, it meant no blur and nothing moving, the beat's glow included. Its
-            // nearest is Balanced, which keeps the blur off but lets the beat glow again.
+            // old lighterEffects → Balanced
             json.optBoolean("lighterEffects") -> EffectsPreset.Balanced.effects
             else -> EffectsPreset.Best.effects
         }
@@ -135,7 +142,8 @@ object Store {
         }.orEmpty()
     }
 
-    /** Written to a new file then swapped in, so a crash mid-save can't lose the playlists. */
+    // write tmp then swap, a crash mid-save wont eat the playlists. one at a time: history saves off-thread and two writers mangled the same .new file
+    @Synchronized
     fun save() {
         val json = JSONObject()
             .put("name", name)
@@ -153,15 +161,18 @@ object Store {
             .put("plays", JSONObject(plays))
             .put("direct3d", direct3d)
             .put("drawingCheckedAt", drawingCheckedAt)
-            .put("genreLookup", genreLookup) // null leaves it out
+            .put("genreLookup", genreLookup) // null = skip
             .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })).put("cover", taskbarLook.cover))
             .put("volume", volume.toDouble())
             .put("downloadFolder", downloadFolder)
-            .put("ownHue", ownHue?.toDouble()) // null leaves it out
+            .put("ownHue", ownHue?.toDouble()) // null = skip
             .put("taskbarShift", taskbarShift)
             .put("visualStyle", visualStyle)
+            .put("videos", JSONObject(videos))
+            .put("playerView", playerView)
+            .put("videoView", videoView)
             .put("bluetoothDelayMs", bluetoothDelayMs)
-            .put("effects", effects?.toJson()) // null leaves it out
+            .put("effects", effects?.toJson()) // null = skip
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))
         runCatching {
             file.parentFile?.mkdirs()
@@ -172,9 +183,9 @@ object Store {
     }
 }
 
-// ---------- Playlists and sorting ----------
+// playlists + sorting
 
-/** [cover] names a picture the person chose, kept by [Covers]; empty means the songs' own art makes the cover. */
+// custom cover, empty = song art
 data class Playlist(val id: String, val name: String, val songPaths: List<String>, val description: String = "", val cover: String = "")
 
 const val LIKED_ID = "liked"
@@ -190,7 +201,7 @@ enum class SortOrder(val label: String) {
     Oldest("Oldest"),
 }
 
-/** What the person has organised. The music files themselves are never changed. */
+// playlists etc, files never touched
 object UserLibrary {
     var playlists by mutableStateOf(Store.playlists); private set
     var sortOrder by mutableStateOf(Store.sort); private set
@@ -213,15 +224,15 @@ object UserLibrary {
     fun edit(id: String, name: String, description: String, cover: String) =
         changed(playlists.map { if (it.id == id) it.copy(name = name, description = description, cover = cover) else it })
 
-    /** Its picture stays until Kiku next starts, so an Undo can bring the playlist back whole. */
+    // keep pic for undo
     fun delete(id: String) = changed(playlists.filterNot { it.id == id })
 
-    /** A playlist deleted by mistake, back where it was. */
+    // undo delete
     fun restore(playlist: Playlist, at: Int) {
         if (playlists.none { it.id == playlist.id }) changed(playlists.toMutableList().apply { add(at.coerceIn(0, size), playlist) })
     }
 
-    /** A song taken out of a playlist by mistake, back where it was. */
+    // undo remove
     fun putBack(id: String, path: String, at: Int) = changed(
         playlists.map { if (it.id != id || path in it.songPaths) it else it.copy(songPaths = it.songPaths.toMutableList().apply { add(at.coerceIn(0, size), path) }) }
     )
@@ -236,25 +247,25 @@ object UserLibrary {
 
     fun isLiked(song: Song) = playlists.firstOrNull { it.id == LIKED_ID }?.let { song.path in it.songPaths } == true
 
-    /** Liked songs is an ordinary playlist that appears with the first like, always first. */
+    // liked songs, always first
     fun toggleLiked(song: Song) {
         if (playlists.none { it.id == LIKED_ID }) changed(listOf(Playlist(LIKED_ID, "Liked songs", emptyList())) + playlists)
         toggleSong(LIKED_ID, song.path)
     }
 
-    /** A deleted file takes its playlist entries with it, so a new file at that path starts clean. */
+    // deleted file clears its entries
     fun forget(song: Song) = changed(playlists.map { it.copy(songPaths = it.songPaths - song.path) })
 }
 
 fun songsIn(playlist: Playlist, all: List<Song>): List<Song> {
     val byPath = all.associateBy { it.path }
-    return playlist.songPaths.mapNotNull { byPath[it] } // a file removed outside Kiku simply stops showing
+    return playlist.songPaths.mapNotNull { byPath[it] } // gone outside kiku, poof
 }
 
-// Ignores case and accents, and sorts letters the way the PC's language does.
+// locale sort
 internal val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
 
-/** Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random. */
+// blanks last, title tiebreak
 fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
     val byTitle = compareBy<Song, String>(collator) { it.title }
     return songs.sortedWith(
@@ -272,20 +283,17 @@ fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
 
 const val NO_GENRE = "Other"
 
-/** Each genre and its songs, whatever the capitalisation, with the songs nobody knows about last. */
+// genres
 fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> = songs.groupBy { it.genre.ifEmpty { NO_GENRE }.lowercase() }.values
     .map { it.first().genre.ifEmpty { NO_GENRE } to it }
     .sortedWith(compareBy<Pair<String, List<Song>>> { it.first == NO_GENRE }.thenBy(collator) { it.first })
 
-/**
- * Deletes everything Kiku keeps about the person on this PC: settings, playlists and their pictures, remembered tags
- * and the saved sign-in. Their music, Kiku's downloads and the lyrics files are theirs, and stay.
- */
+// wipe everything kiku keeps. NOT the music, calm down
 fun eraseKikuData(folder: File = Folders.data) {
-    folder.listFiles()?.filter { it.name != "kiku.lock" }?.forEach { it.deleteRecursively() } // the lock is in use until Kiku closes
+    folder.listFiles()?.filter { it.name != "kiku.lock" }?.forEach { it.deleteRecursively() } // lock busy till kiku closes
 }
 
-/** A playlist as plain text to paste into a message: its name, what it's about, and its songs in order. */
+// playlist as text
 fun shareText(playlist: Playlist, songs: List<Song>) = buildString {
     appendLine(playlist.name)
     if (playlist.description.isNotBlank()) appendLine(playlist.description.trim())

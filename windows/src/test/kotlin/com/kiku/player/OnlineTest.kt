@@ -9,11 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
-/**
- * Online from end to end against the stand-in network (ios/ci/fake_network.py) on this PC's loopback, never the real
- * network: signing in, searching, downloading, refusing fake music, and sharing with every attack the stand-in tries.
- * Runs only when KIKU_STANDIN=1.
- */
+// online e2e on the fake network, NEVER the real one
 class OnlineTest {
     private val log = Collections.synchronizedList(mutableListOf<String>())
 
@@ -37,10 +33,10 @@ class OnlineTest {
         System.setProperty("kiku.data", File(sandbox, "data").path)
         System.setProperty("kiku.music", File(sandbox, "music").apply { mkdirs() }.path)
         System.setProperty("kiku.documents", File(sandbox, "documents").path)
-        // Never the person's own folders, settings or account.
+        // sandbox
         check(Folders.music.canonicalPath.startsWith(tmp) && Store.file.canonicalPath.startsWith(tmp)) { "not sandboxed" }
         val saved = File(Folders.music, "Kiku").apply { deleteRecursively() }
-        Soulseek.useServer("127.0.0.1:12242") // before anything can connect
+        Soulseek.useServer("127.0.0.1:12242") // before connect
 
         val standin = ProcessBuilder("python", "-I", File("../ios/ci/fake_network.py").canonicalPath, "127.0.0.1")
             .redirectErrorStream(true).start()
@@ -68,7 +64,7 @@ class OnlineTest {
                 AppUi.showSettings = false
             }
 
-            // A real FLAC.
+            // real flac
             val flac = result("moonlit_records", "Blinding Lights")
             Soulseek.download(listOf(flac))
             waitFor("the FLAC") { finished(Soulseek.downloadOf(flac)) }
@@ -76,43 +72,43 @@ class OnlineTest {
             val song = File(saved, "09 - Blinding Lights.flac")
             assertTrue(Decoder.open(song).use { it.read(FloatArray(4096)) > 0 }, "the download plays")
 
-            // Listening first: it plays as it arrives, and nothing of it reaches the library.
-            Eq.changeVolume(0f, remember = false) // the stand-in's FLAC is a real beat, and tests only ever play silence
-            Eq.process(FloatArray(2048), 1024) // so even the first block is silent, not a fade down from full volume
+            // listen first
+            Eq.changeVolume(0f, remember = false) // silence only, nobody gets blasted
+            Eq.process(FloatArray(2048), 1024) // silent from block 1
             Soulseek.listen(flac)
             waitFor("listening") { Player.current?.arriving != null && Player.positionMs > 300 }
             assertEquals(setOf("09 - Blinding Lights.flac"), saved.list().orEmpty().toSet(), "listening keeps nothing")
             Player.current?.let(Player::remove)
             Soulseek.stopListening()
 
-            // A program wearing a song's name is refused and nothing is kept.
+            // exe pretending to be a song → refused
             val program = result("sneaky", "Not Really Music")
             Soulseek.download(listOf(program))
             waitFor("the fake song") { finished(Soulseek.downloadOf(program)) }
             assertEquals(Stage.Failed, Soulseek.downloadOf(program)?.stage)
             assertFalse(saved.list().orEmpty().any { "Not Really Music" in it })
 
-            // An MP3 that only looks like one: refused by FFmpeg, then someone else's real copy is fetched instead.
+            // fake mp3 → next source
             val fake = result("sneaky", "Die For You")
             Soulseek.download(listOf(fake))
             waitFor("another source") { finished(Soulseek.downloadOf(fake)) }
             assertEquals(Stage.Done, Soulseek.downloadOf(fake)?.stage, Soulseek.downloadOf(fake)?.note)
             assertEquals("kenji88", Soulseek.downloadOf(fake)?.result?.user)
 
-            // A name that tries to climb out of the folder lands inside it.
+            // path climb attempt, nice try
             val climber = result("kenji88", "Blinding Lights")
             Soulseek.download(listOf(climber))
             waitFor("the climbing name") { finished(Soulseek.downloadOf(climber)) }
             assertTrue(File(saved, "The Weeknd - Blinding Lights.mp3").isFile, "saved as ${saved.list().orEmpty().toList()}")
             assertEquals(setOf("09 - Blinding Lights.flac", "The Weeknd - Die For You.mp3", "The Weeknd - Blinding Lights.mp3"), saved.list().orEmpty().toSet())
 
-            // Sharing: strangers browse, attack, download and resume, and a parent passes on searches.
+            // sharing gets attacked on purpose
             Soulseek.switchSharing(true)
             waitFor("the uploads", 120) { log.any { "ALL UPLOAD ROUNDS DONE" in it } }
             waitFor("the search answer", 60) { log.any { it.startsWith("SEARCH ANSWER") } }
             Soulseek.switchSharing(false)
             waitFor("sharing off", 60) { log.any { it.startsWith("PASS") && ("late_larry" in it || "with sharing off" in it) } }
-            Thread.sleep(3000) // anything still arriving would be a failure
+            Thread.sleep(3000) // nothing left arriving or its broken
 
             log.filter { it.startsWith("PASS") || it.startsWith("FAIL") || "ERROR" in it }.forEach(::println)
             assertFalse(log.any { it.startsWith("FAIL") || "STAND-IN ERROR" in it }, log.joinToString("\n"))

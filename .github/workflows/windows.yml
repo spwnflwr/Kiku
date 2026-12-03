@@ -1,8 +1,6 @@
 name: Windows
 
-# Builds the Windows installer on GitHub's machines, where SignPath can sign it. An installer signed by SignPath stops
-# Windows SmartScreen warning about an unknown publisher. Runs for each release tag, and by hand, to spare the
-# repository's build minutes.
+# windows installer build, signpath someday maybe idk
 
 on:
   push:
@@ -13,9 +11,7 @@ permissions:
   contents: read
 
 env:
-  # SignPath Foundation signs free software for free (signpath.org). It needs the repository to be public, Kiku accepted
-  # there, and these two secrets set in the repository. Until then the signing steps are skipped and the installer is
-  # built unsigned, as before.
+  # signpath wants a public repo + these secrets, skipped till then so dont cry
   SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
   SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
 
@@ -33,7 +29,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # Only the tests that need no sound device: the others play real audio, which this machine can't.
+      # only tests that dont need speakers, the runner is deaf af
       - name: Tests
         run: ./gradlew :windows:test --tests com.kiku.player.KikuTest
 

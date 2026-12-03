@@ -81,7 +81,7 @@ private const val HOP = FFT_SIZE / 2
 private const val LOWEST_HZ = 40f
 private const val HIGHEST_HZ = 16_000f
 
-/** In-place radix-2 FFT. Both arrays must be the same power-of-two size. */
+// fft
 internal fun fft(re: FloatArray, im: FloatArray) {
     val n = re.size
     var j = 0
@@ -125,7 +125,7 @@ internal fun fft(re: FloatArray, im: FloatArray) {
 
 internal fun bandEdgeHz(band: Int) = LOWEST_HZ * (HIGHEST_HZ / LOWEST_HZ).pow(band.toFloat() / SPECTRUM_BANDS)
 
-/** Turns [FFT_SIZE] mono samples (-1..1) into [SPECTRUM_BANDS] log-spaced levels (0..1). */
+// bands
 internal class SpectrumAnalyzer {
     private val re = FloatArray(FFT_SIZE)
     private val im = FloatArray(FFT_SIZE)
@@ -138,7 +138,7 @@ internal class SpectrumAnalyzer {
         }
         fft(re, im)
         val binHz = sampleRate.toFloat() / FFT_SIZE
-        val fullScale = FFT_SIZE / 4f // what a full-volume sine peaks at under a Hann window
+        val fullScale = FFT_SIZE / 4f // hann sine peak
         for (band in out.indices) {
             val low = bandEdgeHz(band)
             val high = bandEdgeHz(band + 1)
@@ -147,25 +147,21 @@ internal class SpectrumAnalyzer {
             var peak = 0f
             for (bin in first..last) peak = max(peak, re[bin] * re[bin] + im[bin] * im[bin])
             val db = 10f * log10(peak / (fullScale * fullScale) + 1e-12f)
-            // Music gets quieter going up the scale; tilting about 3 dB per octave keeps the treble bars moving.
+            // +3db/oct tilt
             val tilted = db + 3f * log2(sqrt(low * high) / 1000f)
             out[band] = ((tilted + 55f) / 50f).coerceIn(0f, 1f)
         }
     }
 }
 
-/**
- * Live audio levels for the visualizers. ExoPlayer hands over every buffer it plays, so unlike Android's Visualizer
- * API this needs no microphone permission. Buffers arrive early (they queue ahead of the speaker), so each frame is
- * stamped with when it will actually be heard and only shown at that moment.
- */
+// visualizer levels from exoplayer, no creepy mic permission
 @OptIn(UnstableApi::class)
 object Spectrum : TeeAudioProcessor.AudioBufferSink {
-    /** Current bar heights (0..1). Only touched on the main thread. */
+    // main thread only
     private val levels = FloatArray(SPECTRUM_BANDS)
     private val tick = mutableLongStateOf(0L)
 
-    // Audio thread only.
+    // audio thread only
     private val analyzer = SpectrumAnalyzer()
     private val block = FloatArray(FFT_SIZE)
     private var filled = 0
@@ -174,28 +170,25 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
     private var pcm16 = true
     private var heardAt = 0L
     private var lastWrite = Long.MAX_VALUE
-    /** When something on screen last drew the music. Nothing for a moment means nobody's looking. */
+    // last drawn
     @Volatile private var lastRead = 0L
-    /** When the visualizer's stage last drew, as it's the one thing worth 60 frames a second. */
+    // stage last drawn
     @Volatile private var lastStage = 0L
 
-    // A short queue of analyzed frames waiting to be heard, guarded by itself.
+    // frame queue
     private val queue = Array(128) { FloatArray(SPECTRUM_BANDS) }
     private val queueTimes = LongArray(queue.size)
     private var head = 0
     private var tail = 0
     private val fresh = FloatArray(SPECTRUM_BANDS)
 
-    /**
-     * True while a Bluetooth speaker or headphones are connected, which play a little behind what the phone sends
-     * them; the visuals then wait [bluetoothDelayMs] longer to stay with what's heard.
-     */
+    // bluetooth delay
     @Volatile var bluetooth = false; private set
     @Volatile var bluetoothDelayMs = 200
     private var prefs: android.content.SharedPreferences? = null
 
     fun attach(context: Context) {
-        if (prefs != null) return // once: the activity is made again on every rotation
+        if (prefs != null) return // once, rotation remakes the activity every damn time
         prefs = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
         bluetoothDelayMs = prefs?.getInt("bluetoothDelayMs", 200) ?: 200
         val audio = context.getSystemService(AudioManager::class.java) ?: return
@@ -229,8 +222,8 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
 
     override fun handleBuffer(buffer: ByteBuffer) {
         val now = System.nanoTime()
-        if (!pcm16 || now - lastRead > 1_000_000_000L) return // nobody's looking: save the battery
-        // After a pause, what's written now plays once the 250ms+ already queued in the audio track has gone out.
+        if (!pcm16 || now - lastRead > 1_000_000_000L) return // nobodys looking, save the battery
+        // 250ms+ already queued, so wait
         if (now - lastWrite > 200_000_000L) heardAt = now + 250_000_000L
         lastWrite = now
         val samples = buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -247,7 +240,7 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
     }
 
     private fun publish(now: Long) {
-        // Audio plays at a steady rate, so each hop is heard one hop after the last. Clamped to what the track can hold.
+        // hop timing
         heardAt = (heardAt + HOP * 1_000_000_000L / sampleRate).coerceIn(now, now + 750_000_000L)
         synchronized(queue) {
             analyzer.analyze(block, sampleRate, queue[head])
@@ -257,13 +250,7 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
         }
     }
 
-    /**
-     * Drives the bars while playing, then a moment longer so they settle. Each step asks for a frame, which redraws
-     * the screen, so it steps only while something on screen draws the music (with a look every half second in case
-     * something new has started to), and at most 60 times a second, whatever the screen's own rate: a 120 Hz phone
-     * otherwise redrew everything 120 times a second. 60 only for the visualizer; the glow and bars elsewhere, and
-     * everything with lighter effects, look the same at 30.
-     */
+    // bars clock, only while somethings drawn
     suspend fun run(playing: Boolean) {
         val stopAt = if (playing) Long.MAX_VALUE else System.nanoTime() + 1_500_000_000L
         var last = 0L
@@ -294,24 +281,21 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
                 tail = (tail + 1) % queue.size
             }
         }
-        val fall = exp(-seconds / 0.2f) // bars jump up instantly and fall gently, like a real level meter
+        val fall = exp(-seconds / 0.2f) // fast up slow down like a real meter
         for (i in levels.indices) levels[i] = max(fresh[i], levels[i] * fall)
         tick.longValue = now
     }
 
-    /**
-     * When the bars last moved, for something that only moves along with them, such as the turning background:
-     * reading it redraws with each of their frames, without asking for frames of its own or keeping them going.
-     */
+    // tick
     fun pace(): Long = tick.longValue
 
-    /** For the visualizer's stage: [bass], asking for the smoother pace while it's drawn. */
+    // stage bass
     fun stageBass(): Float {
         lastStage = System.nanoTime()
         return bass()
     }
 
-    /** How hard the low end is hitting right now (0..1), for things that pulse with the beat. */
+    // bass 0..1
     fun bass(): Float {
         tick.longValue
         lastRead = System.nanoTime()
@@ -320,7 +304,7 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
         return sum / 6f
     }
 
-    /** Height of bar [i] of [bars]. Reading this in a draw block redraws every frame without recomposing. */
+    // bar height, draw only
     fun band(i: Int, bars: Int): Float {
         tick.longValue
         lastRead = System.nanoTime()
@@ -332,10 +316,7 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
     }
 }
 
-/**
- * Equalizer bars rising from the bottom edge. Silence draws nothing, unless [rest] gives a bar a height to sit at.
- * [still] bars stay at that height instead of following the music.
- */
+// bars
 @Composable
 fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Float = { 0f }, still: Boolean = Motion.calm) {
     Canvas(modifier) {
@@ -343,7 +324,7 @@ fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Flo
         val width = slot * 0.62f
         for (i in 0 until bars) {
             val height = size.height * if (still) rest(i) else max(rest(i), Spectrum.band(i, bars))
-            if (height < width) continue // anything shorter would just be a dot
+            if (height < width) continue // min height
             drawRoundRect(
                 brush,
                 topLeft = Offset(slot * i + (slot - width) / 2, size.height - height),
@@ -356,7 +337,7 @@ fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Flo
 
 private val ringBrush = Brush.sweepGradient(Tint.Rainbow + Tint.Rainbow.first())
 
-/** Stands in for missing cover art: [center] ringed by the live spectrum, bass at the top, treble at the bottom. */
+// no-cover ring
 @Composable
 fun SpectrumArt(
     modifier: Modifier = Modifier,

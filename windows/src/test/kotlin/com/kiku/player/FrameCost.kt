@@ -21,16 +21,12 @@ import java.io.File
 import java.lang.management.ManagementFactory
 import javax.swing.SwingUtilities
 
-/**
- * What playing costs the PC on each screen: Kiku's real screens in a real window, placed off every monitor, with a
- * silent test song playing, and the process's CPU time measured over [seconds] on each. Runs only when KIKU_COST gives
- * the seconds and KIKU_SHOTS_MUSIC a folder of test songs; KIKU_COST_LIGHTER=1 measures with lighter effects.
- */
+// frame cost test, how much cpu this shit eats
 class FrameCost {
     @Test
     fun measure() {
         val seconds = System.getenv("KIKU_COST")?.toLongOrNull() ?: return
-        if (System.getenv("KIKU_COST_FPS") == "1") System.setProperty("skiko.fps.enabled", "true") // skiko prints the frame rate
+        if (System.getenv("KIKU_COST_FPS") == "1") System.setProperty("skiko.fps.enabled", "true") // fps print
         val music = System.getenv("KIKU_SHOTS_MUSIC") ?: return
         val sandbox = File(System.getProperty("java.io.tmpdir"), "kiku-frame-cost").apply { deleteRecursively(); mkdirs() }
         System.setProperty("kiku.data", File(sandbox, "data").path)
@@ -38,7 +34,7 @@ class FrameCost {
         System.setProperty("kiku.music", music)
         Store.name = "Tester"
         Store.termsAccepted = true
-        // KIKU_COST_PRESET picks the effects by name (Best, Balanced, Lightest); KIKU_COST_LIGHTER=1 is Lightest.
+        // preset env
         val preset = System.getenv("KIKU_COST_PRESET")?.let { EffectsPreset.valueOf(it) } ?: if (System.getenv("KIKU_COST_LIGHTER") == "1") EffectsPreset.Lightest else EffectsPreset.Best
         Motion.choose(preset.effects)
         MusicLibrary.reload()
@@ -52,13 +48,13 @@ class FrameCost {
         SwingUtilities.invokeAndWait {
             window = ComposeWindow()
             window.isUndecorated = true
-            window.type = java.awt.Window.Type.UTILITY // kept out of the taskbar
+            window.type = java.awt.Window.Type.UTILITY // no taskbar
             window.setBounds(-3000, 100, 1280, 820)
             window.setContent {
                 MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
                     Surface(color = Bg, contentColor = Color.White) {
-                        LaunchedEffect(Unit) { Spectrum.run(true) } // as Kiku runs it, for every window
-                        // The full player opens over the library, as in Kiku.
+                        LaunchedEffect(Unit) { Spectrum.run(true) } // like kiku does
+                        // player over the library
                         if (screen < 2) MainScreen("Tester") {} else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             VisualizerStage(art, art?.color ?: DefaultArtColor, true, Modifier.size(600.dp))
                         }
@@ -72,11 +68,10 @@ class FrameCost {
             screen = i
             AppUi.showPlayer = i == 1
             println("PHASE $name")
-            Thread.sleep(3_000) // settle: pictures load, the music reaches the visuals
+            Thread.sleep(3_000) // settle
             val before = cpu.processCpuTime
             val wall = System.nanoTime()
-            // KIKU_COST_PROFILE=1: what the window's thread is doing, sampled every 3 ms, by the innermost Kiku or
-            // Compose call it's in.
+            // profile sampler
             val counts = HashMap<String, Int>()
             val edt = Thread.getAllStackTraces().keys.first { it.name.startsWith("AWT-EventQueue") }
             val until = System.nanoTime() + seconds * 1_000_000_000L

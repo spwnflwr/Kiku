@@ -7,13 +7,13 @@ private let markTop: CGFloat = 202
 private let markWidth: CGFloat = 532
 private let markHeight: CGFloat = 620
 
-/// One stroke of the mark, as a centre line on the 1024 grid of docs/logo.svg. It draws outward from its point nearest the middle.
+// logo stroke
 private struct Bar {
     let x0, y0, x1, y1: CGFloat
 
     private var originX: CGFloat { min(max(center, x0), x1) }
     private var originY: CGFloat { min(max(center, y0), y1) }
-    private var start: CGFloat { hypot(originX - center, originY - center) / 240 * 0.4 } // the centre bar leads, the outer ones finish last
+    private var start: CGFloat { hypot(originX - center, originY - center) / 240 * 0.4 } // center first
 
     func drawn(_ progress: CGFloat) -> CGFloat { min(max((progress - start) / 0.6, 0), 1) }
 
@@ -28,8 +28,8 @@ private struct Bar {
 }
 
 private let bars = [
-    Bar(x0: 512, y0: 202, x1: 512, y1: 822), // centre
-    Bar(x0: 392, y0: 307, x1: 392, y1: 468), // inner, above and below the sliders
+    Bar(x0: 512, y0: 202, x1: 512, y1: 822), // center
+    Bar(x0: 392, y0: 307, x1: 392, y1: 468), // inner
     Bar(x0: 392, y0: 556, x1: 392, y1: 717),
     Bar(x0: 632, y0: 307, x1: 632, y1: 468),
     Bar(x0: 632, y0: 556, x1: 632, y1: 717),
@@ -39,7 +39,7 @@ private let bars = [
     Bar(x0: 752, y0: 387, x1: 752, y1: 637),
 ]
 
-/// The Kiku mark. `progress` below 1 draws each bar only part of the way, so the mark forms from the centre out.
+// logo
 private struct LogoShape: Shape {
     var progress: CGFloat
 
@@ -74,7 +74,7 @@ struct LogoMark: View {
     }
 }
 
-/// Launch animation: the strokes draw themselves in as the mark swings level, then the name and credit fade up.
+// launch anim
 struct LogoSplash: View {
     let onFinished: () -> Void
     @State private var draw: CGFloat = 0

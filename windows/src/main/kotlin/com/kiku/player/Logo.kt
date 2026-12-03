@@ -43,11 +43,11 @@ private const val TOP = 202f
 private const val MARK_WIDTH = 532f
 private const val MARK_HEIGHT = 620f
 
-/** One stroke of the mark, as a centre line on the 1024 grid of docs/logo.svg. It draws outward from its point nearest the middle. */
+// logo stroke
 private class Bar(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
     private val originX = CENTER.coerceIn(x0, x1)
     private val originY = CENTER.coerceIn(y0, y1)
-    private val start = hypot(originX - CENTER, originY - CENTER) / 240f * 0.4f // the centre bar leads, the outer ones finish last
+    private val start = hypot(originX - CENTER, originY - CENTER) / 240f * 0.4f // center first
 
     fun x(end: Float, drawn: Float) = originX + (end - originX) * drawn
     fun y(end: Float, drawn: Float) = originY + (end - originY) * drawn
@@ -55,8 +55,8 @@ private class Bar(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
 }
 
 private val BARS = listOf(
-    Bar(512f, 202f, 512f, 822f), // centre
-    Bar(392f, 307f, 392f, 468f), // inner, above and below the sliders
+    Bar(512f, 202f, 512f, 822f), // center
+    Bar(392f, 307f, 392f, 468f), // inner
     Bar(392f, 556f, 392f, 717f),
     Bar(632f, 307f, 632f, 468f),
     Bar(632f, 556f, 632f, 717f),
@@ -66,12 +66,9 @@ private val BARS = listOf(
     Bar(752f, 387f, 752f, 637f),
 )
 
-/**
- * The Kiku mark. [progress] < 1 draws each bar only part of the way, so the mark forms from the centre out. Given
- * [colors], the bars take them left to right instead of [color].
- */
+// logo
 @Composable
-fun LogoMark(modifier: Modifier = Modifier, progress: Float = 1f, color: Color = Color.White, colors: List<Color>? = null) {
+fun LogoMark(modifier: Modifier = Modifier, progress: Float = 1f, color: Color = Color.White) {
     Canvas(modifier.aspectRatio(MARK_WIDTH / MARK_HEIGHT)) {
         val k = size.width / MARK_WIDTH
         withTransform({ scale(k, k, pivot = Offset.Zero); translate(-LEFT, -TOP) }) {
@@ -79,7 +76,7 @@ fun LogoMark(modifier: Modifier = Modifier, progress: Float = 1f, color: Color =
                 val drawn = bar.drawn(progress)
                 if (drawn > 0f) {
                     drawLine(
-                        colors?.colorAt(((bar.x0 + bar.x1) / 2 - LEFT) / MARK_WIDTH) ?: color,
+                        color,
                         start = Offset(bar.x(bar.x0, drawn), bar.y(bar.y0, drawn)),
                         end = Offset(bar.x(bar.x1, drawn), bar.y(bar.y1, drawn)),
                         strokeWidth = BAR_WIDTH,
@@ -90,7 +87,7 @@ fun LogoMark(modifier: Modifier = Modifier, progress: Float = 1f, color: Color =
     }
 }
 
-/** Launch animation: the strokes draw themselves in as the mark swings level, then the name and credit fade up. */
+// launch anim, the fancy shit
 @Composable
 fun LogoSplash(onFinished: () -> Unit) {
     val draw = remember { Animatable(0f) }
@@ -142,8 +139,7 @@ fun LogoSplash(onFinished: () -> Unit) {
     }
 }
 
-// Kiku's loading mark on its 120-unit grid, each part's rectangles as x, y, width, height: the outer bars, the two
-// faders (track, thumb, track), and the tall bar in the middle. Every part is centred on y = 60.
+// loader shape
 private val LOADER_PARTS = listOf(
     listOf(floatArrayOf(26f, 45f, 7f, 30f)),
     listOf(floatArrayOf(42f, 33f, 7f, 19f), floatArrayOf(37f, 56.5f, 17f, 7f), floatArrayOf(42f, 68f, 7f, 19f)),
@@ -153,13 +149,10 @@ private val LOADER_PARTS = listOf(
 )
 private val LoaderEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-/**
- * Kiku's loader: the mark's five parts rise into place one after another, hold, then drift up and fade, over and over
- * (1.6 s a round, each part 0.12 s behind the one before). For waits of unknown length; real progress gets a bar.
- */
+// loader anim, pretty, dont touch
 @Composable
 fun KikuLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
-    // Seconds since it first drew, read only while drawing, so each frame redraws it without recomposing anything.
+    // time, read only while drawing
     val seconds = produceState(0f) {
         var first = -1L
         while (true) withFrameNanos { now ->
@@ -171,7 +164,7 @@ fun KikuLoader(modifier: Modifier = Modifier, color: Color = Color.White) {
         val k = size.minDimension / 120f
         LOADER_PARTS.forEachIndexed { i, rects ->
             val local = seconds.value - i * 0.12f
-            if (local < 0f) return@forEachIndexed // not yet started: it fades in part by part rather than popping up whole
+            if (local < 0f) return@forEachIndexed // not started yet, fade in not pop
             val t = (local / 1.6f) % 1f
             val alpha: Float
             val rise: Float

@@ -59,7 +59,7 @@ for n in range(frames_total):
     chunk = samples[start : start + BLOCK * 2]
     frame = bytearray(head)
     for ch in (0, 1):
-        frame.append(0x02)  # verbatim subframe
+        frame.append(0x02)  # verbatim
         frame += struct.pack(">%dh" % BLOCK, *chunk[ch::2])
     frame += crc16(frame).to_bytes(2, "big")
     out += frame

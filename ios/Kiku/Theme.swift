@@ -13,7 +13,7 @@ extension Color {
         )
     }
 
-    static let kikuBg = Color(hex: 0x0D0D0F) // the logo's panel colour
+    static let kikuBg = Color(hex: 0x0D0D0F) // logo panel colour
     static let kikuGreen = Color(hex: 0x1ED760)
     static let kikuSubtle = Color(hex: 0xA7A7AD)
     static let kikuDanger = Color(hex: 0xE5484D)
@@ -61,15 +61,14 @@ private let glassSheen = LinearGradient(
     endPoint: .bottom
 )
 
-/// Liquid glass: Apple's real material on iOS 26, and before that a live blur with a bright rim and a soft sheen along
-/// its top, so it still reads as curved glass catching the light.
+// liquid glass, real on ios 26, fake before
 private struct LiquidGlass<GlassShape: InsettableShape>: ViewModifier {
     let shape: GlassShape
     let tint: Color?
 
     func body(content: Content) -> some View {
         if Effects.lighter {
-            materialGlass(content, blur: false) // still see-through, without the live blur
+            materialGlass(content, blur: false) // no blur
         } else {
             #if compiler(>=6.2)
             if #available(iOS 26, *) {
@@ -105,10 +104,10 @@ extension View {
         modifier(LiquidGlass(shape: Circle(), tint: tint))
     }
 
-    /// Sheets are real glass by themselves on iOS 26. Before that they'd be solid without this.
+    // sheet glass pre 26
     @ViewBuilder func glassSheet() -> some View {
         if Effects.lighter {
-            presentationBackground(Color.kikuBg.opacity(0.94)) // the content behind faded, not blurred
+            presentationBackground(Color.kikuBg.opacity(0.94)) // faded bg
         } else {
             if #available(iOS 26, *) {
                 self
@@ -118,7 +117,7 @@ extension View {
         }
     }
 
-    /// A list row with nothing around it: the page's background shows through, and the row is drawn edge to edge.
+    // plain row
     func plainRow(top: CGFloat = 0, bottom: CGFloat = 0, horizontal: CGFloat = 16) -> some View {
         listRowInsets(EdgeInsets(top: top, leading: horizontal, bottom: bottom, trailing: horizontal))
             .listRowSeparator(.hidden)
@@ -133,14 +132,14 @@ private struct PageVisibleKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Pages that aren't showing shouldn't spend battery animating.
+    // no anim offscreen, battery
     var pageVisible: Bool {
         get { self[PageVisibleKey.self] }
         set { self[PageVisibleKey.self] = newValue }
     }
 }
 
-/// Apple's stack-with-a-note symbol doesn't exist on the oldest iOS versions Kiku runs on, and a missing symbol draws nothing.
+// symbol missing on old ios, draws nothing, cool apple
 private let libraryIcon = UIImage(systemName: "music.note.square.stack.fill") != nil ? "music.note.square.stack.fill" : "rectangle.stack.fill"
 
 enum AppTab: Int, CaseIterable, Identifiable {
@@ -167,14 +166,14 @@ enum AppTab: Int, CaseIterable, Identifiable {
     }
 }
 
-/// What's open on screen, shared by everything that can change it.
+// nav state
 @Observable final class AppUI {
     static let shared = AppUI()
 
     var tab = AppTab.home
-    /// Goes up each time the open tab is tapped again, asking its page to go back to the top.
+    // retap counter
     var toTop = 0
-    /// A playlist ("p:" and its id) or genre ("g:" and its name) picked on Home, for the Playlists page to open.
+    // open from home
     var openCollection: String?
     var onlineSearch: String?
     var showNowPlaying = false
@@ -183,7 +182,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
     var songToDelete: Song?
     var artColor = Color.kikuDefaultArt
     private(set) var toast: String?
-    /// Takes back what the toast says was just done, such as a song taken out of a playlist by mistake.
+    // undo
     private(set) var undo: (() -> Void)?
 
     @ObservationIgnored private var toastWork: DispatchWorkItem?
@@ -199,7 +198,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
             self?.undo = nil
         }
         toastWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (undo == nil ? 2.5 : 5), execute: work) // longer with something to take back
+        DispatchQueue.main.asyncAfter(deadline: .now() + (undo == nil ? 2.5 : 5), execute: work) // longer w/ undo
     }
 
     func takeBack() {
@@ -218,7 +217,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
 
 // MARK: - Controls
 
-/// Apple-style squish on press.
+// squish click
 struct BounceStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -293,7 +292,7 @@ struct GlassChip: View {
                 }
             }
             .lineLimit(1)
-            .fixedSize() // a narrow screen scrolls the row rather than squeezing a chip until its number breaks
+            .fixedSize() // scroll not squeeze
             .foregroundStyle(selected ? Color.black : Color.white)
             .padding(.horizontal, 14)
             .frame(height: 40)
@@ -336,7 +335,7 @@ struct SearchField: View {
         .frame(height: 50)
         .liquidGlass(cornerRadius: 18)
         .contentShape(Rectangle())
-        .onTapGesture { focused = true } // the whole box, not only the line of text in its middle
+        .onTapGesture { focused = true } // whole box tappable
     }
 }
 
@@ -358,14 +357,10 @@ struct EmptyState: View {
     }
 }
 
-/// The colour of what's playing washes down from the top, and swells with the bass.
-/// Whether the phone asks for fewer animations (Reduce Motion), as people do on slow phones and when motion bothers them.
-/// Kiku then stops what moves on its own every frame: the glow behind the pages, the pulsing cover, the turning background.
-/// The visualizer still moves, since showing it is a choice.
+// bg glow + reduce motion
 var calmMotion: Bool { UIAccessibility.isReduceMotionEnabled || Effects.lighter }
 
-/// Lighter effects, for slower phones: no live blur behind the glass, nothing moving on its own, and the visualizer drawn
-/// half as often. On by itself on phones with less than 4 GB of memory; Settings can change it.
+// lighter effects
 enum Effects {
     static var lighter: Bool {
         get { UserDefaults.standard.object(forKey: "lighterEffects") as? Bool ?? (ProcessInfo.processInfo.physicalMemory < 4 << 30) }
@@ -373,7 +368,7 @@ enum Effects {
     }
 }
 
-/// A grey stand-in, shaped like what's loading, that pulses gently (or sits still with Reduce Motion on).
+// skeleton
 struct Skeleton: View {
     var cornerRadius: CGFloat = 6
     @State private var bright = false
@@ -410,7 +405,7 @@ struct AppBackground: View {
     }
 }
 
-/// The cover, or when a song has none: a live visualizer if it's the song playing, otherwise a music note.
+// cover or fallback
 struct ArtImage: View {
     let song: Song?
     var size = 160

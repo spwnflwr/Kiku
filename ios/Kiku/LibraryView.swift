@@ -9,7 +9,7 @@ func playOrOpen(_ list: [Song], _ index: Int) {
 }
 
 extension View {
-    /// Keeps the clock and status icons readable when a list scrolls under them.
+    // status bar scrim
     func statusBarFade() -> some View {
         overlay(alignment: .top) {
             GeometryReader { geometry in
@@ -68,7 +68,7 @@ struct LibraryView: View {
     }
 }
 
-/// A searchable, sortable list of songs, under whatever `header` the page puts on top.
+// song list
 struct SongListPage<Header: View, Footer: View>: View {
     let songs: [Song]
     let loading: Bool
@@ -106,10 +106,10 @@ struct SongListPage<Header: View, Footer: View>: View {
         self.footer = footer
     }
 
-    // What's typed settles here a moment after the typing stops, so a big library isn't filtered on every keystroke.
+    // debounce
     @State private var search = ""
 
-    // shortcut: this sorts on every redraw of the list; keep the result between redraws if huge libraries feel slow.
+    // shortcut: sorts every redraw, cache it if big libraries crawl
     private var shown: [Song] {
         let matching = search.isEmpty ? songs : songs.filter { song in
             [song.title, song.artist, song.album, song.genre].contains { $0.localizedCaseInsensitiveContains(search) }
@@ -144,7 +144,7 @@ struct SongListPage<Header: View, Footer: View>: View {
                     if !Task.isCancelled { search = query.trimmed }
                 }
                 .plainRow(top: 12, bottom: 12)
-                // Once the search scrolls up out of sight, the way back up appears.
+                // back to top shows
                 .onAppear { atTop = true }
                 .onDisappear { atTop = false }
                 HStack(spacing: 10) {
@@ -208,7 +208,7 @@ extension SongListPage where Footer == EmptyView {
     }
 }
 
-/// The sort order as one small dropdown beside the search, so the songs start sooner.
+// sort dropdown
 private struct SortMenu: View {
     let order: SongOrder
 
@@ -231,13 +231,13 @@ private struct SortMenu: View {
             .fixedSize()
         }
         .menuStyle(.button)
-        .buttonStyle(.plain) // in a list row, only the pill itself opens it, never a tap on the search beside it
+        .buttonStyle(.plain) // only the pill opens it, not the search
         .accessibilityLabel("Sort by \(order.label)")
         .accessibilityIdentifier("sort-menu")
     }
 }
 
-/// A song row's shape while the library is still being read.
+// loading row
 private struct SkeletonRow: View {
     var body: some View {
         HStack(spacing: 14) {
@@ -251,7 +251,7 @@ private struct SkeletonRow: View {
     }
 }
 
-// A paused song's row still shows which one it is, without looking like a glitch.
+// paused row
 private let restBars: [Float] = [0.25, 0.45, 0.3, 0.55]
 
 private struct SongRow: View {
@@ -292,11 +292,11 @@ private struct SongRow: View {
             .accessibilityLabel("\(song.title), \(song.artist), \(detail)")
             SongMenu(song: song, playlist: playlist)
         }
-        // No swipe on a row: sideways turns the page, and a swipe that slipped used to offer to delete the song.
+        // no swipe, it was deleting songs by accident wtf
     }
 }
 
-/// What the three dots on a song open: add it to a playlist, edit its details, remove or delete it.
+// dots menu
 private struct SongMenu: View {
     let song: Song
     let playlist: Playlist?
@@ -347,7 +347,7 @@ private struct SongMenu: View {
     }
 }
 
-/// Fixes a song's details everywhere in Kiku. Lyrics are looked up again with the new names, which also fixes wrong lyrics.
+// edit details
 private struct EditSongSheet: View {
     let song: Song
     @State private var title: String

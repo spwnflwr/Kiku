@@ -21,12 +21,12 @@ enum SongOrder: String, CaseIterable, Identifiable {
     }
 }
 
-// Ignores case and accents, and sorts letters the way the phone's language does.
+// locale sort
 private func collate(_ a: String, _ b: String) -> ComparisonResult {
     a.compare(b, options: [.caseInsensitive, .diacriticInsensitive], range: nil, locale: .current)
 }
 
-/// Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random.
+// blanks last
 func sortSongs(_ songs: [Song], _ order: SongOrder) -> [Song] {
     func byTitle(_ a: Song, _ b: Song) -> Bool { collate(a.title, b.title) == .orderedAscending }
     func by(_ a: String, _ b: String, then next: () -> Bool) -> Bool {
@@ -56,7 +56,7 @@ func sortSongs(_ songs: [Song], _ order: SongOrder) -> [Song] {
     }
 }
 
-/// Each genre and its songs, whatever the capitalisation, with the songs nobody knows about last.
+// genres
 func genreGroups(_ songs: [Song]) -> [(name: String, songs: [Song])] {
     let groups = Dictionary(grouping: songs) { ($0.genre.isEmpty ? noGenre : $0.genre).lowercased() }
     return groups.values
@@ -92,7 +92,7 @@ struct Playlist: Identifiable, Codable, Hashable {
     var name: String
     var songPaths: [String]
     var description: String
-    /// A picture the person chose, kept by `Covers`; empty means the songs' own art makes the cover.
+    // custom cover
     var cover: String
 
     init(id: String, name: String, songPaths: [String], description: String = "", cover: String = "") {
@@ -103,7 +103,7 @@ struct Playlist: Identifiable, Codable, Hashable {
         self.cover = cover
     }
 
-    // Playlists saved before 1.5 have no description or picture.
+    // pre 1.5 playlists, ancient shit
     init(from decoder: Decoder) throws {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         id = try saved.decode(String.self, forKey: .id)
@@ -114,7 +114,7 @@ struct Playlist: Identifiable, Codable, Hashable {
     }
 }
 
-/// A playlist as plain text to share: its name, what it's about, and its songs in order.
+// share text
 func shareText(_ playlist: Playlist, songs: [Song]) -> String {
     var lines = [playlist.name]
     if !playlist.description.trimmed.isEmpty { lines.append(playlist.description.trimmed) }
@@ -131,7 +131,7 @@ private struct SongEdit: Codable {
     var genre: String
 }
 
-/// Playlists, edited song details and the sort order. Edits live here, so the music files themselves are never changed.
+// playlists + edits, files untouched
 @Observable final class UserLibrary {
     static let shared = UserLibrary()
 
@@ -144,7 +144,7 @@ private struct SongEdit: Codable {
         sortOrder = defaults.string(forKey: "sort").flatMap(SongOrder.init(rawValue:)) ?? .titleAz
         if let data = defaults.data(forKey: "playlists"), let saved = try? JSONDecoder().decode([Playlist].self, from: data) {
             playlists = saved
-            // A deleted playlist's picture was kept for an Undo until now. Only once the playlists were read, never on a guess.
+            // clean undo pics only after a real read, never on a guess
             Covers.prune(keeping: Set(saved.map(\.cover)))
         }
         if let data = defaults.data(forKey: "edits"), let saved = try? JSONDecoder().decode([String: SongEdit].self, from: data) {
@@ -210,33 +210,33 @@ private struct SongEdit: Codable {
         playlists.first { $0.id == likedID }?.songPaths.contains(song.id) == true
     }
 
-    /// Liked songs is an ordinary playlist that appears with the first like.
+    // liked songs
     func toggleLiked(_ song: Song) {
         if !playlists.contains(where: { $0.id == likedID }) { playlists.insert(Playlist(id: likedID, name: "Liked songs", songPaths: []), at: 0) }
         toggleSong(playlistID: likedID, path: song.id)
     }
 
-    /// Its picture stays until Kiku next starts, so an Undo can bring the playlist back whole.
+    // keep pic for undo
     func deletePlaylist(id: String) {
         playlists.removeAll { $0.id == id }
         savePlaylists()
     }
 
-    /// A playlist deleted by mistake, back where it was.
+    // undo delete
     func restorePlaylist(_ playlist: Playlist, at index: Int) {
         guard !playlists.contains(where: { $0.id == playlist.id }) else { return }
         playlists.insert(playlist, at: min(max(index, 0), playlists.count))
         savePlaylists()
     }
 
-    /// A song taken out of a playlist by mistake, back where it was.
+    // undo remove
     func putBack(playlistID: String, path: String, at index: Int) {
         update(playlistID) { playlist in
             if !playlist.songPaths.contains(path) { playlist.songPaths.insert(path, at: min(max(index, 0), playlist.songPaths.count)) }
         }
     }
 
-    /// A deleted file takes its playlist entries and edits with it, so a new file at that path starts clean.
+    // deleted file clears entries
     func forgetSong(_ song: Song) {
         for index in playlists.indices { playlists[index].songPaths.removeAll { $0 == song.id } }
         savePlaylists()
@@ -261,5 +261,5 @@ private struct SongEdit: Codable {
 
 func songsIn(_ playlist: Playlist, all: [Song]) -> [Song] {
     let byPath = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    return playlist.songPaths.compactMap { byPath[$0] } // a file removed outside Kiku simply stops showing
+    return playlist.songPaths.compactMap { byPath[$0] } // gone outside kiku
 }

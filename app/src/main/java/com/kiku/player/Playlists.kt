@@ -108,10 +108,11 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import androidx.compose.foundation.layout.BoxWithConstraints
 
 internal val SheetBg = Color(0xFF1A1A20)
 
-// ---------- Sorting ----------
+// sorting
 
 enum class SortOrder(val label: String) {
     TitleAz("A–Z"),
@@ -123,10 +124,10 @@ enum class SortOrder(val label: String) {
     Oldest("Oldest"),
 }
 
-// Ignores case and accents, and sorts letters the way the phone's language does.
+// locale sort
 internal val collator: Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
 
-/** Songs missing what's being sorted on go last. Ties fall back to the title, so the order never looks random. */
+// blanks last
 internal fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
     val byTitle = compareBy<Song, String>(collator) { it.title }
     return songs.sortedWith(
@@ -153,7 +154,7 @@ internal fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
 internal fun formatDate(epochSeconds: Long): String =
     DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(epochSeconds * 1000))
 
-/** Each genre and its songs, whatever the capitalisation, with the songs nobody knows about last. */
+// genres
 internal fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
     songs.groupBy { it.genre.ifEmpty { NO_GENRE }.lowercase() }.values
         .map { it.first().genre.ifEmpty { NO_GENRE } to it }
@@ -161,16 +162,16 @@ internal fun genreGroups(songs: List<Song>): List<Pair<String, List<Song>>> =
 
 private val GUESTS = Regex("""\s+\(?(?:feat\.?|ft\.?|featuring)\s+.*""", RegexOption.IGNORE_CASE)
 
-/** The artist a song is filed under: the one named first, without guests ("Joji feat. Clams Casino" is Joji's). */
+// main artist, guests dont count
 internal fun primaryArtist(artist: String): String = artist.replace(GUESTS, "").trim().ifEmpty { artist }
 
 
-// ---------- What the person has organised ----------
+// user stuff
 
-/** [cover] names a picture the person chose, kept by [Covers]; empty means the songs' own art makes the cover. */
+// custom cover
 data class Playlist(val id: String, val name: String, val songPaths: List<String>, val description: String = "", val cover: String = "")
 
-/** A playlist as plain text to share: its name, what it's about, and its songs in order. */
+// share text
 internal fun shareText(playlist: Playlist, songs: List<Song>) = buildString {
     appendLine(playlist.name)
     if (playlist.description.isNotBlank()) appendLine(playlist.description.trim())
@@ -179,10 +180,7 @@ internal fun shareText(playlist: Playlist, songs: List<Song>) = buildString {
     songs.forEachIndexed { i, song -> appendLine("${i + 1}. ${song.title} – ${song.artist}") }
 }.trimEnd()
 
-/**
- * Pictures people choose for their playlists, copied into Kiku's private storage, cut square and shrunk, so the
- * original can go and a huge photo can't slow Kiku down.
- */
+// playlist pics, copied in
 object Covers {
     private lateinit var folder: File
     private val cache = LruCache<String, Art>(12)
@@ -191,15 +189,15 @@ object Covers {
         folder = File(context.filesDir, "covers")
     }
 
-    /** Pictures of playlists deleted earlier: kept for an Undo while Kiku ran, gone at the next start. */
+    // kept for undo
     fun prune(inUse: Set<String>) {
         folder.listFiles()?.filter { it.name !in inUse }?.forEach { it.delete() }
     }
 
-    /** Only a plain name, as Kiku makes them. */
+    // plain names only, no path tricks
     fun file(name: String): File? = name.takeIf { it.isNotEmpty() && File(it).name == it }?.let { File(folder, it) }
 
-    /** The new cover's name, or null if [uri] isn't a picture Kiku can read. */
+    // new cover name
     fun import(context: Context, uri: Uri): String? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -208,7 +206,7 @@ object Covers {
         val full = context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
             ?: return null
         val side = minOf(full.width, full.height)
-        // shortcut: the photo's rotation tag is ignored, so a sideways phone photo stays sideways; read EXIF if people mind.
+        // shortcut: ignores exif rotation, sideways pics stay sideways lol
         val square = Bitmap.createBitmap(full, (full.width - side) / 2, (full.height - side) / 2, side, side)
         val small = if (side > 600) Bitmap.createScaledBitmap(square, 600, 600, true) else square
         val name = "${UUID.randomUUID()}.jpg"
@@ -240,7 +238,7 @@ object Covers {
     }
 }
 
-/** The picture chosen for a playlist, if there is one. */
+// playlist pic
 @Composable
 internal fun rememberCover(playlist: Playlist?, sizePx: Int): Art? {
     val name = playlist?.cover.orEmpty()
@@ -254,15 +252,11 @@ internal const val LIKED_ID = "liked"
 
 private data class SongEdit(val title: String, val artist: String, val album: String, val genre: String)
 
-/**
- * Playlists, edited song details and the sort order, saved in the app's private storage. Songs are tracked by file
- * path rather than MediaStore id: ids can be reassigned when the system rebuilds its media index, which would silently
- * put the wrong songs in a playlist. Edits live here too, so the music files themselves are never changed.
- */
+// by path, mediastore ids change whenever the fuck they want
 object UserLibrary {
     val playlists = mutableStateListOf<Playlist>()
     var sortOrder by mutableStateOf(SortOrder.TitleAz); private set
-    /** Goes up whenever an edit changes how songs read, so the library reloads. */
+    // edit counter
     var editsVersion by mutableIntStateOf(0); private set
     private val edits = ConcurrentHashMap<String, SongEdit>()
     private var prefs: SharedPreferences? = null
@@ -321,31 +315,31 @@ object UserLibrary {
 
     fun isLiked(song: Song) = playlists.firstOrNull { it.id == LIKED_ID }?.let { song.path in it.songPaths } == true
 
-    /** Liked songs is an ordinary playlist that appears with the first like. */
+    // liked songs
     fun toggleLiked(song: Song) {
         if (playlists.none { it.id == LIKED_ID }) playlists.add(0, Playlist(LIKED_ID, "Liked songs", emptyList()))
         toggleSong(LIKED_ID, song.path)
     }
 
-    /** Its picture stays until Kiku next starts, so an Undo can bring the playlist back whole. */
+    // keep pic for undo
     fun deletePlaylist(id: String) {
         playlists.removeAll { it.id == id }
         savePlaylists()
     }
 
-    /** A playlist deleted by mistake, back where it was. */
+    // undo delete
     fun restorePlaylist(playlist: Playlist, at: Int) {
         if (playlists.any { it.id == playlist.id }) return
         playlists.add(at.coerceIn(0, playlists.size), playlist)
         savePlaylists()
     }
 
-    /** A song taken out of a playlist by mistake, back where it was. */
+    // undo remove
     fun putBack(id: String, path: String, at: Int) = update(id) {
         if (path in it.songPaths) it else it.copy(songPaths = it.songPaths.toMutableList().apply { add(at.coerceIn(0, size), path) })
     }
 
-    /** A deleted file takes its playlist entries and edits with it, so a new file at that path starts clean. */
+    // deleted file clears entries
     fun forgetSong(song: Song) {
         for (i in playlists.indices) playlists[i] = playlists[i].copy(songPaths = playlists[i].songPaths - song.path)
         savePlaylists()
@@ -382,16 +376,16 @@ object UserLibrary {
 
 internal fun songsIn(playlist: Playlist, all: List<Song>): List<Song> {
     val byPath = all.associateBy { it.path }
-    return playlist.songPaths.mapNotNull { byPath[it] } // a file removed outside Kiku simply stops showing
+    return playlist.songPaths.mapNotNull { byPath[it] } // gone outside kiku
 }
 
-// ---------- The Playlists page ----------
+// playlists page
 
 @Composable
 internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding: Dp, actions: SongActions, request: String? = null, onRequestTaken: () -> Unit = {}) {
-    // What's open: "p:" and a playlist's id, "g:" and a genre, or null for the overview.
+    // open thing, null = overview
     var open by rememberSaveable { mutableStateOf<String?>(null) }
-    // One picked on the Home page.
+    // from home
     LaunchedEffect(request) {
         if (request != null) {
             open = request
@@ -423,8 +417,7 @@ internal fun PlaylistsScreen(songs: List<Song>?, currentId: Long?, bottomPadding
                 }
             }
             artist != null -> {
-                // Their own songs, then below them the ones made with other artists, as on an artist's page on Spotify.
-                // Away from the screen's thread: a big library takes a moment to sort into artists.
+                // artist page, off thread or it lags
                 val everyone by produceState<List<ArtistSongs>?>(null, all) { value = withContext(Dispatchers.Default) { artistGroups(all) } }
                 val group = everyone?.firstOrNull { it.name.equals(artist, ignoreCase = true) }
                 val byArtist = remember(group) { group?.songs.orEmpty() }
@@ -444,7 +437,7 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
     val liked = UserLibrary.playlists.firstOrNull { it.id == LIKED_ID }?.songPaths.orEmpty()
     val recent = History.recent
     val plays = History.plays
-    // The rest of the library that best fits what this person plays and likes.
+    // for you
     val forYou by produceState(emptyList<Song>(), all, recent, plays, liked) {
         value = withContext(Dispatchers.Default) {
             val byPath = all.associateBy { it.path }
@@ -452,7 +445,7 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
             if (seed.isEmpty()) emptyList() else suggestions(seed, all, plays, liked.toSet(), limit = 20)
         }
     }
-    // Everyone credited, a song two artists share under both; the ones played and liked most first.
+    // artists
     val artists by produceState(emptyList<ArtistSongs>(), all, plays, liked) {
         value = withContext(Dispatchers.Default) { byPopularity(artistGroups(all).filter { it.name != UNKNOWN_ARTIST }, plays, liked.toSet()) }
     }
@@ -489,7 +482,7 @@ private fun PlaylistsOverview(all: List<Song>, state: LazyListState, bottomPaddi
     }
 }
 
-/** An artist as a round picture, their first song's cover, with their name; a tap opens their page. */
+// artist card
 @Composable
 private fun ArtistTile(artist: ArtistSongs, onOpen: () -> Unit) {
     Column(Modifier.width(112.dp).bounceClick(onOpen), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -500,10 +493,7 @@ private fun ArtistTile(artist: ArtistSongs, onOpen: () -> Unit) {
     }
 }
 
-/**
- * Under a playlist: songs from the library that fit it, by the artists, genres and albums already in it and by what's
- * played and liked most, each a tap from joining it. One added makes way for the next.
- */
+// suggestions
 @Composable
 private fun SuggestedSongs(playlist: Playlist, songs: List<Song>, all: List<Song>, actions: SongActions) {
     val liked = UserLibrary.playlists.firstOrNull { it.id == LIKED_ID }?.songPaths.orEmpty()
@@ -539,10 +529,10 @@ private fun SuggestedSongs(playlist: Playlist, songs: List<Song>, all: List<Song
 
 @Composable
 private fun CardRow(modifier: Modifier, content: @Composable RowScope.() -> Unit) {
-    Row(modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    Row(modifier.padding(horizontal = 20.dp, vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), content = content)
 }
 
-/** A row in the overview that does something, rather than opening songs. */
+// action row
 @Composable
 internal fun ActionRow(icon: ImageVector, label: String, detail: String? = null, onClick: () -> Unit) {
     Row(
@@ -573,11 +563,13 @@ private fun NewPlaylistRow() {
     }
 }
 
-/** A playlist's cover: the picture chosen for it, or its first four songs' art as a grid, or the one cover when it has fewer. */
+// playlist cover
 @Composable
 internal fun PlaylistCover(songs: List<Song>, modifier: Modifier, playlist: Playlist? = null) {
     if (!playlist?.cover.isNullOrEmpty()) {
         ArtImage(rememberCover(playlist, 320), modifier)
+    } else if (playlist?.id == LIKED_ID) {
+        LikedCover(modifier)
     } else if (songs.size < 4) {
         ArtImage(rememberArt(songs.firstOrNull()?.id, 320), modifier)
     } else {
@@ -591,20 +583,31 @@ internal fun PlaylistCover(songs: List<Song>, modifier: Modifier, playlist: Play
     }
 }
 
+private val LikedBlue = listOf(Color(0xFF7CC4FF), Color(0xFF2F4BD8), Color(0xFF16206E))
+
+// liked = blue + heart, not some random album
 @Composable
-private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, playlist: Playlist? = null, onPlay: (List<Song>) -> Unit, onOpen: () -> Unit) {
-    Column(modifier.bounceClick(onOpen).liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp)) {
-        Box {
-            PlaylistCover(songs, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)), playlist)
-            if (songs.isNotEmpty()) CardPlayButton(name, Modifier.align(Alignment.BottomEnd).padding(8.dp)) { onPlay(songs) }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(songCount(songs.size), fontSize = 12.sp, color = Subtle)
+private fun LikedCover(modifier: Modifier) {
+    BoxWithConstraints(modifier.background(Brush.linearGradient(LikedBlue)), contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Favorite, null, Modifier.size(maxWidth * 0.36f), tint = Color.White)
     }
 }
 
-/** Plays a playlist or genre straight from its card, from the top as its page sorts it, without opening it. */
+// playlist tile, bare like home's. tap = open, the button = play
+@Composable
+private fun CollectionCard(name: String, songs: List<Song>, modifier: Modifier, playlist: Playlist? = null, onPlay: (List<Song>) -> Unit, onOpen: () -> Unit) {
+    Column(modifier.bounceClick(onOpen)) {
+        Box {
+            PlaylistCover(songs, Modifier.fillMaxWidth().aspectRatio(1f).shadow(10.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)), playlist)
+            if (songs.isNotEmpty()) CardPlayButton(name, Modifier.align(Alignment.BottomEnd).padding(8.dp)) { onPlay(songs) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(songCount(songs.size), fontSize = 12.sp, color = Subtle, maxLines = 1)
+    }
+}
+
+// play from card
 @Composable
 private fun CardPlayButton(name: String, modifier: Modifier, onPlay: () -> Unit) {
     Box(
@@ -616,16 +619,16 @@ private fun CardPlayButton(name: String, modifier: Modifier, onPlay: () -> Unit)
 
 internal fun songCount(count: Int) = "$count ${if (count == 1) "song" else "songs"}"
 
-/** How long a list of songs runs, like "43 min" or "1 hr 12 min". */
+// duration text
 internal fun totalLength(songs: List<Song>): String {
     val minutes = (songs.sumOf { it.durationMs } + 30_000) / 60_000
     return if (minutes < 60) "$minutes min" else "${minutes / 60} hr ${minutes % 60} min"
 }
 
-/** The top of an opened page: a way back, its big cover with its colour washing down the page, its name and how long it runs. */
+// page header
 @Composable
 private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Unit, playlist: Playlist? = null) {
-    val tint = (rememberCover(playlist, 160) ?: rememberArt(songs.firstOrNull()?.id, 160))?.color ?: DefaultArtColor
+    val tint = if (playlist?.id == LIKED_ID && playlist.cover.isEmpty()) LikedBlue[1] else (rememberCover(playlist, 160) ?: rememberArt(songs.firstOrNull()?.id, 160))?.color ?: DefaultArtColor
     Column(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.45f), Color.Transparent)))
             .statusBarsPadding().padding(bottom = 6.dp),
@@ -654,7 +657,7 @@ private fun CollectionHeader(title: String, songs: List<Song>, onBack: () -> Uni
     }
 }
 
-/** An open playlist's header, with adding songs, renaming and deleting. Liked songs can only be added to. */
+// playlist header
 @Composable
 private fun PlaylistHeader(playlist: Playlist, songs: List<Song>, all: List<Song>, offerUndo: (String, () -> Unit) -> Unit, onBack: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
@@ -747,11 +750,11 @@ private fun SongPickerSheet(playlistId: String, all: List<Song>, onClose: () -> 
     }
 }
 
-// ---------- A song's menu ----------
+// song menu
 
 private enum class MenuPage { Actions, AddToPlaylist, Edit }
 
-/** What the three dots on a song open: add it to a playlist, edit its details, remove or delete it. */
+// dots menu
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SongMenu(song: Song, openPlaylist: Playlist?, onEdited: (Song) -> Unit, onDelete: () -> Unit, onClose: () -> Unit, offerUndo: (String, () -> Unit) -> Unit = { _, _ -> }) {
@@ -825,7 +828,7 @@ private fun AddToPlaylistSheet(song: Song, onClose: () -> Unit) {
     }
 }
 
-/** Fixes a song's details everywhere in Kiku. Lyrics are looked up again with the new names, which also fixes wrong lyrics. */
+// edit details, fixes lyrics too
 @Composable
 private fun EditSongDialog(song: Song, onEdited: (Song) -> Unit, onClose: () -> Unit) {
     var title by rememberSaveable { mutableStateOf(song.title) }
@@ -882,12 +885,9 @@ private fun DetailField(label: String, value: String, onChange: (String) -> Unit
     )
 }
 
-// ---------- Dialogs ----------
+// dialogs
 
-/**
- * A playlist's name, picture and description, for a new playlist or one being edited. A chosen picture is copied in
- * straight away so it can be shown, and deleted again if it ends up unused.
- */
+// playlist editor
 @Composable
 private fun PlaylistDialog(
     title: String,
@@ -905,7 +905,7 @@ private fun PlaylistDialog(
     var importing by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     fun useCover(next: String) {
-        if (cover != start?.cover) Covers.delete(cover) // one chosen in this dialog, now replaced
+        if (cover != start?.cover) Covers.delete(cover) // replaced pick
         cover = next
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -967,7 +967,7 @@ private fun PlaylistDialog(
         confirmButton = {
             TextButton(
                 {
-                    if (start != null && start.cover != cover) Covers.delete(start.cover) // the picture it had before
+                    if (start != null && start.cover != cover) Covers.delete(start.cover) // old pic
                     onDone(name.trim(), description.trim(), cover)
                 },
                 enabled = name.isNotBlank(),

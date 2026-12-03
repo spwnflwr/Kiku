@@ -47,15 +47,12 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 
-/** Covers the whole window, wherever in the screen the dialog was asked for. */
+// full window cover
 private object WholeWindow : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
 }
 
-/**
- * Kiku's dialogs open inside the window, the backdrop fading in as the card grows into place, rather than as separate
- * windows that simply appear. Escape or a click beside the card closes it.
- */
+// in-window dialog w/ the grow animation, esc closes. separate windows looked like shit
 @Composable
 fun Dialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
     val appear = remember { MutableTransitionState(false) }.apply { targetState = true }
@@ -75,7 +72,7 @@ fun Dialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
             ) {
                 Box(
                     Modifier.animateEnterExit(enter = scaleIn(tween(340, easing = PageEasing), initialScale = 0.9f))
-                        .pointerInput(Unit) { detectTapGestures { } }, // clicks on the card stay on the card
+                        .pointerInput(Unit) { detectTapGestures { } }, // dont let clicks fall thru the damn card
                 ) { content() }
             }
         }
@@ -83,7 +80,7 @@ fun Dialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
-/** A short question or message, in the same animated dialog. */
+// simple msg dialog
 @Composable
 fun AlertDialog(
     onDismissRequest: () -> Unit,

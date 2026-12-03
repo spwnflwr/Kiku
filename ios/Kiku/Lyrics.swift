@@ -14,11 +14,10 @@ enum Lyrics: Equatable {
 
 private let store = LyricsStore()
 
-/// The lyrics for a song: from memory, else the song's .txt file, else lrclib.net (free, no key), which then gets saved
-/// as that .txt. Timed lyrics keep their timestamps in the file, so they still scroll along offline.
+// lyrics: cache, .txt, lrclib
 func fetchLyrics(_ song: Song) async -> Lyrics { await store.lyrics(for: song) }
 
-/// After a song is renamed its old lyrics may be wrong, so they're looked up again under the new name.
+// renamed = look again
 func forgetLyrics(_ song: Song) {
     Task { await store.forget(song) }
 }
@@ -31,12 +30,12 @@ private actor LyricsStore {
 
     func lyrics(for song: Song) async -> Lyrics {
         if let known = cache[song.id] { return known }
-        if let task = running[song.id] { return await task.value } // two screens asking mustn't download it twice
+        if let task = running[song.id] { return await task.value } // no double download
         let task = Task { await load(song) }
         running[song.id] = task
         let result = await task.value
         running[song.id] = nil
-        if result != .failed { cache[song.id] = result } // failures stay uncached so they retry next time
+        if result != .failed { cache[song.id] = result } // dont cache failures
         return result
     }
 
@@ -62,7 +61,7 @@ private actor LyricsStore {
             for query in queries {
                 guard let body = try await httpGet("https://lrclib.net/api/\(query)") else { continue }
                 if let text = pickLyrics(body, seconds: Double(song.durationMs) / 1000) {
-                    try? text.write(to: file, atomically: true, encoding: .utf8) // a failed save only means downloading again next time
+                    try? text.write(to: file, atomically: true, encoding: .utf8) // whatever
                     return lyricsFromText(text)
                 }
             }
@@ -82,7 +81,7 @@ func lyricsFromText(_ text: String) -> Lyrics {
     return lines.isEmpty ? .plain(text.trimmed) : .synced(lines)
 }
 
-/// The `get` endpoint returns one object; `search` returns a list, where timed lyrics of the right length win.
+// get vs search
 private func pickLyrics(_ body: String, seconds: Double) -> String? {
     guard let data = body.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
     func text(_ item: [String: Any], _ key: String) -> String? {
@@ -101,7 +100,7 @@ private func pickLyrics(_ body: String, seconds: Double) -> String? {
 
 private let timeTag = try! NSRegularExpression(pattern: #"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?]"#)
 
-/// Parses LRC text ("[01:02.50]line"); a line may carry several time tags. Non-timed lines are dropped.
+// lrc parser
 func parseLrc(_ lrc: String) -> [LyricLine] {
     var out = [LyricLine]()
     for rawLine in lrc.components(separatedBy: .newlines) {

@@ -1,14 +1,13 @@
 import Compression
 import Foundation
 
-// The parts of the network protocol that are pure logic: reading and writing messages, and making sense of search
-// results. Everything here handles data from strangers, so anything malformed throws instead of guessing.
+// protocol logic. all of this is untrusted strangers' shit
 
 enum WireError: Error {
     case malformed(String)
 }
 
-let audioExtensions: Set<String> = ["mp3", "flac", "m4a", "aac", "wav"] // only what iOS can actually play
+let audioExtensions: Set<String> = ["mp3", "flac", "m4a", "aac", "wav"] // playable only
 private let losslessExtensions: Set<String> = ["flac", "wav"]
 private let shareRoots: Set<String> = [
     "music", "mp3", "mp3s", "flac", "audio", "downloads", "download", "soulseek", "share", "shared", "complete",
@@ -42,28 +41,27 @@ extension String {
     }
 }
 
-/// Lower case, with everything that isn't a letter or digit reduced to single spaces.
+// normalize
 func normalized(_ text: String) -> String {
     text.lowercased().replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression).trimmed
 }
 
 private let fillerWords: Set<String> = ["the", "and", "an", "of"]
 
-/// What a search sends. People's apps only answer when every word is in a file's path, so the extras file names rarely
-/// carry (brackets, "feat.", punctuation, "the" and "and", which can be "&") only lose results.
+// search query
 func networkQuery(_ text: String) -> String {
     let cleaned = text.removing(pattern: #"\s*[(\[{].*?[)\]}]"#).removing(pattern: #"(?i)\b(feat|ft|featuring)\b.*"#)
     let words = normalized(cleaned).split(separator: " ").map(String.init).filter { $0.count > 1 && !fillerWords.contains($0) }
     return words.isEmpty ? text.trimmed : words.joined(separator: " ")
 }
 
-/// The second try when nothing has every word: without the first one, usually the artist, whose spelling varies most.
+// retry w/o first word
 func fewerWords(_ query: String) -> String? {
     let rest = query.split(separator: " ").dropFirst().joined(separator: " ")
     return rest.isEmpty ? nil : rest
 }
 
-/// Tags and remote names can't be trusted not to contain path separators.
+// strip slashes
 func cleanFileName(_ name: String) -> String {
     name.replacingOccurrences(of: #"[\\/:*?"<>|\p{Cc}]"#, with: "_", options: .regularExpression).trimmed
 }
@@ -90,7 +88,7 @@ final class Out {
 
     @discardableResult func str(_ text: String) -> Out { sized(Array(text.utf8)) }
 
-    /// Remote paths have to go back byte for byte, whatever encoding they arrived in.
+    // byte for byte paths
     @discardableResult func raw(_ text: String) -> Out { sized(Array(text.data(using: .isoLatin1) ?? Data())) }
 
     @discardableResult func blob(_ data: [UInt8]) -> Out {
@@ -139,14 +137,14 @@ final class In {
         return Int64(truncatingIfNeeded: value)
     }
 
-    /// A list length, refused if the message couldn't possibly hold that many items (it would allocate before failing).
+    // sane list length
     func count(minItemBytes: Int) throws -> Int {
         let size = try u32()
         if size > remaining / minItemBytes { throw WireError.malformed("bad list length") }
         return size
     }
 
-    /// Bytes map one-to-one to characters, so remote paths survive a round trip.
+    // latin-1 round trip
     func str() throws -> String {
         let size = try u32()
         try need(size)
@@ -155,9 +153,9 @@ final class In {
     }
 }
 
-/// Inflates peer data with a hard ceiling, so a tiny malicious message can't expand to fill the phone's memory.
+// capped inflate, zip bombs fuck off
 func inflate(_ data: [UInt8], limit: Int) throws -> [UInt8] {
-    // Apple's decoder takes raw deflate, so the two byte zlib header is checked here and skipped.
+    // apple wants raw deflate, skip the zlib header
     guard data.count > 2, data[0] & 0x0F == 8, (Int(data[0]) << 8 | Int(data[1])) % 31 == 0, data[1] & 0x20 == 0 else {
         throw WireError.malformed("not zlib data")
     }
@@ -191,10 +189,10 @@ func inflate(_ data: [UInt8], limit: Int) throws -> [UInt8] {
     }
 }
 
-/// The network's zlib. Apple's encoder makes raw deflate, so the two byte header and the Adler-32 checksum are added here.
+// add the zlib header + adler ourselves bc apple wont
 func deflate(_ data: [UInt8]) -> [UInt8] {
     guard !data.isEmpty else { return [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01] }
-    var out = [UInt8](repeating: 0, count: data.count + data.count / 16 + 1024) // more than deflate can ever need
+    var out = [UInt8](repeating: 0, count: data.count + data.count / 16 + 1024) // plenty
     let written = data.withUnsafeBufferPointer { source in
         out.withUnsafeMutableBufferPointer { target in
             compression_encode_buffer(target.baseAddress!, target.count, source.baseAddress!, source.count, nil, COMPRESSION_ZLIB)
@@ -219,7 +217,7 @@ func adler32(_ data: [UInt8]) -> UInt32 {
 
 // MARK: - Results
 
-/// Old Windows clients send Latin-1, so anything that isn't valid UTF-8 stays as it arrived.
+// latin-1 fallback for grandpa clients
 func readable(_ raw: String) -> String {
     guard let bytes = raw.data(using: .isoLatin1) else { return raw }
     return String(data: bytes, encoding: .utf8) ?? raw
@@ -229,8 +227,7 @@ private func isShareRoot(_ folder: String) -> Bool {
     folder.isEmpty || folder.hasPrefix("@@") || folder.contains(":") || shareRoots.contains(folder.lowercased())
 }
 
-/// One shared file. `user` and `path` are raw wire text, to be echoed back exactly. There are no tags on the network, so
-/// the song's name, artist and album are read from the usual ways people name their files and folders.
+// shared file
 struct SearchResult: Hashable, Identifiable {
     let user: String
     let path: String
@@ -308,7 +305,7 @@ struct SearchResult: Hashable, Identifiable {
         return name
     }
 
-    /// 1 to 5, for the quality meter.
+    // quality 1-5
     var qualityLevel: Int {
         if lossless { return 5 }
         switch knownBitrate {
@@ -319,7 +316,7 @@ struct SearchResult: Hashable, Identifiable {
         }
     }
 
-    /// 1 to 5, for the speed meter.
+    // speed 1-5
     var speedLevel: Int {
         switch speed {
         case 5_000_000...: return 5
@@ -341,7 +338,7 @@ func bestFirst(_ a: SearchResult, _ b: SearchResult) -> Bool {
     return a.speed > b.speed
 }
 
-/// Groups in the order each group first appears.
+// group in order
 private func orderedGroups<Item, Key: Hashable>(_ items: [Item], by key: (Item) -> Key) -> [[Item]] {
     var positions = [Key: Int]()
     var groups = [[Item]]()
@@ -365,21 +362,20 @@ struct SongGroup: Identifiable {
     var best: SearchResult { sources[0] }
 }
 
-/// The same song from many people becomes one row, with its sources inside. Expects results already sorted best-first.
+// group by song
 func groupSongs(_ results: [SearchResult]) -> [SongGroup] {
     orderedGroups(results) { $0.songKey }
         .map { SongGroup(title: $0[0].title, artist: $0[0].artist, sources: $0) }
         .sorted { $0.sources.count > $1.sources.count }
 }
 
-/// Words in a title that mean another take on the song, unless the search asked for them.
+// remix/live words
 private let otherTakes: Set<String> = [
     "remix", "live", "cover", "karaoke", "instrumental", "acoustic", "edit", "mix", "version", "slowed", "reverb", "sped",
     "nightcore", "remastered", "demo", "extended", "mashup", "bootleg",
 ]
 
-/// How well a song's name matches what was searched. Each word found in its title or artist counts; title words nobody
-/// asked for cost a little, and ones that make it another take, like a remix or a live recording, cost more.
+// match score
 func relevance(title: String, artist: String, query: String) -> Int {
     func words(_ text: String) -> [String] {
         normalized(text).split(separator: " ").map(String.init).filter { !$0.isEmpty && !fillerWords.contains($0) }
@@ -407,7 +403,7 @@ enum ResultOrder: String, CaseIterable, Identifiable {
     }
 }
 
-/// Search results in the chosen order. Sorting is stable, so ties keep the most shared first, the order `groupSongs` gives.
+// stable sort results
 func rankSongs(_ songs: [SongGroup], query: String, order: ResultOrder) -> [SongGroup] {
     switch order {
     case .bestMatch:
@@ -431,7 +427,7 @@ struct AlbumGroup: Identifiable, Hashable {
     var id: String { "\(tracks[0].user)|\(tracks[0].folder)" }
 }
 
-/// One person's folder of two or more matching songs is an album; when several people have it, the fullest copy wins.
+// albums
 func groupAlbums(_ results: [SearchResult]) -> [AlbumGroup] {
     let folders = orderedGroups(results.filter { !$0.album.isEmpty }) { "\($0.user)|\($0.folder)" }.filter { $0.count >= 2 }
     return orderedGroups(folders) { "\($0[0].artist) \($0[0].album)".lowercased() }
@@ -442,7 +438,7 @@ func groupAlbums(_ results: [SearchResult]) -> [AlbumGroup] {
         .sorted { $0.tracks.count > $1.tracks.count }
 }
 
-/// Everyone else with the same song. The same kind of file comes first, so a refused FLAC only becomes an MP3 if no other FLAC exists.
+// other sources
 func otherSources(_ chosen: SearchResult, all: [SearchResult]) -> [SearchResult] {
     guard !chosen.songKey.isEmpty else { return [] }
     var seen: Set<String> = [chosen.key]
@@ -455,8 +451,7 @@ struct PeerResults {
     let results: [SearchResult]
 }
 
-/// Parses a compressed search response. `user` is who the server said we dialled, never the name inside the message,
-/// which the sender controls. Only playable audio survives; anything malformed throws.
+// parse search reply, trust the server not the msg
 func parseSearchResponse(_ compressed: [UInt8], user: String) throws -> PeerResults {
     struct SharedFile {
         let path: String
@@ -464,14 +459,14 @@ func parseSearchResponse(_ compressed: [UInt8], user: String) throws -> PeerResu
         let attributes: [Int: Int]
     }
     let reader = In(try inflate(compressed, limit: maxInflatedResults))
-    _ = try reader.str() // the sender's claimed name
+    _ = try reader.str() // claimed name
     let token = try reader.u32()
     var files = [SharedFile]()
     for _ in 0..<(try reader.count(minItemBytes: 21)) {
         _ = try reader.u8()
         let path = try reader.str()
         let size = try reader.u64()
-        _ = try reader.str() // extension, blank from most clients
+        _ = try reader.str() // ext
         var attributes = [Int: Int]()
         for _ in 0..<(try reader.count(minItemBytes: 8)) {
             let code = try reader.u32()
@@ -498,11 +493,11 @@ func parseSearchResponse(_ compressed: [UInt8], user: String) throws -> PeerResu
 
 // MARK: - Sharing: what's offered, and how it's described to the network
 
-/// A file offered to others. Its `path` is the only name peers ever see, so nothing about the phone's folders gets out.
+// shared file
 struct SharedFile {
     let url: URL
     let size: Int64
-    /// Raw wire text, like everything peers send back to us.
+    // raw text
     let name: String
     let path: String
     let words: Set<String>
@@ -516,7 +511,7 @@ struct SharedFile {
     }
 }
 
-/// The network's search rules: every word must be there, "-word" must not be, and "*ending" matches the end of a word.
+// search rules
 struct NetworkSearch {
     private struct Term {
         let excluded: Bool
@@ -546,7 +541,7 @@ struct NetworkSearch {
     }
 }
 
-// shortcut: listings carry no bitrate or length, so peers can't filter on them; add them from the files' tags if that matters.
+// shortcut: no bitrate/length
 private extension Out {
     @discardableResult func fileEntry(_ name: String, _ size: Int64) -> Out { u8(1).raw(name).u64(size).raw("").u32(0) }
 
@@ -560,7 +555,7 @@ private extension Out {
 func sharedListBody(_ files: [SharedFile]) -> [UInt8] {
     let out = Out().u32(files.isEmpty ? 0 : 1)
     if !files.isEmpty { out.shareFolderEntry(files) }
-    return out.u32(0).u32(0).bytes // an always-zero field, then no private folders
+    return out.u32(0).u32(0).bytes // zero + no private
 }
 
 func folderContentsBody(token: Int, folder: String, files: [SharedFile]) -> [UInt8] {
@@ -577,8 +572,7 @@ func searchResultBody(me: String, token: Int, files: [SharedFile], slotFree: Boo
 
 // MARK: - Checks on what strangers send
 
-/// True if a file's first bytes match a format Kiku plays, whatever its name claims.
-/// shortcut: an MP3 with junk before its first frame is refused; scan further in if real files turn up like that.
+// magic bytes. shortcut: junk before mp3 frame refused
 func looksLikeAudio(_ header: [UInt8]) -> Bool {
     func has(_ text: String, at offset: Int = 0) -> Bool {
         let wanted = Array(text.utf8)
@@ -588,7 +582,7 @@ func looksLikeAudio(_ header: [UInt8]) -> Bool {
     return mpegSync || has("ID3") || has("fLaC") || has("ADIF") || has("ftyp", at: 4) || (has("RIFF") && has("WAVE", at: 8))
 }
 
-/// Peers are strangers on the internet. Refusing anything else stops a bad message pointing Kiku at the person's router or devices.
+// public ips only
 func isPublicAddress(_ a: Int, _ b: Int, _ c: Int, _ d: Int) -> Bool {
     switch (a, b) {
     case (0, _), (10, _), (127, _), (169, 254), (192, 168): return false
@@ -598,7 +592,7 @@ func isPublicAddress(_ a: Int, _ b: Int, _ c: Int, _ d: Int) -> Bool {
     }
 }
 
-/// A safe local name for a remote path, or nil if it isn't audio. Peers choose these names: never trust their folders.
+// safe local name
 func safeAudioFileName(_ remotePath: String) -> String? {
     var name = cleanFileName(readable(remotePath).afterLast("\\").afterLast("/"))
     while name.hasPrefix(".") { name.removeFirst() }

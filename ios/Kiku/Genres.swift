@@ -1,13 +1,13 @@
 import Foundation
 import Observation
 
-/// What a song with no known genre is filed under.
+// unknown genre
 let noGenre = "Other"
 
-private let lookupPauseNanoseconds: UInt64 = 3_200_000_000 // Apple's search allows about 20 requests a minute
+private let lookupPauseNanoseconds: UInt64 = 3_200_000_000 // ~20 req/min or apple gets mad
 private let notGenres: Set<String> = ["unknown", "<unknown>", "other", "none", "genre", "misc", "music"]
 
-/// The many ways tags spell one genre, by their lower-case spelling, as on Android and Windows.
+// genre spellings
 private let sameGenre: [String: String] = [
     "hip hop": "Hip-Hop", "hip-hop": "Hip-Hop", "hiphop": "Hip-Hop", "rap": "Hip-Hop", "hip-hop/rap": "Hip-Hop", "rap/hip hop": "Hip-Hop",
     "r&b": "R&B", "rnb": "R&B", "r'n'b": "R&B", "r & b": "R&B", "rhythm and blues": "R&B", "r&b/soul": "R&B",
@@ -19,8 +19,7 @@ private let sameGenre: [String: String] = [
     "singer/songwriter": "Singer-Songwriter", "singer-songwriter": "Singer-Songwriter", "singer songwriter": "Singer-Songwriter",
 ]
 
-/// A genre in one readable spelling, or nil for the placeholders that tagging tools leave behind. A tag naming several
-/// ("Trap; Hip-Hop", "Hip-Hop/Rap") files the song under its first, and spellings of one genre ("rap", "Hip Hop") meet.
+// clean genre
 func cleanGenre(_ raw: String?) -> String? {
     let whole = (raw ?? "").removing(pattern: #"^\s*\(\d+\)"#).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmed
     if let same = sameGenre[whole.lowercased()] { return same }
@@ -31,7 +30,7 @@ func cleanGenre(_ raw: String?) -> String? {
     return genre.split(separator: " ").map { $0.prefix(1).uppercased() + String($0.dropFirst()) }.joined(separator: " ")
 }
 
-/// True if one name holds the other as whole words, which allows for extras like "feat. Someone" or "(Remastered)".
+// whole word match
 func sameName(_ a: String, _ b: String) -> Bool {
     let x = normalized(a)
     let y = normalized(b)
@@ -39,7 +38,7 @@ func sameName(_ a: String, _ b: String) -> Bool {
     return " \(y) ".contains(" \(x) ") || " \(x) ".contains(" \(y) ")
 }
 
-/// A plain web request: the body on success, nil for "no such thing", and an error for anything else.
+// plain request, nil = 404
 func httpGet(_ address: String) async throws -> String? {
     guard let url = URL(string: address) else { return nil }
     var request = URLRequest(url: url, timeoutInterval: 10)
@@ -58,17 +57,16 @@ func encoded(_ text: String) -> String {
     return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
 }
 
-/// Arranging the library by genre. Most genres come from the files; once the person agrees, the rest are looked up on
-/// Apple's iTunes search, one song at a time, and remembered so each song is only ever asked about once.
+// genre lookup
 @Observable final class GenreSorter {
     static let shared = GenreSorter()
 
     private(set) var asked = false
     private(set) var arranged = false
-    /// Songs still to look up, while looking.
+    // todo
     private(set) var remaining = 0
 
-    @ObservationIgnored private var found = [String: String]() // by file path; empty when nothing matched
+    @ObservationIgnored private var found = [String: String]() // by path, empty = no match
     private let defaults = UserDefaults.standard
 
     private init() {
@@ -104,7 +102,7 @@ func encoded(_ text: String) -> String {
         }
         for (done, song) in missing.enumerated() {
             remaining = missing.count - done
-            guard let genre = try? await lookUp(song) else { return } // offline or told to slow down: the rest wait for the next launch
+            guard let genre = try? await lookUp(song) else { return } // later
             found[song.id] = genre
             if done % 10 == 9 { publish() }
             do {
@@ -122,11 +120,11 @@ func encoded(_ text: String) -> String {
               let data = body.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let results = json["results"] as? [[String: Any]] else { return "" }
-        // A search also returns things that are merely similar, and a wrong genre is worse than none.
+        // strict match
         let match = results.first { result in
             let foundArtist = result["artistName"] as? String ?? ""
             let foundTitle = result["trackName"] as? String ?? ""
-            // With no artist, the title has to name both, like a file called "The Weeknd - Blinding Lights".
+            // no artist = title has both
             return sameName(foundArtist, artist ?? song.title) && (artist != nil || sameName(foundTitle, song.title))
         }
         return cleanGenre(match?["primaryGenreName"] as? String) ?? ""

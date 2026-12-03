@@ -58,14 +58,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** The looks of the full player's Visual view. A tap moves on to the next. */
+// visual looks
 enum class VisualStyle(val label: String) { Vinyl("Vinyl"), Orb("Orb"), Halo("Halo"), Stars("Stars"), Bars("Bars"), Waves("Waves") }
 
-/**
- * The big visualizer in the player: a dark stage lit by the cover's colours, and on it one of the looks, drawn as lines
- * of light. The glow is each line drawn again, wider and fainter, never a blur, so a slow phone keeps up. Lighter effects
- * draw fewer lines and no glow, but the looks still move: watching them is the point.
- */
+// visualizer stage. glow = wide faint strokes, no blur (blur is slow af)
 @Composable
 fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifier = Modifier, start: VisualStyle = VisualStyle.Vinyl) {
     var style by rememberSaveable { mutableStateOf(start) }
@@ -92,7 +88,7 @@ fun VisualizerStage(art: Art?, color: Color, playing: Boolean, modifier: Modifie
     }
 }
 
-/** Which look this is, as one dot of six, and how to change it. */
+// look dots
 @Composable
 private fun StageLabel(style: VisualStyle, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -106,10 +102,7 @@ private fun StageLabel(style: VisualStyle, modifier: Modifier) {
     }
 }
 
-/**
- * Two or more of the cover's colours to light the stage with. A cover of one colour gets a neighbouring hue as its
- * second, and a grey one a lighter grey, so there's always a pair to blend.
- */
+// stage colours
 internal fun stageColors(art: Art?, color: Color): List<Color> {
     val palette = art?.palette.orEmpty()
     if (palette.size > 1) return palette
@@ -118,7 +111,7 @@ internal fun stageColors(art: Art?, color: Color): List<Color> {
     return listOf(first, if (grey) lerp(first, Color.White, 0.45f) else first.turned(32f))
 }
 
-/** The same colour moved [degrees] round the colour wheel, kept bright enough to glow. */
+// rotate hue
 internal fun Color.turned(degrees: Float): Color {
     val max = maxOf(red, green, blue)
     val spread = max - minOf(red, green, blue)
@@ -132,16 +125,13 @@ internal fun Color.turned(degrees: Float): Color {
     return Color.hsv(((hue + degrees) % 360f + 360f) % 360f, saturation.coerceIn(0.35f, 0.85f), max.coerceAtLeast(0.8f))
 }
 
-/**
- * How far a look's own movement has got. It moves on only while the look is drawn, which is while the music plays, so
- * everything rests when the music does, and never jumps more than a tenth of a second.
- */
+// look clock
 private class LookClock {
     var seconds = 0f
         private set
     private var last = 0L
 
-    /** Moves on to now and says by how much, in seconds. */
+    // advance
     fun tick(): Float {
         val now = System.nanoTime()
         val step = if (last == 0L) 0f else ((now - last) / 1e9f).coerceIn(0f, 0.1f)
@@ -151,7 +141,7 @@ private class LookClock {
     }
 }
 
-/** The stage: near black, lit by two soft lights in the cover's colours that drift slowly and brighten on the beat. */
+// stage bg
 @Composable
 private fun StageLight(colors: List<Color>, modifier: Modifier) {
     val clock = remember { LookClock() }
@@ -171,7 +161,7 @@ private fun StageLight(colors: List<Color>, modifier: Modifier) {
     }
 }
 
-/** A line of light: wide and faint underneath when [glow], then its colour, then a thin white-hot core. */
+// glow line
 private fun DrawScope.lightLine(path: Path, brush: Brush, width: Float, glow: Boolean, alpha: Float = 1f) {
     fun round(w: Float) = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round)
     if (glow) {
@@ -182,7 +172,7 @@ private fun DrawScope.lightLine(path: Path, brush: Brush, width: Float, glow: Bo
     drawPath(path, Color.White, alpha = 0.45f * alpha, style = round(width * 0.4f), blendMode = BlendMode.Plus)
 }
 
-/** A closed outline through the middle of each pair of neighbouring points, curving at them, so it has no corners. */
+// smooth closed path
 private fun Path.smoothLoop(xs: FloatArray, ys: FloatArray, count: Int) {
     reset()
     moveTo((xs[count - 1] + xs[0]) / 2, (ys[count - 1] + ys[0]) / 2)
@@ -193,7 +183,7 @@ private fun Path.smoothLoop(xs: FloatArray, ys: FloatArray, count: Int) {
     close()
 }
 
-/** An open line made the same way, from the first point to the last. */
+// smooth open path
 private fun Path.smoothLine(xs: FloatArray, ys: FloatArray, count: Int) {
     reset()
     moveTo(xs[0], ys[0])
@@ -201,7 +191,7 @@ private fun Path.smoothLine(xs: FloatArray, ys: FloatArray, count: Int) {
     lineTo(xs[count - 1], ys[count - 1])
 }
 
-/** [values] read in between their entries, so a few bands make a smooth outline. */
+// interp
 private fun sampled(values: FloatArray, at: Float): Float {
     val i = at.toInt().coerceIn(0, values.size - 1)
     val j = min(i + 1, values.size - 1)
@@ -209,7 +199,7 @@ private fun sampled(values: FloatArray, at: Float): Float {
     return values[i] * (1 - f) + values[j] * f
 }
 
-/** The square middle of a cover, filling a circle. */
+// cover circle
 private fun DrawScope.coverCircle(image: ImageBitmap, hub: Offset, radius: Float) {
     val side = min(image.width, image.height)
     clipPath(Path().apply { addOval(Rect(hub, radius)) }) {
@@ -222,7 +212,7 @@ private fun DrawScope.coverCircle(image: ImageBitmap, hub: Offset, radius: Float
     }
 }
 
-/** A record with the cover for its label, turning while the music plays. The arm lifts off when it's paused. */
+// vinyl, my favourite
 @Composable
 private fun Vinyl(art: Art?, colors: List<Color>, playing: Boolean, modifier: Modifier) {
     val clock = remember { LookClock() }
@@ -234,13 +224,13 @@ private fun Vinyl(art: Art?, colors: List<Color>, playing: Boolean, modifier: Mo
         if (playing) turn[0] = (turn[0] + step * 90f) % 360f
         val hub = center
         val record = size.minDimension * 0.38f
-        // Light from behind the record, swelling with the bass.
+        // backlight
         val halo = record * (1.32f + 0.06f * beat)
         drawCircle(
             Brush.radialGradient(0.7f to colors[0].copy(alpha = 0.5f + 0.35f * beat), 0.86f to colors[1].copy(alpha = 0.16f), 1f to Color.Transparent, center = hub, radius = halo),
             halo, hub,
         )
-        // Black vinyl with fine grooves, and two bands of light that stay put while it turns, as on a real one.
+        // grooves
         drawCircle(Color(0xFF0B0B0D), record, hub)
         var groove = record * 0.42f
         var k = 0
@@ -270,24 +260,24 @@ private fun Vinyl(art: Art?, colors: List<Color>, playing: Boolean, modifier: Mo
     }
 }
 
-/** A tonearm pivoting off the top right of the record: resting on it at [down] = 1, swung clear of it at 0. */
+// tonearm, took way too long
 private fun DrawScope.tonearm(hub: Offset, record: Float, down: Float) {
     val pivot = hub + Offset(record * 0.98f, -record * 0.98f)
     val degrees = 83f + 25f * down
     val way = Offset(cos(degrees * PI.toFloat() / 180f), sin(degrees * PI.toFloat() / 180f))
     val needle = pivot + way * (record * 0.8f)
     val width = record * 0.035f
-    val lift = Offset(-width, width * 1.5f) // its shadow falls a little down and to the left
+    val lift = Offset(-width, width * 1.5f) // shadow
     drawLine(Color.Black.copy(alpha = 0.35f), pivot + lift, needle + lift, width * 1.2f, StrokeCap.Round)
     drawLine(Brush.linearGradient(listOf(Color(0xFFEDEDF2), Color(0xFF9A9AA3)), pivot, needle), pivot - way * (record * 0.16f), needle, width, StrokeCap.Round)
-    drawLine(Color(0xFF55555C), pivot - way * (record * 0.2f), pivot - way * (record * 0.11f), width * 2.2f, StrokeCap.Round) // the counterweight
-    val head = (degrees + 28f) * PI.toFloat() / 180f // the headshell, turned in a little
+    drawLine(Color(0xFF55555C), pivot - way * (record * 0.2f), pivot - way * (record * 0.11f), width * 2.2f, StrokeCap.Round) // counterweight
+    val head = (degrees + 28f) * PI.toFloat() / 180f // headshell
     drawLine(Color(0xFFD8D8DE), needle, needle + Offset(cos(head), sin(head)) * (record * 0.13f), width * 1.9f, StrokeCap.Round)
     drawCircle(Color(0xFF2A2A30), record * 0.085f, pivot)
     drawCircle(Brush.radialGradient(listOf(Color(0xFFBDBDC6), Color(0xFF55555C)), pivot, record * 0.055f), record * 0.055f, pivot)
 }
 
-/** A glowing core inside two outlines of light the music pushes out, sending ripples off on the kicks. */
+// orb
 @Composable
 private fun Orb(colors: List<Color>, modifier: Modifier) {
     val lighter = Motion.lighter
@@ -296,8 +286,8 @@ private fun Orb(colors: List<Color>, modifier: Modifier) {
     val xs = remember(points) { FloatArray(points) }
     val ys = remember(points) { FloatArray(points) }
     val levels = remember { FloatArray(24) }
-    val ripples = remember { FloatArray(4) { -9f } } // when each ripple set off, in the clock's seconds
-    val kick = remember { FloatArray(2) } // the bass a frame ago, and when the last ripple set off
+    val ripples = remember { FloatArray(4) { -9f } } // ripple times
+    val kick = remember { FloatArray(2) } // last bass
     val outline = remember { Path() }
     Canvas(modifier) {
         val beat = Spectrum.bass()
@@ -306,7 +296,7 @@ private fun Orb(colors: List<Color>, modifier: Modifier) {
         val side = size.minDimension
         val hub = center
         for (i in levels.indices) levels[i] = Spectrum.band(i, levels.size)
-        if (beat > 0.45f && beat - kick[0] > 0.08f && t - kick[1] > 0.3f) { // the bass jumping up: a kick
+        if (beat > 0.45f && beat - kick[0] > 0.08f && t - kick[1] > 0.3f) { // kick
             ripples[ripples.indices.minBy { ripples[it] }] = t
             kick[1] = t
         }
@@ -329,7 +319,7 @@ private fun Orb(colors: List<Color>, modifier: Modifier) {
             val spin = t * (if (layer == 0) 0.18f else -0.26f)
             val half = points / 2
             for (i in 0 until points) {
-                // Mirrored, bass at the bottom and treble at the top on both sides.
+                // mirrored
                 val level = sampled(levels, (if (i < half) i else points - 1 - i).toFloat() / half * (levels.size - 1))
                 val wobble = sin(i * 6f * PI.toFloat() / points + t * 0.9f + layer * 2f) * side * 0.008f
                 val angle = PI.toFloat() / 2 + 2f * PI.toFloat() * i / points + spin
@@ -343,7 +333,7 @@ private fun Orb(colors: List<Color>, modifier: Modifier) {
     }
 }
 
-/** The cover in a circle, ringed by fine bars of the music: bass at the bottom, rising both sides to the treble at the top. */
+// halo
 @Composable
 private fun Halo(art: Art?, colors: List<Color>, modifier: Modifier) {
     val lighter = Motion.lighter
@@ -378,16 +368,16 @@ private fun Halo(art: Art?, colors: List<Color>, modifier: Modifier) {
     }
 }
 
-/** Flying through stars: they drift out of a nebula in the cover's colours, and streak past when the bass hits. */
+// stars
 @Composable
 private fun Stars(colors: List<Color>, modifier: Modifier) {
     val lighter = Motion.lighter
     val count = if (lighter) 80 else 150
     val clock = remember { LookClock() }
     val angles = remember(count) { FloatArray(count) { Random.nextFloat() * 2 * PI.toFloat() } }
-    val depths = remember(count) { FloatArray(count) { Random.nextFloat() } } // 0 in the middle, 1 at the edge
+    val depths = remember(count) { FloatArray(count) { Random.nextFloat() } } // 0 center 1 edge
     val tints = remember(colors) { colors.map { lerp(Color.White, it, 0.22f) } }
-    val usual = remember { FloatArray(1) { -1f } } // the bass over the last second or so; -1 until there is some
+    val usual = remember { FloatArray(1) { -1f } } // avg bass, -1 till known
     Canvas(modifier) {
         val beat = Spectrum.bass()
         val step = clock.tick()
@@ -399,25 +389,24 @@ private fun Stars(colors: List<Color>, modifier: Modifier) {
             nebula, center,
         )
         val reach = size.maxDimension * 0.72f
-        // A steady bass line only sets the pace; a kick standing out above it surges into warp. Measured against the
-        // song's own usual bass, so quiet and loud recordings both do it.
-        if (usual[0] < 0f) { if (beat > 0.05f) usual[0] = beat } else usual[0] += (beat - usual[0]) * min(1f, step / 1.2f) // from the first sound, not the silence before it
+        // warp on kicks only
+        if (usual[0] < 0f) { if (beat > 0.05f) usual[0] = beat } else usual[0] += (beat - usual[0]) * min(1f, step / 1.2f) // from first sound
         val surge = if (usual[0] < 0f) 0f else ((beat - usual[0] - 0.05f) / 0.3f).coerceIn(0f, 1f).let { it * it }
-        val speed = 0.12f + 0.3f * max(usual[0], 0f) + 1.4f * surge // never below its resting pace: before the first bass, usual is -1, which ran the stars backwards into the middle until none were left
+        val speed = 0.12f + 0.3f * max(usual[0], 0f) + 1.4f * surge // never below rest pace or the stars fly backwards into the middle and vanish lmao
         val unit = 1.dp.toPx()
         for (i in 0 until count) {
-            depths[i] += step * speed * (0.35f + depths[i]) // quicker as they come closer
+            depths[i] += step * speed * (0.35f + depths[i]) // faster when close
             if (depths[i] > 1f) {
                 depths[i] = 0.03f + Random.nextFloat() * 0.05f
                 angles[i] = Random.nextFloat() * 2 * PI.toFloat()
             }
             val depth = depths[i]
             val way = Offset(cos(angles[i]), sin(angles[i]))
-            val far = depth * depth * reach // squared, so they gather in the distance like real perspective
-            val trail = far * 0.32f * surge // points of light, streaking only on the surge
+            val far = depth * depth * reach // squared for fake perspective, looks legit
+            val trail = far * 0.32f * surge // streak on surge
             val radius = unit * (0.5f + 1.8f * depth)
             val twinkle = if (lighter) 1f else 0.7f + 0.3f * sin(t * 4f + i * 1.7f)
-            val alpha = ((depth - 0.04f) * 2.2f).coerceIn(0f, 1f) * twinkle // born faint in the middle
+            val alpha = ((depth - 0.04f) * 2.2f).coerceIn(0f, 1f) * twinkle // spawn faint
             val tip = center + way * far
             val tint = tints[i % tints.size]
             if (trail < radius * 1.5f) drawCircle(tint, radius, tip, alpha = alpha)
@@ -426,7 +415,7 @@ private fun Stars(colors: List<Color>, modifier: Modifier) {
     }
 }
 
-/** A skyline of bars on a glossy floor, each with a cap that hangs on at its peak and then drops. */
+// bars
 @Composable
 private fun Bars(colors: List<Color>, modifier: Modifier) {
     val lighter = Motion.lighter
@@ -460,7 +449,7 @@ private fun Bars(colors: List<Color>, modifier: Modifier) {
     }
 }
 
-/** Ribbons of light flowing across the stage, each following its own part of the music, tapering off at the edges. */
+// waves
 @Composable
 private fun Waves(colors: List<Color>, modifier: Modifier) {
     val lighter = Motion.lighter
@@ -477,14 +466,14 @@ private fun Waves(colors: List<Color>, modifier: Modifier) {
         val middle = size.height * 0.5f
         val side = size.minDimension
         for (k in 0 until ribbons) {
-            var level = 0f // its share of the music: the bass for the first, then up the scale
+            var level = 0f // band share
             for (b in 0 until 4) level = max(level, Spectrum.band(k * 4 + b, 16))
             phases[k] += step * (1.1f + 0.5f * k) * (0.5f + 2.2f * beat) * (if (k % 2 == 0) 1f else -1f)
             val amplitude = side * 0.26f * (0.12f + level) * (1f - 0.12f * k)
             val waves = 1.3f + 0.45f * k
             for (i in 0 until points) {
                 val x = i / (points - 1f)
-                val taper = sin(PI.toFloat() * x).coerceAtLeast(0f).pow(1.6f) // sin(π) comes out a hair below 0, and a power of that is NaN
+                val taper = sin(PI.toFloat() * x).coerceAtLeast(0f).pow(1.6f) // sin(π) is a hair below 0 → pow = NaN → whole path gone. DONT remove the coerce, i spent hours on this shit
                 xs[i] = size.width * x
                 ys[i] = middle + taper * amplitude * (sin(2 * PI.toFloat() * waves * x + phases[k]) + 0.35f * sin(2 * PI.toFloat() * waves * 2.1f * x - phases[k] * 1.3f + k))
             }

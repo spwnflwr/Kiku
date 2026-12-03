@@ -2,7 +2,7 @@
 import os, struct, sys, zlib
 
 OUT = sys.argv[1]
-FRAME = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)  # MPEG1 Layer III, 128 kbps, 44.1 kHz; all-zero side info decodes as silence
+FRAME = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)  # silent mp3 frame, all zeros
 FRAME_SECONDS = 417 * 8 / 128000
 
 
@@ -72,5 +72,5 @@ os.makedirs(OUT, exist_ok=True)
 write("test1.mp3", 200, id3("Blinding Lights", "The Weeknd", "After Hours", png(512, 512, (200, 30, 40), (40, 5, 10)), "Synthwave"))
 write("test2.mp3", 203, id3("Levitating", "Dua Lipa", "Future Nostalgia", blobs(512), "dance"))
 write("test3.mp3", 167, id3("As It Was", "Harry Styles", "Harry's House", png(512, 512, (40, 120, 230), (10, 30, 80))))
-write("Zzz No Such Track Anywhere.mp3", 30)  # no tags and no cover: placeholder art and "no lyrics" state
+write("Zzz No Such Track Anywhere.mp3", 30)  # no tags no cover
 print(sorted(os.listdir(OUT)))

@@ -5,7 +5,7 @@ private enum ResultTab {
     case songs, albums, lossless
 }
 
-/// Search other people's shared music and pull songs straight into the library. Just music: no chats, rooms or lists of people.
+// online page
 struct OnlineView: View {
     @AppStorage("name") private var userName = ""
     @State private var query = ""
@@ -99,14 +99,13 @@ struct OnlineView: View {
     }
 }
 
-/// A starting point for the name: letters from the person's own name and a few digits. They still choose it.
+// name suggestion
 private func suggestedName(_ userName: String) -> String {
     let letters = String(userName.lowercased().filter { ("a"..."z").contains($0) }.prefix(12))
     return (letters.isEmpty ? "listener" : letters) + String(Int.random(in: 100..<10_000))
 }
 
-/// Most people have no account here, so this is one step: choose a name. Kiku makes a strong password itself and keeps
-/// it encrypted, which also means nobody can reuse a real password on a network that sends passwords unencrypted.
+// sign up: just a name
 private struct SignInCard: View {
     let userName: String
     @State private var haveAccount = false
@@ -174,7 +173,7 @@ private struct SignInCard: View {
             .frame(height: 52)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(Rectangle())
-            .onTapGesture { focus = which } // the whole box, not only the line of text in its middle
+            .onTapGesture { focus = which } // whole box tappable
     }
 }
 
@@ -234,7 +233,7 @@ private struct SearchHeader: View {
     }
 }
 
-/// Results in the chosen order, as one small dropdown beside the chips.
+// sort dropdown
 private struct OrderMenu: View {
     @Binding var order: ResultOrder
 
@@ -262,7 +261,7 @@ private struct OrderMenu: View {
     }
 }
 
-/// A result card's shape while people are still answering.
+// loading card
 private struct SkeletonCard: View {
     var body: some View {
         HStack(spacing: 12) {
@@ -280,26 +279,40 @@ private struct SkeletonCard: View {
     }
 }
 
-/// Every song downloading or downloaded since Kiku opened, newest first, with what each one is waiting for.
+// downloads, the windows updater look: kiku's logo builds itself on a light card, songs as steps under it
 private struct DownloadsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var meter = SpeedMeter()
 
     var body: some View {
         let downloads = Soulseek.shared.downloads
-        let going = downloads.filter(\.active).count
-        let done = downloads.filter { $0.stage == .done }.count
-        let parts = [going > 0 ? "\(going) on the way" : nil, done > 0 ? "\(songCount(done)) in your library" : nil].compactMap { $0 }
+        let going = downloads.filter { $0.stage != .done }
+        let done = downloads.filter { $0.stage == .done }
+        let got = downloads.filter(\.active).reduce(Int64(0)) { $0 + $1.received }
+        let summary = DownloadsSummary(downloads, speed: meter.rate(got))
         NavigationStack {
             List {
-                Text(parts.isEmpty ? "Nothing yet" : parts.joined(separator: "  ·  "))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.kikuSubtle)
-                    .plainRow(top: 4, bottom: 8, horizontal: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.eyebrow).font(.system(size: 13)).foregroundStyle(Color.kikuSubtle)
+                    Text(summary.title).font(.system(size: 30)).tracking(-0.5)
+                }
+                .plainRow(top: 4, bottom: 14, horizontal: 24)
+                BuildCard(summary: summary)
+                    .plainRow(bottom: 20, horizontal: 24)
                 if downloads.isEmpty {
-                    EmptyState(message: "Songs you download show up here, with how far along each one is.", icon: "arrow.down.circle")
-                        .plainRow()
-                } else {
-                    ForEach(downloads) { DownloadRow(download: $0).plainRow(top: 4, bottom: 4) }
+                    Text("Songs you download show up here, with how far along each one is.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.kikuSubtle)
+                        .plainRow(horizontal: 24)
+                }
+                ForEach(going) { DownloadStep(download: $0).plainRow(bottom: 18, horizontal: 24) }
+                if !done.isEmpty {
+                    Text("IN YOUR LIBRARY")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(1.2)
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .plainRow(top: going.isEmpty ? 0 : 6, bottom: 12, horizontal: 24)
+                    ForEach(done) { FinishedStep(download: $0).plainRow(bottom: 14, horizontal: 24) }
                 }
             }
             .listStyle(.plain)
@@ -316,52 +329,247 @@ private struct DownloadsSheet: View {
     }
 }
 
-private struct DownloadRow: View {
+// what the sheet says, from the downloads alone
+private struct DownloadsSummary {
+    let eyebrow: String
+    let title: String
+    // the light card
+    let label: String
+    let big: String
+    let note: String
+    let progress: Double
+    let moving: Bool
+
+    init(_ downloads: [Download], speed: Int64) {
+        let active = downloads.filter(\.active)
+        let done = downloads.filter { $0.stage == .done }.count
+        if !active.isEmpty {
+            let got = active.reduce(Int64(0)) { $0 + $1.received }
+            let total = active.reduce(Int64(0)) { $0 + $1.total }
+            progress = total > 0 ? Double(got) / Double(total) : 0
+            eyebrow = "Downloading \(songCount(active.count))"
+            title = "Almost there."
+            label = "Downloading"
+            big = "\(Int(progress * 100))%"
+            note = megabytes(got, total) + (speed > 0 ? " · \(speedText(speed))" : "")
+            moving = true
+        } else {
+            // all done = the whole logo
+            progress = done > 0 ? 1 : 0
+            eyebrow = done > 0 ? "\(songCount(done)) in your library" : "Downloads"
+            title = done > 0 ? "All done." : downloads.isEmpty ? "Nothing yet." : "Didn't make it."
+            label = "In your library"
+            big = "\(done)"
+            note = done == 0 ? "Nothing downloaded yet" : done == 1 ? "song downloaded" : "songs downloaded"
+            moving = false
+        }
+    }
+}
+
+// bytes a second over the last few seconds. a class so body can feed it w/o redrawing
+private final class SpeedMeter {
+    private var samples: [(time: TimeInterval, bytes: Int64)] = []
+
+    func rate(_ bytes: Int64) -> Int64 {
+        let now = Date().timeIntervalSince1970
+        samples.append((now, bytes))
+        samples.removeAll { now - $0.time > 3 }
+        guard let first = samples.first, now - first.time > 0.5, bytes > first.bytes else { return 0 }
+        return Int64(Double(bytes - first.bytes) / (now - first.time))
+    }
+}
+
+private func megabytes(_ got: Int64, _ total: Int64) -> String {
+    String(format: "%.1f of %.1f MB", Double(got) / 1_048_576, Double(total) / 1_048_576)
+}
+
+private func speedText(_ perSecond: Int64) -> String {
+    perSecond >= 1_048_576 ? String(format: "%.1f MB/s", Double(perSecond) / 1_048_576) : "\(max(1, perSecond / 1024)) KB/s"
+}
+
+private func timeLeft(_ seconds: Int64) -> String {
+    if seconds < 60 { return "\(max(1, seconds)) s left" }
+    return seconds < 3600 ? "\((seconds + 30) / 60) min left" : "over an hour left"
+}
+
+private func facts(_ result: SearchResult) -> String {
+    [result.artist.isEmpty ? "Unknown artist" : result.artist, result.format].filter { !$0.isEmpty }.joined(separator: " · ")
+}
+
+private let cardWhite = Color(hex: 0xECEEF2)
+private let cardInk = Color(hex: 0x141418)
+private let cardMuted = Color(hex: 0x596070)
+
+// light card, logo builds w/ progress (50% = half a logo), waves rise behind
+private struct BuildCard: View {
+    let summary: DownloadsSummary
+    @State private var built: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 24) {
+            ZStack {
+                LogoMark(color: .black.opacity(0.075))
+                LogoMark(progress: built, color: cardInk)
+            }
+            .frame(width: 58)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(summary.label).font(.system(size: 12.5)).foregroundStyle(cardMuted)
+                Text(summary.big).font(.system(size: 42, weight: .light)).foregroundStyle(cardInk).lineLimit(1)
+                Text(summary.note).font(.system(size: 12.5)).foregroundStyle(cardMuted).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
+        .frame(minHeight: 140)
+        .background {
+            // drift only while something's coming in
+            TimelineView(.animation(paused: !summary.moving)) { timeline in
+                let drift = summary.moving ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.6) / 3.6 : 0
+                Canvas { context, size in
+                    context.fill(wave(size, level: summary.progress, shift: 0.35 - drift, amplitude: 8, lift: 7), with: .color(Color(hex: 0xDCE2EC)))
+                    context.fill(wave(size, level: summary.progress, shift: drift, amplitude: 6, lift: 0), with: .color(Color(hex: 0xCBD4E4)))
+                }
+            }
+        }
+        .background(cardWhite)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onAppear { withAnimation(.easeOut(duration: 0.9)) { built = summary.progress } }
+        .onChange(of: summary.progress) { _, next in withAnimation(.easeOut(duration: 0.9)) { built = next } }
+    }
+}
+
+// wave, level 0..1 from the bottom
+private func wave(_ size: CGSize, level: Double, shift: Double, amplitude: CGFloat, lift: CGFloat) -> Path {
+    let top = size.height * CGFloat(1 - level) - lift
+    var path = Path()
+    path.move(to: CGPoint(x: 0, y: size.height))
+    for i in 0...48 {
+        let x = size.width * CGFloat(i) / 48
+        let y = top + amplitude * CGFloat(sin((Double(x / size.width) + shift) * 2 * Double.pi))
+        path.addLine(to: CGPoint(x: x, y: y))
+    }
+    path.addLine(to: CGPoint(x: size.width, y: size.height))
+    path.closeSubpath()
+    return path
+}
+
+// song on its way
+private struct DownloadStep: View {
     let download: Download
+    @State private var meter = SpeedMeter()
 
     var body: some View {
         let result = download.result
-        let fraction = download.total > 0 ? Double(download.received) / Double(download.total) : 0
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                CoverImage(term: "\(result.artist) \(result.title)", entity: "song", seed: result.title)
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(result.title).font(.system(size: 15, weight: .medium)).lineLimit(1)
-                    Text("\(result.artist.isEmpty ? "Unknown artist" : result.artist)  ·  \(result.format)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.kikuSubtle)
-                        .lineLimit(1)
-                    Text(status(result, fraction)).font(.system(size: 12)).foregroundStyle(statusColor).lineLimit(2)
+        let failed = download.stage == .failed
+        let coming = download.stage == .downloading
+        HStack(alignment: .top, spacing: 14) {
+            StepMark(stage: download.stage).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(result.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(coming ? Color.white : Color.white.opacity(0.7))
+                    .lineLimit(1)
+                Text(facts(result)).font(.system(size: 12.5)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
+                Text(status(speed: meter.rate(download.received)))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(failed ? Color.kikuAmber : Color.kikuSubtle)
+                    .lineLimit(2)
+                if coming {
+                    ThinBar(fraction: download.total > 0 ? Double(download.received) / Double(download.total) : 0).padding(.top, 7)
                 }
-                Spacer(minLength: 0)
-                DownloadControl(result: result)
             }
-            if download.stage == .downloading {
-                ProgressView(value: fraction).progressViewStyle(.linear).tint(Color.kikuGreen).padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                if failed { Soulseek.shared.download([result]) } else { Soulseek.shared.cancel(download) }
+            } label: {
+                Image(systemName: failed ? "arrow.clockwise" : "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(failed ? Color.kikuAmber : Color.white.opacity(0.55))
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(failed ? "Try again" : "Cancel")
         }
-        .padding(10)
-        .liquidGlass(cornerRadius: 18)
     }
 
-    private func status(_ result: SearchResult, _ fraction: Double) -> String {
+    private func status(speed: Int64) -> String {
+        let uploader = download.result.uploader
         switch download.stage {
-        case .connecting: return download.note ?? "Asking \(result.uploader)…"
-        case .queued: return download.note.map { "\($0) at \(result.uploader)" } ?? "Waiting for \(result.uploader) to send it"
-        case .downloading: return String(format: "%.1f of %.1f MB  ·  %d%%", Double(download.received) / 1_048_576, Double(download.total) / 1_048_576, Int(fraction * 100))
-        case .done: return "In your library"
+        case .downloading:
+            let line = megabytes(download.received, download.total)
+            guard speed > 0 else { return line }
+            return line + " · \(speedText(speed)) · \(timeLeft((download.total - download.received) / speed))"
+        case .connecting: return download.note ?? "Asking \(uploader)…"
+        case .queued: return download.note.map { "\($0) at \(uploader)" } ?? "Waiting for \(uploader) to send it"
         case .failed: return download.note ?? "Couldn't download this one. Tap to try again."
+        case .done: return "In your library"
         }
     }
+}
 
-    private var statusColor: Color {
-        switch download.stage {
-        case .done: return .kikuGreen
-        case .failed: return .kikuAmber
-        default: return .white.opacity(0.75)
+// done row
+private struct FinishedStep: View {
+    let download: Download
+
+    var body: some View {
+        HStack(spacing: 14) {
+            StepMark(stage: .done)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(download.result.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .lineLimit(1)
+                Text(facts(download.result)).font(.system(size: 12.5)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
+    }
+}
+
+// step marks like the installer: pulse = waiting, dot = coming, tick = done
+private struct StepMark: View {
+    let stage: Stage
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            switch stage {
+            case .done:
+                Circle().fill(Color.white)
+                Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.black)
+            case .downloading:
+                Circle().stroke(Color.white, lineWidth: 1.5)
+                Circle().fill(Color.white).frame(width: 8, height: 8)
+            case .failed:
+                Circle().stroke(Color.kikuAmber, lineWidth: 1.5)
+                Circle().fill(Color.kikuAmber).frame(width: 5, height: 5)
+            case .connecting, .queued:
+                Circle().stroke(Color.white.opacity(0.3), lineWidth: 1.5)
+                Circle().fill(Color.white).frame(width: 6, height: 6)
+                    .opacity(pulse ? 1 : 0.2)
+                    .onAppear { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { pulse = true } }
+            }
+        }
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
+    }
+}
+
+// 3pt bar
+private struct ThinBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.12))
+                Capsule().fill(Color.white).frame(width: geometry.size.width * CGFloat(min(max(fraction, 0), 1)))
+            }
+        }
+        .frame(height: 3)
+        .animation(.easeOut(duration: 0.4), value: fraction)
     }
 }
 
@@ -378,14 +586,13 @@ private func fileFacts(_ result: SearchResult) -> String {
 
 // MARK: - Songs
 
-/// One song. The button grabs the best copy right away; opening the card shows everyone who has it.
+// song card
 private struct SongCard: View {
     let song: SongGroup
     @State private var open = false
 
     var body: some View {
-        // The button follows whichever copy is already downloading.
-        // The button follows whichever copy is downloading, even after moving on to someone else's.
+        // follows the active download
         let mine = Soulseek.shared.downloads.filter { $0.result.songKey == song.id }
         let source = (mine.first { $0.active } ?? mine.first)?.result ?? song.best
         VStack(alignment: .leading, spacing: 0) {
@@ -437,7 +644,7 @@ private struct SongCard: View {
     }
 }
 
-/// Who is sharing a copy, and how good and how quick that copy is.
+// source row
 private struct SourceRow: View {
     let result: SearchResult
 
@@ -471,7 +678,7 @@ private struct SourceRow: View {
     }
 }
 
-/// A row of five bars, growing like a signal-strength icon.
+// signal bars
 private struct Meter: View {
     let label: String
     let level: Int
@@ -668,7 +875,7 @@ private struct DownloadNote: View {
 
 // MARK: - Cover art
 
-/// Search results are only files, so covers are looked up by name on iTunes' free search API.
+// itunes covers
 private actor CoverStore {
     static let shared = CoverStore()
 
@@ -676,7 +883,7 @@ private actor CoverStore {
     private var misses = Set<String>()
     private var running = 0
     private var waiting = [CheckedContinuation<Void, Never>]()
-    // The same song can be on screen twice at once (a result and its download): both wait for the one lookup.
+    // share the lookup
     private var lookingUp = [String: Task<UIImage?, Never>]()
 
     func load(term: String, entity: String) async -> UIImage? {
@@ -691,12 +898,12 @@ private actor CoverStore {
         if let image {
             images[key] = image
         } else {
-            misses.insert(key) // a miss isn't retried: it would only burn the rate limit
+            misses.insert(key) // no retries
         }
         return image
     }
 
-    /// It allows about 20 lookups a minute: only what's on screen, a few at a time.
+    // 20/min, only on screen
     private func throttledFetch(term: String, entity: String) async -> UIImage? {
         if running >= 3 { await withCheckedContinuation { waiting.append($0) } }
         running += 1
@@ -718,7 +925,7 @@ private actor CoverStore {
     }
 }
 
-/// The album's cover, or a tile in a colour of its own while there isn't one.
+// album cover
 private struct CoverImage: View {
     let term: String
     let entity: String

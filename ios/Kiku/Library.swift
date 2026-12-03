@@ -7,7 +7,7 @@ import UIKit
 // MARK: - Folders
 
 enum Files {
-    /// iPhones have no shared music folder like Android's, so Kiku's own one (visible in the Files app) is the library.
+    // no shared music folder on iphone so kiku's folder it is, thanks apple
     static let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
     private static func folder(_ url: URL) -> URL {
@@ -17,7 +17,7 @@ enum Files {
 
     static var music: URL { folder(documents.appendingPathComponent("Music")) }
     static var lyrics: URL { folder(documents.appendingPathComponent("Lyrics")) }
-    /// Only what Kiku downloaded lives here, so it's the only thing sharing can ever offer.
+    // only downloads get shared
     static var downloads: URL { folder(documents.appendingPathComponent("Downloads")) }
     static var partials: URL {
         folder(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("downloads"))
@@ -44,7 +44,7 @@ let unknownArtist = "Unknown artist"
 // MARK: - Songs
 
 struct Song: Identifiable, Hashable {
-    /// The file's path inside Kiku's folder. Full paths change whenever iOS updates an app, so they're never kept.
+    // relative paths, ios moves the app container whenever it feels like it
     let id: String
     var title: String
     var artist: String
@@ -57,7 +57,7 @@ struct Song: Identifiable, Hashable {
     var lossless: Bool { ["flac", "wav"].contains(url.pathExtension.lowercased()) }
 }
 
-/// What a file says about itself.
+// tags
 struct Tags: Codable {
     var title: String?
     var artist: String?
@@ -67,8 +67,7 @@ struct Tags: Codable {
     var modified: Double = 0
 }
 
-/// Some taggers save UTF-8 text but label it Latin-1, so "Can’t" arrives as "Canâ€™t". If the text turns back into
-/// valid UTF-8 bytes, that's what it was meant to be; real accented names like "Beyoncé" don't, and stay as they are.
+// fix mojibake (Canâ€™t garbage)
 func fixMojibake(_ text: String) -> String {
     guard text.unicodeScalars.contains(where: { $0.value >= 0x80 }),
           let bytes = text.data(using: .windowsCP1252, allowLossyConversion: false),
@@ -76,7 +75,7 @@ func fixMojibake(_ text: String) -> String {
     return fixed
 }
 
-/// Untagged files often carry the names in their file name, like "03 - The Weeknd - Blinding Lights".
+// guess names from filename
 func nameFromFile(_ stem: String) -> (artist: String?, title: String) {
     let clean = stem.removing(pattern: #"^\d{1,3}[ ._-]+"#).trimmed
     if clean.contains(" - ") {
@@ -87,7 +86,7 @@ func nameFromFile(_ stem: String) -> (artist: String?, title: String) {
     return (nil, clean.isEmpty ? stem : clean)
 }
 
-/// The parts of a FLAC file's header that matter here. Apple's readers don't reliably see FLAC tags.
+// flac header, apple cant read flac tags for shit
 struct FlacInfo {
     var tags = [String: String]()
     var durationMs: Int?
@@ -131,9 +130,9 @@ func parseFlac(_ bytes: [UInt8]) -> FlacInfo? {
             }
         } else if type == 6 && complete && info.picture == nil {
             var cursor = body + 4
-            cursor += 4 + bigEndian(cursor, 4) // mime type
-            cursor += 4 + bigEndian(cursor, 4) // description
-            cursor += 16 // width, height, colour depth, palette size
+            cursor += 4 + bigEndian(cursor, 4) // mime
+            cursor += 4 + bigEndian(cursor, 4) // desc
+            cursor += 16 // w h depth palette
             let length = bigEndian(cursor, 4)
             cursor += 4
             if length > 0 && cursor + length <= body + size { info.picture = Data(bytes[cursor..<(cursor + length)]) }
@@ -184,11 +183,11 @@ private func readTags(_ url: URL) async -> Tags {
     return tags
 }
 
-/// All the songs in Kiku's folder. A file's tags are only read once, unless the file changes.
+// library
 @Observable final class MusicLibrary {
     static let shared = MusicLibrary()
 
-    /// nil until the first look through the folder finishes.
+    // nil till first scan
     private(set) var songs: [Song]?
 
     @ObservationIgnored private var scanning = false
@@ -276,7 +275,7 @@ private func readTags(_ url: URL) async -> Tags {
         }
     }
 
-    /// Permanently deletes a song's file.
+    // delete file
     func delete(_ song: Song) -> Bool {
         do {
             try FileManager.default.removeItem(at: song.url)
@@ -290,7 +289,7 @@ private func readTags(_ url: URL) async -> Tags {
         return true
     }
 
-    /// Copies songs in from wherever the person picked them, such as Files or iCloud Drive.
+    // import
     func importFiles(_ urls: [URL]) {
         Task.detached(priority: .userInitiated) {
             for url in urls where audioExtensions.contains(url.pathExtension.lowercased()) {
@@ -309,7 +308,7 @@ final class Art {
     let image: UIImage
     let ambient: UIImage
     let color: Color
-    /// A few of the cover's own colours, for the visualizers.
+    // palette
     let palette: [Color]
 
     init(image: UIImage, ambient: UIImage, color: Color, palette: [Color] = []) {
@@ -320,7 +319,7 @@ final class Art {
     }
 }
 
-/// Cover art embedded in the files, plus a colour from each for tinting the screens.
+// covers + tint
 final class ArtStore {
     static let shared = ArtStore()
 
@@ -354,7 +353,7 @@ final class ArtStore {
         return art
     }
 
-    /// A picture file of its own, such as the one chosen for a playlist.
+    // custom pic
     func loadPicture(_ url: URL, size: Int) async -> Art? {
         let key = "\(url.path)@\(size)" as NSString
         if let entry = cache.object(forKey: key) { return entry.art }
@@ -391,7 +390,7 @@ final class ArtStore {
         return UIImage(cgImage: image)
     }
 
-    /// A tiny copy for the player's background: stretching it across the screen does the blurring, at almost no cost.
+    // tiny bg copy
     private static func tiny(_ image: UIImage) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -400,8 +399,7 @@ final class ArtStore {
         }
     }
 
-    /// The most colourful part of the cover, for tinting, and up to four of its own colours for the visualizers: the one
-    /// covering most of it first, each made bright enough to glow on the dark player. A grey cover gives back its tint.
+    // tint + palette
     private static func colours(_ image: UIImage) -> (Color, [Color]) {
         let tint = vibrantColor(image)
         guard let cgImage = image.cgImage else { return (tint, [tint]) }
@@ -430,7 +428,7 @@ final class ArtStore {
             sum.blue += blue
             buckets[bucket] = sum
         }
-        let enough = side * side / 40 // a speck of colour isn't the cover's colour
+        let enough = side * side / 40 // ignore tiny specks
         let palette = buckets.values.filter { $0.count >= enough }.sorted { $0.count > $1.count }.prefix(4).map { sum -> Color in
             let n = CGFloat(sum.count)
             var hue: CGFloat = 0, saturation: CGFloat = 0, value: CGFloat = 0
@@ -467,25 +465,24 @@ final class ArtStore {
 
 // MARK: - Pictures chosen for playlists
 
-/// Pictures people choose for their playlists, copied into Kiku's own storage, cut square and shrunk, so the original
-/// can go and a huge photo can't slow Kiku down.
+// playlist pics
 enum Covers {
     private static var folder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Kiku/covers", isDirectory: true)
     }
 
-    /// Only a plain name, as Kiku makes them.
+    // plain names only
     static func url(_ name: String) -> URL? {
         guard !name.isEmpty, (name as NSString).lastPathComponent == name else { return nil }
         return folder.appendingPathComponent(name)
     }
 
-    /// The new cover's name, or nil if `data` isn't a picture.
+    // new cover name
     static func importPicture(_ data: Data) -> String? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: 1200,
-            kCGImageSourceCreateThumbnailWithTransform: true, // a sideways phone photo comes out the right way up
+            kCGImageSourceCreateThumbnailWithTransform: true, // fix rotation, phone photos are sideways bullshit
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
@@ -516,7 +513,7 @@ enum Covers {
         ArtStore.shared.forgetPicture(url)
     }
 
-    /// Clears out the pictures no playlist uses any more.
+    // clean unused pics
     static func prune(keeping inUse: Set<String>) {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
         for name in names where !inUse.contains(name) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }

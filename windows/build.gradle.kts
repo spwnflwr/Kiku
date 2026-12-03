@@ -10,8 +10,8 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val kikuVersion = "1.8.7" // Windows identifies an installed version by this, so every release gets a new one
-val kikuUpgradeUuid = "5a0f3c7e-9b8d-4e21-a6f4-2c1d7e9b4a63" // never change: it's how Windows knows a new version replaces the old
+val kikuVersion = "1.8.12" // bump this every release or windows gets confused as hell
+val kikuUpgradeUuid = "5a0f3c7e-9b8d-4e21-a6f4-2c1d7e9b4a63" // NEVER change this or upgrades break for everyone
 
 dependencies {
     implementation(compose.desktop.windows_x64)
@@ -19,11 +19,11 @@ dependencies {
     implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     implementation("dev.chrisbanes.haze:haze:1.1.1")
-    // FFmpeg reads and decodes every format Kiku plays, FLAC included. The LGPL build, linked as separate DLLs.
+    // ffmpeg lgpl, does all the heavy lifting
     implementation("org.bytedeco:ffmpeg:7.1-1.5.11")
     implementation("org.bytedeco:ffmpeg:7.1-1.5.11:windows-x86_64")
     implementation("org.bytedeco:javacpp:1.5.11:windows-x86_64")
-    implementation("net.java.dev.jna:jna-platform:5.15.0") // the dark title bar
+    implementation("net.java.dev.jna:jna-platform:5.15.0") // dark title bar
     implementation("org.json:json:20240303")
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
@@ -56,20 +56,21 @@ compose.desktop {
     }
 }
 
-// Tests unpack FFmpeg's DLLs inside the build folder, not into the home folder.
+// ffmpeg dlls in build dir
 tasks.test {
     systemProperty("org.bytedeco.javacpp.cachedir", layout.buildDirectory.dir("javacpp").get().asFile.path)
-    System.getenv("KIKU_RENDER_API")?.let { systemProperty("skiko.renderApi", it) } // e.g. OPENGL, to try a drawing mode
+    // sandbox by default. a test touching Store before any setup wrote into the REAL %APPDATA%\Kiku once (1 dec). never again
+    val sandbox = File(System.getProperty("java.io.tmpdir"), "kiku-tests")
+    systemProperty("kiku.data", File(sandbox, "data").path)
+    systemProperty("kiku.music", File(sandbox, "music").path)
+    systemProperty("kiku.documents", File(sandbox, "documents").path)
+    System.getenv("KIKU_RENDER_API")?.let { systemProperty("skiko.renderApi", it) } // e.g. OPENGL
 }
 
-// The terms people read in the app are the published documents themselves.
+// legal docs
 sourceSets["main"].resources.srcDir(rootProject.file("docs/legal"))
 
-/*
- * The installer people download, Kiku-<version>.exe in build/installer: jpackage makes Kiku's MSI from the app Compose
- * built, the C# compiler that comes with Windows builds Kiku's installer screens (installer/Setup.cs and Setup.xaml),
- * and WiX's Burn wraps the two into one exe (installer/bundle.wxs).
- */
+// installer: jpackage msi + csc screens + wix burn. its a frankenstein, dont touch
 interface Injected {
     @get:Inject val exec: ExecOperations
 }
@@ -84,7 +85,7 @@ val packageInstaller by tasks.registering {
     val wix = rootProject.layout.buildDirectory.dir("wix311")
     val jpackage = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }
         .map { it.metadata.installationPath.file("bin/jpackage.exe").asFile.path }
-    val dotnet = File(System.getenv("WINDIR") ?: "C:/Windows", "Microsoft.NET/Framework/v4.0.30319") // java.io.File turns the slashes round
+    val dotnet = File(System.getenv("WINDIR") ?: "C:/Windows", "Microsoft.NET/Framework/v4.0.30319") // java.io.File flips the slashes, whatever
     val installer = file("installer")
     val icon = file("kiku.ico")
     val png = file("src/main/resources/kiku.png")
@@ -106,7 +107,7 @@ val packageInstaller by tasks.registering {
                 "--win-upgrade-uuid", kikuUpgradeUuid, "--dest", work.path, "--temp", File(work, "jpackage").path,
             )
         }
-        // Its fingerprint, for the installer's screens to check the copy they install against.
+        // msi sha256
         val msiSha256 = MessageDigest.getInstance("SHA-256").digest(File(work, "Kiku-$kikuVersion.msi").readBytes())
             .joinToString("") { "%02x".format(it) }
         val wpf = File(dotnet, "WPF")

@@ -18,7 +18,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Real files through the real FFmpeg, so the bundled DLLs and the decoding are checked together. */
+// real ffmpeg
 class MediaTest {
     private fun wav(seconds: Double, rate: Int = 44_100, hz: Double = 440.0): File {
         val frames = (seconds * rate).toInt()
@@ -59,7 +59,7 @@ class MediaTest {
     @Test
     fun aSongPlaysStraightFromAWebAddress() {
         val song = wav(2.0).readBytes()
-        // A web server on this PC's loopback only: the same path a free song takes, without the internet.
+        // loopback server
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
         server.createContext("/song.wav") { exchange ->
             exchange.sendResponseHeaders(200, song.size.toLong())
@@ -88,12 +88,12 @@ class MediaTest {
 
     @Test
     fun aServerThatNeverAnswersGivesWayAsSoonAsSomethingElseIsAsked() {
-        // Takes the connection and then says nothing, like a stalled radio station.
+        // stalls on purpose like a shitty radio
         ServerSocket(0, 5, InetAddress.getLoopbackAddress()).use { silent ->
             val asked = AtomicBoolean(false)
             thread(isDaemon = true) {
                 Thread.sleep(600)
-                asked.set(true) // the person picks another song
+                asked.set(true) // user skips
             }
             val started = System.nanoTime()
             val failed = runCatching { Decoder.open(Remote("http://127.0.0.1:${silent.localPort}/live") { asked.get() }) }.isFailure
@@ -151,7 +151,7 @@ class MediaTest {
         }
     }
 
-    /** A song read while it's still being written, as one listened to from Online is. */
+    // growing file
     @Test
     fun aSongStillArrivingDecodesToTheEnd() {
         val whole = wav(2.0)
@@ -193,10 +193,10 @@ class MediaTest {
         assertTrue(System.nanoTime() - started < 5_000_000_000L, "and then it stops waiting")
     }
 
-    /** Silence through the real sound output: proves the whole chain without making a sound. */
+    // silent output
     @Test
     fun aSongActuallyPlaysThroughTheSpeakers() {
-        if (javax.sound.sampled.AudioSystem.getMixerInfo().isEmpty()) return // a machine with no sound output at all
+        if (javax.sound.sampled.AudioSystem.getMixerInfo().isEmpty()) return // no audio device on this machine lol
         val file = silentMp3(300)
         val song = Song(file.path, "Silence", UNKNOWN_ARTIST, "", 7_800, "", 0)
         Player.play(listOf(song), 0)
@@ -208,7 +208,7 @@ class MediaTest {
         assertTrue(!Player.isPlaying)
     }
 
-    /** A song from the internet through the whole player, silently, served from this PC so no real catalog is touched. */
+    // stream test
     @Test
     fun aSongFromTheInternetPlaysThroughThePlayer() {
         if (javax.sound.sampled.AudioSystem.getMixerInfo().isEmpty()) return
@@ -254,4 +254,33 @@ class MediaTest {
         assertNull(readTags(text)?.takeIf { it.durationMs > 0 })
         assertEquals(true, runCatching { Decoder.open(text).use { it.read(FloatArray(64)) } }.let { it.isFailure || it.getOrNull() == 0 })
     }
+
+    private fun grey(image: org.jetbrains.skia.Image): Int {
+        val bitmap = org.jetbrains.skia.Bitmap().apply { allocPixels(image.imageInfo) }
+        image.readPixels(bitmap)
+        return bitmap.getColor(image.width / 2, image.height / 2) shr 16 and 255
+    }
+
+    @Test
+    fun aMusicVideoFollowsTheSongsClockAndLoops() {
+        val clip = testVideo(seconds = 12) { i, _, _ -> 16 + i shl 16 or (128 shl 8) or 128 } // frame i is grey 16 + i
+        assertNull(videoProblem(clip), "12 seconds is long enough")
+        VideoFrames.open(clip, longest = 32).use { video ->
+            assertTrue(abs(video.durationMs - 12_000) <= 100, "length ${video.durationMs}")
+            assertEquals(32, video.width, "shrunk once to the size asked for")
+            assertEquals(100L, video.step)
+            fun frameNumber(ms: Long) = video.frameAt(ms)!!.use { grey(it) - 16 }
+            assertTrue(abs(frameNumber(0)) <= 3, "first frame")
+            assertTrue(abs(frameNumber(5_000) - 50) <= 3, "five seconds in, skipping ahead")
+            assertNull(video.frameAt(5_030), "same frame till the next is due")
+            assertTrue(abs(frameNumber(1_000) - 10) <= 3, "looped round to the start")
+            assertTrue(abs(frameNumber(11_950) - 119) <= 3, "the very end")
+        }
+        val short = videoProblem(testVideo(seconds = 5) { _, _, _ -> 128 shl 16 or (128 shl 8) or 128 }).orEmpty()
+        assertTrue(short.startsWith("That video is 4.9 seconds") || short.startsWith("That video is 5 seconds"), short)
+        assertTrue(short.endsWith("needs at least 10"), short)
+        assertEquals("That file has no video in it", videoProblem(wav(1.0)))
+        assertEquals("Kiku can't play that video", videoProblem(File.createTempFile("kiku-test", ".mp4").apply { deleteOnExit(); writeText("nope") }))
+    }
 }
+

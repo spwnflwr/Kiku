@@ -26,7 +26,7 @@ class KikuTest {
         assertTrue("a grey cover gets a lighter grey, not a colour it doesn't have", abs(grey[1].red - grey[1].blue) < 0.02f && grey[1].red > grey[0].red)
     }
 
-    // ---------- Lyrics ----------
+    // lyrics
 
     @Test
     fun parsesLrcTimestampsMultiTagsAndSorts() {
@@ -55,7 +55,7 @@ class KikuTest {
         assertEquals(".._.. - _evil.txt", lyricsFileName("../..", "/evil"))
     }
 
-    // ---------- Sorting ----------
+    // sorting
 
     private fun song(title: String, artist: String = "A", album: String = "", added: Long = 0, genre: String = "") =
         Song(0, title, artist, album, 0, "audio/mpeg", "/$title", added, genre)
@@ -154,7 +154,7 @@ class KikuTest {
         assertEquals(1, UserLibrary.playlists.count { it.id == LIKED_ID })
     }
 
-    // ---------- Music of the Day ----------
+    // music of the day
 
     @Test
     fun weatherCodesMeanTheRightSky() {
@@ -172,14 +172,14 @@ class KikuTest {
         val chart = listOf(chartSong("Sunny", "Pop"), chartSong("Sad", "R&B/Soul"), chartSong("Loud", "Metal"), chartSong("Soft", "Jazz"))
         val rainy = (0L..6L).mapNotNull { pickForToday(chart, Weather.Rain, it)?.title }
         assertTrue(rainy.all { it == "Sad" || it == "Soft" })
-        assertEquals(setOf("Sad", "Soft"), rainy.toSet()) // and it does change from day to day
+        assertEquals(setOf("Sad", "Soft"), rainy.toSet()) // changes daily
         assertEquals(pickForToday(chart, Weather.Rain, 100), pickForToday(chart, Weather.Rain, 100))
-        assertEquals("Sunny", pickForToday(chart.take(1), Weather.Snow, 0)?.title) // nothing fits: still a song
-        assertEquals("Soft", pickForToday(chart, null, 3)?.title) // no weather known: just the chart
+        assertEquals("Sunny", pickForToday(chart.take(1), Weather.Snow, 0)?.title) // still a song
+        assertEquals("Soft", pickForToday(chart, null, 3)?.title) // chart only
         assertNull(pickForToday(emptyList(), Weather.Clear, 0))
     }
 
-    // ---------- Visualizer ----------
+    // visualizer
 
     @Test
     fun analyzerPutsASineInTheRightBand() {
@@ -201,7 +201,7 @@ class KikuTest {
         assertTrue(levels.all { it == 0f })
     }
 
-    // ---------- Network: everything here arrives from strangers ----------
+    // network stuff, everything here comes from strangers
 
     private fun compress(bytes: ByteArray) = ByteArrayOutputStream().also { out ->
         DeflaterOutputStream(out).use { it.write(bytes) }
@@ -295,7 +295,7 @@ class KikuTest {
 
     @Test
     fun stringsRoundTripByteForByte() {
-        val raw = String(byteArrayOf(0xE9.toByte(), 0x41, 0xFF.toByte()), Charsets.ISO_8859_1) // not valid UTF-8
+        val raw = String(byteArrayOf(0xE9.toByte(), 0x41, 0xFF.toByte()), Charsets.ISO_8859_1) // bad utf-8
         val wire = Out().raw(raw).toByteArray()
         assertEquals(raw, In(wire).str())
         assertEquals(raw, readable(raw))
@@ -329,7 +329,7 @@ class KikuTest {
         )
         assertEquals(listOf(2, 1), songs.map { it.sources.size })
         assertEquals("Blinding Lights", songs[0].title)
-        assertEquals("a", songs[0].best.user) // keeps the incoming best-first order
+        assertEquals("a", songs[0].best.user) // order kept
     }
 
     @Test
@@ -344,7 +344,7 @@ class KikuTest {
                 file("c", "Various\\One Track Folder\\01 - Lonely.mp3"),
             )
         )
-        assertEquals(1, albums.size) // a single match isn't an album
+        assertEquals(1, albums.size) // 1 match != album
         assertEquals("After Hours", albums[0].title)
         assertEquals("b", albums[0].tracks[0].user)
         assertEquals(listOf("Alone Again", "Too Late", "Hardest To Love"), albums[0].tracks.map { it.title })
@@ -355,7 +355,7 @@ class KikuTest {
     fun textSavedWithTheWrongEncodingReadsRight() {
         assertEquals("CAN’T SEE", fixMojibake("CANâ€™T SEE"))
         assertEquals("Café del Mar", fixMojibake("CafÃ© del Mar"))
-        assertEquals("Beyoncé", fixMojibake("Beyoncé")) // already right: left alone
+        assertEquals("Beyoncé", fixMojibake("Beyoncé")) // already fine
         assertEquals("中村レコード", fixMojibake("中村レコード"))
         assertEquals("Plain", fixMojibake("Plain"))
     }
@@ -367,8 +367,8 @@ class KikuTest {
         assertEquals("dua lipa levitating", networkQuery("Dua Lipa Levitating ft. DaBaby"))
         assertEquals("simon garfunkel boxer", networkQuery("Simon & Garfunkel - The Boxer"))
         assertEquals("don stop me now", networkQuery("Don't Stop Me Now"))
-        assertEquals("left behind", networkQuery("Left Behind")) // "ft" only counts as a word of its own
-        assertEquals("愛", networkQuery(" 愛 ")) // nothing would be left, so it goes as typed
+        assertEquals("left behind", networkQuery("Left Behind")) // ft as its own word only
+        assertEquals("愛", networkQuery(" 愛 ")) // as typed
         assertEquals("stop wedding", fewerWords("ashe stop wedding"))
         assertNull(fewerWords("levitating"))
     }
@@ -384,7 +384,7 @@ class KikuTest {
         assertEquals(listOf(flac, otherFlac), otherSources(mp3, all))
         assertTrue(otherSources(otherSong, all).isEmpty())
         val nameless = file("e", "Music\\!!!.mp3")
-        assertTrue(otherSources(nameless, listOf(nameless, file("f", "Other\\???.mp3"))).isEmpty()) // no words to compare
+        assertTrue(otherSources(nameless, listOf(nameless, file("f", "Other\\???.mp3"))).isEmpty()) // no words
     }
 
     @Test
@@ -402,11 +402,11 @@ class KikuTest {
         assertTrue(hit("weeknd blinding"))
         assertTrue(hit("BLINDING  lights"))
         assertFalse(hit("weeknd starboy"))
-        assertFalse(hit("blind")) // whole words only
+        assertFalse(hit("blind")) // whole words
         assertTrue(hit("*inding"))
         assertFalse(hit("blinding -weeknd"))
         assertTrue(hit("blinding -starboy"))
-        assertFalse(hit("-starboy")) // nothing actually asked for
+        assertFalse(hit("-starboy")) // nothing asked
         assertFalse(hit(""))
         assertFalse(hit("!!! ???"))
         assertTrue(SharedFile(java.io.File("AC-DC - Thunder.flac"), 1).words.let { NetworkSearch("ac/dc").matches(it) })
@@ -435,9 +435,9 @@ class KikuTest {
         assertEquals("A - One.flac", r.str())
         assertEquals(300L, r.u64())
         assertEquals("", r.str())
-        assertEquals(0, r.u32()) // attributes
+        assertEquals(0, r.u32()) // attrs
         assertEquals(0, r.u32())
-        assertEquals(0, r.u32()) // private folders
+        assertEquals(0, r.u32()) // private
         assertEquals(0, r.remaining)
 
         val empty = In(sharedListBody(emptyList()))
@@ -454,7 +454,7 @@ class KikuTest {
         val other = In(folderContentsBody(9, "C:\\Windows", files))
         assertEquals(9, other.u32())
         assertEquals("C:\\Windows", other.str())
-        assertEquals(0, other.u32()) // they learn nothing from asking
+        assertEquals(0, other.u32()) // they learn nothing from asking, good
         assertEquals(0, other.remaining)
     }
 
@@ -497,7 +497,7 @@ class KikuTest {
         assertEquals("Road Trip\nSongs for the drive\n2 songs · 7 min\n\n1. Blinding Lights – The Weeknd\n2. Levitating – Dua Lipa", text.replace("\r\n", "\n"))
     }
 
-    // ---------- Free music ----------
+    // free music
 
     @Test
     fun audiusOffersOnlySongsAnyoneMayHearInFull() {
@@ -516,7 +516,7 @@ class KikuTest {
         assertEquals("Chill Beats", first.artist)
         assertEquals(71_000L, first.durationMs)
         assertEquals("https://a.example/480.jpg", first.artUrl)
-        assertNull(tracks[1].artUrl) // never a picture over plain http
+        assertNull(tracks[1].artUrl) // no http pics, ever
         assertFalse(first.live)
     }
 
@@ -597,9 +597,9 @@ class KikuTest {
         assertFalse(canPlay("/sdcard/Music/a.aiff"))
         assertFalse(canPlay("/sdcard/Music/a.ape"))
         assertTrue(canPlay("/sdcard/Music/Song.flac"))
-        assertTrue(canPlay("/sdcard/Music/Song.m4a")) // Apple Lossless too, now FFmpeg decodes it
+        assertTrue(canPlay("/sdcard/Music/Song.m4a")) // alac works now thx ffmpeg
         assertTrue(canPlay("/sdcard/Music/no ending"))
-        assertTrue(canPlay("/sdcard/Music.wma/song.mp3")) // only the file's own ending counts
+        assertTrue(canPlay("/sdcard/Music.wma/song.mp3")) // ext only
     }
 
     @Test
@@ -668,5 +668,37 @@ class KikuTest {
         val plays = mapOf(others[3].path to 3, others[1].path to 30)
         assertEquals(listOf("Nothin' on You", "Talking to the Moon", "telepatía"), suggestions(playlist, playlist + others, plays, emptySet()).map { it.title })
         assertEquals("the artist played most leads", "Kali Uchis", byPopularity(artistGroups(others), plays, emptySet()).first().name)
+    }
+
+    private fun download(stage: Stage, got: Long = 0, total: Long = 8_000_000, note: String? = null) =
+        Download(file("listener", "Music/The Weeknd - Blinding Lights.mp3")).apply {
+            this.stage = stage
+            received = got
+            this.total = total
+            this.note = note
+        }
+
+    @Test
+    fun theDownloadsSheetSaysHowFarAlongItIs() {
+        assertEquals("Nothing yet.", summarize(emptyList(), speed = 0).title)
+        val halfway = summarize(listOf(download(Stage.Downloading, got = 4_000_000), download(Stage.Done)), speed = 0)
+        assertEquals("Downloading 1 song", halfway.eyebrow)
+        assertEquals("Almost there.", halfway.title)
+        assertEquals("50%", halfway.big)
+        assertEquals(0.5f, halfway.progress, 0f)
+        assertTrue(halfway.moving)
+        val finished = summarize(listOf(download(Stage.Done), download(Stage.Done), download(Stage.Failed)), speed = 0)
+        assertEquals("2 songs in your library", finished.eyebrow)
+        assertEquals("All done.", finished.title)
+        assertEquals("all done = the whole logo", 1f, finished.progress, 0f)
+        assertEquals("Didn't make it.", summarize(listOf(download(Stage.Failed)), speed = 0).title)
+    }
+
+    @Test
+    fun eachDownloadSaysWhatItsDoing() {
+        assertEquals("Number 3 in line at listener", downloadStatus(download(Stage.Queued, note = "Number 3 in line"), speed = 0))
+        assertEquals("Asking listener…", downloadStatus(download(Stage.Connecting), speed = 0))
+        val coming = downloadStatus(download(Stage.Downloading, got = 2_097_152, total = 4_194_304), speed = 1_048_576)
+        assertEquals(megabytes(2_097_152, 4_194_304) + " · ${speedText(1_048_576)} · 2 s left", coming)
     }
 }

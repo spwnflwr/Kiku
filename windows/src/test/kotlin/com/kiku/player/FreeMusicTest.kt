@@ -7,10 +7,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The free catalogs' answers, read the way the Android app reads them, and what streamed songs are to the rest of Kiku. */
+// free catalogs test
 class FreeMusicTest {
     init {
-        // Never the person's own folders or settings, whichever test class happens to run first.
+        // sandbox folders, never the real ones
         val sandbox = File(System.getProperty("java.io.tmpdir"), "kiku-tests").apply { mkdirs() }
         System.setProperty("kiku.data", File(sandbox, "data").path)
         System.setProperty("kiku.music", File(sandbox, "music").apply { mkdirs() }.path)

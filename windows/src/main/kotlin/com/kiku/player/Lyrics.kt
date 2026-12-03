@@ -26,28 +26,20 @@ sealed interface Lyrics {
 }
 
 private val cache = ConcurrentHashMap<String, Lyrics>()
-private val lookup = Mutex() // one at a time, so two screens asking for a song can't download or write it twice
+private val lookup = Mutex() // one at a time or we download the same shit twice
 
-/**
- * The lyrics for a song: from memory, else the song's .txt file, else lrclib.net (free, no key), which then gets
- * saved as that .txt. Timed lyrics keep their timestamps in the file, so they still scroll along offline.
- */
+// lyrics: cache, .txt, lrclib (free, bless them)
 suspend fun fetchLyrics(song: Song): Lyrics = cache[song.id] ?: lookup.withLock {
     cache[song.id] ?: withContext(Dispatchers.IO) {
         val file = lyricsFile(song)
         val saved = runCatching { file.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
         saved?.let(::lyricsFromText) ?: downloadLyrics(song, file)
-    }.also { if (it != Lyrics.Failed) cache[song.id] = it } // failures stay uncached so they retry next time
-}
-
-/** After a song is renamed its old lyrics may be wrong, so they're looked up again under the new name. */
-fun forgetLyrics(song: Song) {
-    cache.remove(song.id)
+    }.also { if (it != Lyrics.Failed) cache[song.id] = it } // dont cache failures
 }
 
 private fun lyricsFile(song: Song) = File(Folders.documents, "Kiku/Lyrics/${lyricsFileName(song.artist, song.title)}")
 
-/** Tags come from the music file, so they can't be trusted not to contain path separators. */
+// strip slashes, tags cant be trusted
 internal fun cleanFileName(name: String) = name.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").trim()
 
 internal fun lyricsFileName(artist: String, title: String) = cleanFileName("$artist - $title").take(150).trim() + ".txt"
@@ -69,7 +61,7 @@ private fun downloadLyrics(song: Song, file: File): Lyrics {
         val text = queries.firstNotNullOfOrNull { query ->
             httpGet("https://lrclib.net/api/$query")?.let { pickLyrics(it, song.durationMs / 1000.0) }
         } ?: return Lyrics.NotFound
-        // A failed save only means downloading again next time.
+        // save failed, whatever, who gives a shit
         runCatching {
             file.parentFile?.mkdirs()
             file.writeText(text)
@@ -82,7 +74,7 @@ private fun downloadLyrics(song: Song, file: File): Lyrics {
     }
 }
 
-/** The `get` endpoint returns one object; `search` returns a list, where timed lyrics of the right length win. */
+// get vs search
 private fun pickLyrics(body: String, seconds: Double): String? {
     if (!body.trimStart().startsWith("[")) return JSONObject(body).lyricsText()
     val all = JSONArray(body).let { list -> List(list.length()) { list.getJSONObject(it) } }
@@ -98,7 +90,7 @@ internal fun httpGet(url: String): String? {
         conn.setRequestProperty("User-Agent", USER_AGENT)
         return when (conn.responseCode) {
             200 -> conn.inputStream.bufferedReader().use { reader ->
-                // Every answer Kiku asks for is small; one that isn't is cut off rather than read into memory whole.
+                // cap size, no 50mb lyric bullshit
                 val text = StringBuilder()
                 val chunk = CharArray(8 * 1024)
                 while (true) {
@@ -119,7 +111,7 @@ internal fun httpGet(url: String): String? {
 
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-// org.json's optString turns JSON null into the string "null", hence isNull.
+// optString "null" bullshit again
 private fun JSONObject.text(key: String) = if (isNull(key)) null else getString(key).ifBlank { null }
 
 private fun JSONObject.lyricsText() = text("syncedLyrics") ?: text("plainLyrics")
@@ -127,7 +119,7 @@ private fun JSONObject.lyricsText() = text("syncedLyrics") ?: text("plainLyrics"
 
 private val timeTag = Regex("""\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?]""")
 
-/** Parses LRC text ("[01:02.50]line"); a line may carry several time tags. Non-timed lines are dropped. */
+// lrc parser
 fun parseLrc(lrc: String): List<LyricLine> = lrc.lineSequence().flatMap { line ->
     val tags = timeTag.findAll(line).toList()
     if (tags.isEmpty()) return@flatMap emptySequence()

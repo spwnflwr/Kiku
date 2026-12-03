@@ -8,7 +8,7 @@ plugins {
 
 base { archivesName.set("Kiku") }
 
-// Kiku's own release key, described in keystore.properties, which stays on the maintainer's PC and off GitHub.
+// release key. keystore.properties stays the fuck off github
 val releaseKey = rootProject.file("keystore.properties").takeIf { it.exists() }?.let { file ->
     Properties().apply { file.inputStream().use { load(it) } }
 }
@@ -21,8 +21,8 @@ android {
         applicationId = "com.kiku.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.8.7"
+        versionCode = 14
+        versionName = "1.8.12"
     }
 
     signingConfigs {
@@ -36,15 +36,14 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug" // installs beside the real app, so testing can't touch its data
+            applicationIdSuffix = ".debug" // separate install so tests dont nuke the real app
         }
         release {
-            // Compose debug builds stutter; release (R8) is what makes the animations smooth.
+            // debug compose lags like shit, use release
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Play Protect distrusts apps signed with a debug key. Without Kiku's key, anyone building it still gets an
-            // APK that installs, signed with their own debug key.
+            // no key = your own debug key, deal with it
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
@@ -57,7 +56,7 @@ android {
         compose = true
         buildConfig = true
     }
-    // The terms people read in the app are the published documents themselves.
+    // legal docs
     sourceSets["main"].assets.srcDir("../docs/legal")
 }
 
@@ -72,10 +71,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
-    // Media3's own FFmpeg audio decoders, which Google doesn't publish ready-built; Jellyfin builds them for each release.
+    // jellyfin ffmpeg decoder bc google cant be bothered to publish one
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("dev.chrisbanes.haze:haze:1.1.1")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303") // Android's own org.json is only a stub in local tests
+    testImplementation("org.json:json:20240303") // android's org.json is a fake ass stub in tests
 }

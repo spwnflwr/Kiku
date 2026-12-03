@@ -1,7 +1,6 @@
 name: iOS
 
-# Apple only allows iOS apps to be compiled on a Mac, so this does it on GitHub's. It compiles the app, runs the tests,
-# tours the app on a simulated iPhone saving a screenshot of each screen, and builds an installable (unsigned) copy.
+# ios build on github's macs bc apple wont let us compile anywhere else, fuckin apple
 
 on:
   push:
@@ -97,7 +96,7 @@ jobs:
           xcrun xcresulttool export attachments --path build/tour.xcresult --output-path build/screens || true
           ls build/screens | head -40
           cp "$RUNNER_TEMP/standin.log" build/standin.log || true
-          # The stand-in plays strangers using what Kiku shares, and says PASS or FAIL for each thing it checks.
+          # fake network beats the shit out of our sharing and logs it
           grep -E "LOGIN|FILE SENT|^PASS|^FAIL|STAND-IN ERROR|ALL UPLOAD" "$RUNNER_TEMP/standin.log" || true
 
       - name: Upload the screenshots

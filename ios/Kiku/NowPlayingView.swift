@@ -145,7 +145,7 @@ struct NowPlayingView: View {
     }
 }
 
-/// Apple Music-style living background: a tiny copy of the cover stretched across the screen, turning slowly.
+// blurry spinning bg
 private struct AmbientBackground: View {
     let art: Art?
     let color: Color
@@ -181,7 +181,7 @@ private struct AmbientBackground: View {
     }
 }
 
-/// The phone's own volume, as in Apple Music's player. It's iOS's own slider, so the volume buttons move it too.
+// system volume
 private struct VolumeRow: View {
     var body: some View {
         HStack(spacing: 10) {
@@ -202,7 +202,7 @@ private struct SystemVolume: UIViewRepresentable {
     func updateUIView(_ view: MPVolumeView, context: Context) {}
 }
 
-/// A soft glow behind the cover that swells with the bass.
+// bass glow
 private struct BeatGlow: View {
     let color: Color
 
@@ -220,14 +220,14 @@ private struct BeatGlow: View {
     }
 }
 
-/// The cover settles back when paused, and breathes with the beat while playing.
+// cover pulse
 private struct BreathingCover: View {
     let song: Song
     let side: CGFloat
 
     var body: some View {
         let playing = Player.shared.isPlaying
-        // 30 frames a second is plenty for a breath, where a ProMotion screen would redraw it 120 times.
+        // 30fps is plenty, promotion would do 120 for no reason
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !Player.shared.visualsAwake || calmMotion)) { _ in
             let pulse = beatScale()
             ArtImage(song: song, size: 1024, live: true)
@@ -279,7 +279,7 @@ private struct TitleBlock: View {
 
 // MARK: - Controls
 
-/// A thin slider that thickens while dragged. `onDrag` reports the live position (nil when let go), `onCommit` the final one.
+// thin slider
 struct ThinSlider: View {
     let fraction: Double
     let label: String
@@ -345,7 +345,7 @@ private struct SeekBar: View {
     }
 }
 
-/// The transport controls, floating in one glass capsule.
+// transport
 private struct TransportControls: View {
     var body: some View {
         let player = Player.shared
@@ -395,8 +395,7 @@ private struct TransportControls: View {
 
 // MARK: - Sound
 
-/// Equalizer and loudness boost, with the live spectrum moving behind the band sliders. The sheet can't be dragged:
-/// while it was still sliding open, it took drags meant for a slider, moving the whole sheet instead. Done closes it.
+// eq sheet, no drag. dragging took the sliders with it, fuck that
 private struct SoundSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -459,7 +458,7 @@ private struct SoundSheet: View {
     }
 }
 
-/// One equalizer band: drag up to boost, down to cut. The green shows the distance from flat.
+// eq band
 private struct EqSlider: View {
     let band: Int
 
@@ -501,7 +500,7 @@ private struct EqSlider: View {
     }
 }
 
-/// Slide past the phone's own maximum volume.
+// boost past max
 private struct LoudnessControl: View {
     var body: some View {
         let loudness = Loudness.shared
@@ -543,7 +542,7 @@ private struct LyricsView: View {
                 message("Searching for lyrics…")
                     .opacity(pulsing ? 0.9 : 0.35)
                     .onAppear {
-                        guard !calmMotion else { return } // held still: it would otherwise redraw every frame while it searches
+                        guard !calmMotion else { return } // still while searching or it redraws every frame
                         withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulsing = true }
                     }
             case .notFound:
@@ -563,7 +562,7 @@ private struct LyricsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        // Fade lines out at the top and bottom edges.
+        // fade edges
         .mask {
             LinearGradient(
                 stops: [
@@ -575,7 +574,7 @@ private struct LyricsView: View {
                 startPoint: .top, endPoint: .bottom
             )
         }
-        .task(id: song) { // the whole song: editing its name should look again
+        .task(id: song) { // whole song key
             lyrics = .loading
             lyrics = await fetchLyrics(song)
         }
@@ -594,7 +593,7 @@ private struct SyncedLyrics: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-            // Highlight a beat early; it reads as "on time".
+            // a beat early feels on time
             let now = Int(Player.shared.position * 1000) + 250
             LyricLines(lines: lines, active: lines.lastIndex { $0.timeMs <= now } ?? -1)
         }
@@ -619,7 +618,7 @@ private struct LyricLines: View {
             }
             .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in lastDrag = Date() })
             .onChange(of: active) { _, line in
-                // Let the person browse; resume following 3s after they let go.
+                // resume after 3s
                 guard line >= 0, Date().timeIntervalSince(lastDrag) > 3 else { return }
                 withAnimation(.easeInOut(duration: 0.7)) { proxy.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.25)) }
             }
@@ -630,7 +629,7 @@ private struct LyricLines: View {
     }
 
     private func lineView(_ index: Int) -> some View {
-        // Before the first line starts it's the one in focus, so the screen isn't all blur.
+        // first line focused
         let distance = abs(index - max(active, 0))
         let isActive = index == active
         return Text(lines[index].text.isEmpty ? "♪" : lines[index].text)
@@ -641,8 +640,7 @@ private struct LyricLines: View {
             .padding(.vertical, 12)
             .opacity(isActive ? 1 : 0.36)
             .scaleEffect(isActive ? 1 : 0.94, anchor: .leading)
-            // Apple-style depth: lines further from the current one get softer. Not with lighter effects: every blurred
-            // line is blurred again each time the screen draws.
+            // lyric depth blur, off w/ lighter
             .blur(radius: Effects.lighter ? 0 : CGFloat(min(distance, 4)) * 0.7)
             .animation(.easeInOut(duration: 0.45), value: isActive)
             .contentShape(Rectangle())

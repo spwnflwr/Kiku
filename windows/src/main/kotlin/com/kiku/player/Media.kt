@@ -68,18 +68,15 @@ import org.bytedeco.javacpp.PointerPointer
 import java.io.File
 import java.io.IOException
 
-/** Everything plays at this rate: Windows mixes at 48 kHz anyway, so converting here costs nothing in quality. */
+// 48k everything, windows mixes at 48 anyway
 const val OUTPUT_RATE = 48_000
 
 val AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "aiff", "aif", "alac")
 
-private val quiet by lazy { av_log_set_level(AV_LOG_QUIET) } // FFmpeg would otherwise chat on the console
+private val quiet by lazy { av_log_set_level(AV_LOG_QUIET) } // shut the fuck up ffmpeg
 
-/**
- * FFmpeg wants UTF-8 file names; anything else breaks songs with accents or Japanese in their names. [analyse] reads
- * into the audio to learn its length and format, which a cover picture doesn't need.
- */
-private fun openFile(file: File, analyse: Boolean = true): AVFormatContext {
+// utf-8 paths or japanese/accents break
+internal fun openFile(file: File, analyse: Boolean = true): AVFormatContext {
     quiet
     val format = AVFormatContext(null)
     if (avformat_open_input(format, BytePointer(file.path, "UTF-8"), null, null) < 0) throw IOException("can't open ${file.name}")
@@ -90,18 +87,13 @@ private fun openFile(file: File, analyse: Boolean = true): AVFormatContext {
     return format
 }
 
-/**
- * A song file still coming in from Online, read by FFmpeg as it grows, so it can play before the end is in. Reading
- * past what has arrived waits for more, until the download stops or [interrupted] says the player has something new
- * to do (another song, a seek).
- */
+// read a file thats still downloading, cursed but works
 class Arriving(private val file: File, private val size: Long, private val coming: () -> Boolean, private val interrupted: () -> Boolean) : AutoCloseable {
     private var position = 0L
     private var input: RandomAccessFile? = null
     private val chunk = ByteArray(BUFFER)
     private var io: AVIOContext? = null
-    // FFmpeg calls back into these; the fields keep them alive for as long as it might. They only forward, because
-    // inside them "position" would be the bridge's own field of that name.
+    // keep callbacks alive, only forward. "position" inside is the WRONG one, cost me a day
     private val read = object : Read_packet_Pointer_BytePointer_int() {
         override fun call(opaque: Pointer?, buffer: BytePointer, wanted: Int): Int = readInto(buffer, wanted)
     }
@@ -120,7 +112,7 @@ class Arriving(private val file: File, private val size: Long, private val comin
     private fun readInto(buffer: BytePointer, wanted: Int): Int {
         while (true) {
             if (position >= size) return AVERROR_EOF
-            val more = coming() // asked before measuring, so a download that has just finished is read to its end
+            val more = coming() // ask before measuring
             val have = file.length()
             if (position < have) {
                 val reader = input ?: RandomAccessFile(file, "r").also { input = it }
@@ -143,7 +135,7 @@ class Arriving(private val file: File, private val size: Long, private val comin
         io = context
         val format = avformat_alloc_context()
         format.pb(context)
-        // On failure FFmpeg frees the context itself; the reading side is ours to close.
+        // ffmpeg frees on fail
         if (avformat_open_input(format, null as BytePointer?, null, null) < 0) {
             close()
             throw IOException("can't open ${file.name}")
@@ -158,7 +150,7 @@ class Arriving(private val file: File, private val size: Long, private val comin
 
     override fun close() {
         io?.let {
-            av_free(it.buffer()) // FFmpeg may have swapped the buffer for a bigger one, so free whichever it holds now
+            av_free(it.buffer()) // free whatever buffer ffmpeg swapped in, sneaky bastard
             avio_context_free(it)
         }
         io = null
@@ -176,12 +168,9 @@ class Arriving(private val file: File, private val size: Long, private val comin
 
 private val network by lazy { avformat_network_init() }
 
-/**
- * A song or station playing straight from the internet, which FFmpeg reads from its https address. While FFmpeg waits
- * on the network it keeps asking [interrupted], so another song, a seek or a stop never waits on a slow server.
- */
+// stream from url, interruptible so stalls dont hang us
 class Remote(private val url: String, private val interrupted: () -> Boolean) : AutoCloseable {
-    // FFmpeg calls back into this; the field keeps it alive for as long as it might. It only forwards, like Arriving's.
+    // keep alive
     private val check = object : AVIOInterruptCB.Callback_Pointer() {
         override fun call(opaque: Pointer?): Int = shouldStop()
     }
@@ -195,11 +184,11 @@ class Remote(private val url: String, private val interrupted: () -> Boolean) : 
         format.interrupt_callback().callback(check)
         val options = AVDictionary(null)
         av_dict_set(options, "user_agent", USER_AGENT, 0)
-        av_dict_set(options, "rw_timeout", "20000000", 0) // 20 seconds without an answer, in microseconds
-        av_dict_set(options, "reconnect", "1", 0) // a radio stream that drops picks up again
+        av_dict_set(options, "rw_timeout", "20000000", 0) // 20s timeout
+        av_dict_set(options, "reconnect", "1", 0) // reconnect radio when it drops
         av_dict_set(options, "reconnect_streamed", "1", 0)
         try {
-            // On failure FFmpeg frees the context itself.
+            // ffmpeg frees on fail
             if (avformat_open_input(format, BytePointer(url, "UTF-8"), null, options) < 0) throw IOException("can't open the stream")
         } finally {
             av_dict_free(options)
@@ -211,10 +200,10 @@ class Remote(private val url: String, private val interrupted: () -> Boolean) : 
         return format
     }
 
-    override fun close() = Unit // FFmpeg's own connection closes with the song
+    override fun close() = Unit // closes with song
 }
 
-/** What a file says about itself. */
+// tags
 data class Tags(
     val title: String?,
     val artist: String?,
@@ -226,7 +215,7 @@ data class Tags(
 private fun AVDictionary?.tag(key: String): String? =
     this?.let { av_dict_get(it, key, null, 0) }?.value()?.getString("UTF-8")?.trim()?.ifEmpty { null }
 
-/** Tags can sit on the file (MP3, FLAC) or on its audio stream (Ogg, Opus), so both are read. */
+// tags on file or stream
 fun readTags(file: File): Tags? = runCatching {
     val format = openFile(file)
     try {
@@ -244,7 +233,7 @@ fun readTags(file: File): Tags? = runCatching {
     }
 }.getOrNull()
 
-/** The cover art inside the file, as the image file it was stored as (usually JPEG or PNG). */
+// embedded cover
 fun readPicture(file: File): ByteArray? = runCatching {
     val format = openFile(file, analyse = false)
     try {
@@ -258,15 +247,12 @@ fun readPicture(file: File): ByteArray? = runCatching {
     }
 }.getOrNull()
 
-/**
- * Turns a file into stereo float samples at [OUTPUT_RATE], whatever it is: FLAC, MP3, AAC, Ogg, Opus, WAV and more.
- * Not thread-safe: one thread plays it.
- */
+// decoder. NOT thread safe, one thread only
 class Decoder private constructor(
     private val format: AVFormatContext,
     private val stream: AVStream,
     private val codec: AVCodecContext,
-    /** Where a song still arriving, or one on the internet, is read from; null for an ordinary file. */
+    // arriving/remote source
     private val source: AutoCloseable?,
 ) : AutoCloseable {
     private var resampler: SwrContext? = null
@@ -277,7 +263,7 @@ class Decoder private constructor(
     private var pending = FloatArray(0)
     private var pendingAt = 0
     private var pendingCount = 0
-    private var draining = false // no packets left: the decoder is giving up what it holds
+    private var draining = false // draining
     private var done = false
 
     val durationMs: Long = when {
@@ -289,7 +275,7 @@ class Decoder private constructor(
     init {
         val stereo = AVChannelLayout()
         av_channel_layout_default(stereo, 2)
-        // Some formats don't say which speaker each channel is for; the usual layout for that many channels is assumed.
+        // guess layout
         val input = codec.ch_layout().takeIf { it.order() != AV_CHANNEL_ORDER_UNSPEC }
             ?: AVChannelLayout().also { av_channel_layout_default(it, codec.ch_layout().nb_channels().coerceAtLeast(1)) }
         val context = SwrContext(null)
@@ -302,7 +288,7 @@ class Decoder private constructor(
         resampler = context
     }
 
-    /** Fills [out] with interleaved stereo samples; returns how many frames (sample pairs) it wrote, 0 at the end. */
+    // fill stereo frames
     fun read(out: FloatArray): Int {
         var written = 0
         val wanted = out.size / 2
@@ -319,7 +305,7 @@ class Decoder private constructor(
         return written
     }
 
-    /** Decodes until some samples come out; false at the end of the song. */
+    // decode until samples
     private fun decodeMore(): Boolean {
         while (!done) {
             if (avcodec_receive_frame(codec, frame) == 0) {
@@ -329,7 +315,7 @@ class Decoder private constructor(
             }
             if (draining) {
                 done = true
-                convert(0, null) // the last few samples the resampler still holds
+                convert(0, null) // resampler leftovers
                 return pendingCount > 0
             }
             if (av_read_frame(format, packet) < 0) {
@@ -337,7 +323,7 @@ class Decoder private constructor(
                 avcodec_send_packet(codec, null as AVPacket?)
                 continue
             }
-            // A damaged packet is simply skipped: the next one usually decodes fine.
+            // bad packet, skip it, next one's fine
             if (packet.stream_index() == stream.index()) avcodec_send_packet(codec, packet)
             av_packet_unref(packet)
         }
@@ -356,7 +342,7 @@ class Decoder private constructor(
         pendingCount = made * 2
     }
 
-    /** Jumps to [ms] into the song. shortcut: lands on the nearest frame before it, which is close enough for music. */
+    // seek. shortcut: nearest frame before, nobody can tell
     fun seek(ms: Long) {
         av_seek_frame(format, -1, ms * (AV_TIME_BASE / 1000), AVSEEK_FLAG_BACKWARD)
         avcodec_flush_buffers(codec)
@@ -364,7 +350,7 @@ class Decoder private constructor(
         pendingCount = 0
         draining = false
         done = false
-        if (source != null) format.pb()?.error(0) // a read cut short to make way for this seek isn't a broken file
+        if (source != null) format.pb()?.error(0) // interrupted read isnt a broken file
     }
 
     override fun close() {
@@ -377,10 +363,10 @@ class Decoder private constructor(
     }
 
     companion object {
-        /** [arriving] reads a file that's still coming in from Online; without it, the file is complete. */
+        // arriving = still downloading
         fun open(file: File, arriving: Arriving? = null): Decoder = from(arriving?.open() ?: openFile(file), file.name, arriving)
 
-        /** A song or station on the internet. */
+        // internet song
         fun open(remote: Remote): Decoder = from(remote.open(), "the stream", remote)
 
         private fun from(format: AVFormatContext, name: String, source: AutoCloseable?): Decoder {

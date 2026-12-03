@@ -1,5 +1,9 @@
 package com.kiku.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import org.jetbrains.skiko.GraphicsApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -76,8 +80,6 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.sun.jna.Native
 import com.sun.jna.Pointer
-import com.sun.jna.platform.win32.Kernel32
-import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
@@ -93,10 +95,10 @@ import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
 
 fun main() {
-    // FFmpeg's DLLs unpack here on first use, instead of into a folder in the person's home.
+    // ffmpeg dlls go here not ur home folder
     System.setProperty("org.bytedeco.javacpp.cachedir", File(System.getenv("LOCALAPPDATA") ?: Folders.data.path, "Kiku/native").path)
-    if (!OneKiku.claim()) return // Kiku is already running, maybe in the tray: that one comes back instead
-    // What goes wrong out of sight, on any thread or in any window, is written down beside the settings to be found later.
+    if (!OneKiku.claim()) return // already running, wake that one up instead
+    // error log, so we know what the fuck happened
     Thread.setDefaultUncaughtExceptionHandler { thread, error ->
         runCatching {
             val log = File(Folders.data, "errors.txt")
@@ -106,9 +108,9 @@ fun main() {
     chooseDrawing()
     watchForFreezes()
     makeScreenState()
-    // A file locked by a backup tool reads as no playlists at all, which mustn't cost every playlist its picture.
+    // locked file != no playlists. dont nuke everyones pics bc a backup tool is holding the file
     if (Store.readable) Covers.prune(Store.playlists.mapTo(HashSet()) { it.cover })
-    Soulseek.attach() // with sharing on, it signs in straight away so people can reach what's shared
+    Soulseek.attach() // sharing on = sign in now
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp), position = WindowPosition(Alignment.Center))
         val icon = remember { BitmapPainter(useResource("kiku.png", ::loadImageBitmap)) }
@@ -129,21 +131,21 @@ fun main() {
         }
         fun toTaskbar() {
             TaskbarUi.switch(true)
-            if (tray == null) return // the window is the only way back to Kiku without a tray icon
+            if (tray == null) return // no tray = window is the only way back
             shown = false
             tellAboutTray()
         }
         SideEffect { AppUi.toTaskbar = ::toTaskbar }
-        LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) } // here, not in a window: the taskbar player moves while the window's hidden
-        LaunchedEffect(Player.current?.path) { Tint.follow(Player.current) } // the same: its colours change with the song
+        LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) } // lives here so the taskbar thing keeps moving when hidden
+        LaunchedEffect(Player.current?.path) { Tint.follow(Player.current) } // same
         TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
         TaskbarPlayerWindow()
         Window(
             onCloseRequest = {
                 when {
-                    tray == null || !Store.closeToTray -> exitApplication() // with no tray to come back from, or if the person chose so, closing quits
+                    tray == null || !Store.closeToTray -> exitApplication() // close = quit
                     else -> {
-                        shown = false // the music keeps going; Quit in the tray panel is what ends Kiku
+                        shown = false // music keeps going
                         tellAboutTray()
                     }
                 }
@@ -167,23 +169,39 @@ fun main() {
                     }
                 }
             }
+            // pops in when it comes back from the tray, the taskbar player or minimised
+            val entrance = remember { Animatable(1f) }
+            suspend fun popIn() {
+                entrance.snapTo(0f)
+                entrance.animateTo(1f, tween(450, easing = PageEasing))
+            }
             LaunchedEffect(raise) {
                 if (raise == 0) return@LaunchedEffect
                 state.isMinimized = false
                 window.toFront()
                 window.requestFocus()
+                popIn()
             }
-            KikuApp()
+            var wasMinimized by remember { mutableStateOf(false) }
+            LaunchedEffect(state.isMinimized) {
+                if (wasMinimized && !state.isMinimized) popIn()
+                wasMinimized = state.isMinimized
+            }
+            Box(Modifier.fillMaxSize().background(Bg)) { // bg under it or the fade flashes white
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = entrance.value
+                        val grow = 0.97f + 0.03f * entrance.value
+                        scaleX = grow
+                        scaleY = grow
+                    },
+                ) { KikuApp() }
+            }
         }
     }
 }
 
-/**
- * Makes every object holding screen state, before any window or thread. Made later, by the audio thread (the
- * equalizer, the play history), a library scan (genres), a cover loading (free music) or whichever window drew first
- * (the colours), its state could turn up in the middle of drawing a screen and stop it with "Reading a state that was
- * created after the snapshot was taken": the screen stopped changing as a song started. Reading one value makes each.
- */
+// make ALL screen state up front or "snapshot error" hell. dont fucking move this
 internal fun makeScreenState() {
     Spectrum.reset()
     Motion.calm
@@ -198,59 +216,48 @@ internal fun makeScreenState() {
     UserLibrary.playlists
     GenreFinder.allowed
     FreeMusic.songs
+    MusicVideos.byPath
 }
 
-/**
- * How Kiku's windows are drawn, set before the first one opens. OpenGL: with Direct3D, Kiku crashed inside the drawing
- * library ("skiko") as a window changed size on a laptop whose separate graphics card sleeps and wakes, and OpenGL
- * also measured lighter. If Kiku crashes while drawing anyway, the Java runtime leaves a report beside Kiku.exe, and the
- * next start switches to the other way: Direct3D, on the graphics built into the processor.
- */
+// opengl default. d3d crashed on resize like a bitch
 private fun chooseDrawing() {
     runCatching {
         val home = System.getProperty("jpackage.app-path")?.let { File(it).parentFile } ?: return@runCatching
         val crashes = home.listFiles { f -> f.name.startsWith("hs_err_pid") && f.name.endsWith(".log") }.orEmpty()
             .filter { it.lastModified() > Store.drawingCheckedAt }.map { it.readText() }.filter { "skiko" in it }
-        // Away from whichever way the newest crash was drawing, as the report's stack names it.
+        // flip away from whatever crashed
         crashes.lastOrNull()?.let { report -> Store.direct3d = "Direct3D" !in report }
-        home.listFiles { f -> f.name.startsWith("hs_err_pid") }?.forEach { it.delete() } // read: they'd only pile up
+        home.listFiles { f -> f.name.startsWith("hs_err_pid") }?.forEach { it.delete() } // read them, delete them, they pile up
         Store.drawingCheckedAt = System.currentTimeMillis()
         Store.save()
     }
-    if (System.getProperty("skiko.renderApi") != null) return // chosen by hand
+    if (System.getProperty("skiko.renderApi") != null) return // user picked
     if (Store.direct3d) System.setProperty("skiko.directx.gpu.priority", "integrated") else System.setProperty("skiko.renderApi", "OPENGL")
 }
 
-/**
- * One Kiku at a time. Closing the window leaves it in the tray, so opening Kiku again from the Start menu would
- * otherwise start a second player, and the second sign-in would sign the first one out.
- */
+// one kiku at a time, two players is chaos
 object OneKiku {
     private val request get() = File(Folders.data, "open-request")
-    /** Written by the installer, which can't replace Kiku's files while it runs. */
+    // installer wants us gone, bye
     private val quitRequest get() = File(Folders.data, "quit-request")
 
-    /** True if no other Kiku is running. Otherwise it asks that one to show its window. */
+    // true = first instance
     fun claim(): Boolean {
         val lock = runCatching {
             FileChannel.open(File(Folders.data, "kiku.lock").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock()
         }.getOrNull()
         if (lock != null) {
-            // Held until Kiku quits, and Windows lets go if it crashes. A field holding it was stripped from the release
-            // build as unused, after which the lock was collected and released; the hook keeps it in use.
+            // keep this alive, proguard nuked it once and the lock died. DONT remove lol
             Runtime.getRuntime().addShutdownHook(Thread { runCatching { lock.release() } })
-            quitRequest.delete() // left over from an installer while an older Kiku, which ignored it, was running
+            quitRequest.delete() // leftover junk from an old installer
             return true
         }
-        runCatching { Native.load("user32", User32Extra::class.java).AllowSetForegroundWindow(-1) } // so that Kiku may come to the front
+        runCatching { Native.load("user32", User32Extra::class.java).AllowSetForegroundWindow(-1) } // allow foreground
         runCatching { request.writeText(System.nanoTime().toString()) }
         return false
     }
 
-    /**
-     * Calls [open] each time another launch asks this Kiku to show itself, and [quit] when the installer asks it to go.
-     * Watching has begun by the time it returns.
-     */
+    // listen for open/quit requests
     fun onAnotherLaunch(open: () -> Unit, quit: () -> Unit) {
         val watcher = runCatching { FileSystems.getDefault().newWatchService().also { Folders.data.toPath().register(it, ENTRY_CREATE, ENTRY_MODIFY) } }.getOrNull()
             ?: return
@@ -277,15 +284,7 @@ internal interface User32Extra : StdCallLibrary {
     fun SystemParametersInfoW(action: Int, param: Int, value: IntByReference, winIni: Int): Boolean
 }
 
-/**
- * Whether Windows has "Animation effects" turned off, which people do on slow PCs and when motion bothers them. Kiku
- * then stops what moves on its own every frame: the glow behind the pages, the bars in the player bar, the turning
- * background. The visualizer still moves, since showing it is a choice.
- */
-/**
- * When the window stops answering for two seconds, writes what every part of Kiku was doing to freeze.txt in its data
- * folder, replacing the last one, so a hang someone meets can be found afterwards. The file never leaves the PC.
- */
+// windows animations off? + freeze.txt when the ui hangs 2s, read that first when shit freezes
 private fun watchForFreezes() = thread(isDaemon = true, name = "Kiku freeze watch") {
     while (true) {
         val answered = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -293,17 +292,17 @@ private fun watchForFreezes() = thread(isDaemon = true, name = "Kiku freeze watc
         SwingUtilities.invokeLater { answered.set(true) }
         Thread.sleep(2_000)
         if (answered.get()) continue
-        val threads = Thread.getAllStackTraces().entries.sortedBy { it.key.name != "AWT-EventQueue-0" } // the stuck one first
+        val threads = Thread.getAllStackTraces().entries.sortedBy { it.key.name != "AWT-EventQueue-0" } // stuck one first
         val report = "Kiku ${System.getProperty("jpackage.app-version") ?: ""} stopped answering at ${java.time.LocalDateTime.now()}\n\n" +
             threads.joinToString("\n\n") { (thread, stack) -> "${thread.name} (${thread.state})\n" + stack.joinToString("\n") { "    at $it" } }
         runCatching { File(Folders.data, "freeze.txt").writeText(report) }
-        while (!answered.get()) Thread.sleep(200) // one report for each freeze
+        while (!answered.get()) Thread.sleep(200) // one per freeze
         runCatching { File(Folders.data, "freeze.txt").appendText("\n\nIt answered again after ${(System.currentTimeMillis() - asked) / 1000.0} seconds.\n") }
     }
 }
 
 object Motion {
-    // shortcut: read once when Kiku starts; watch WM_SETTINGCHANGE if people expect it to follow the setting live.
+    // shortcut: read once on start, too lazy to watch WM_SETTINGCHANGE
     private val animationsOff: Boolean by lazy {
         runCatching {
             val on = IntByReference(1)
@@ -311,13 +310,10 @@ object Motion {
         }.getOrDefault(false)
     }
 
-    /**
-     * The effects in use, as chosen in Settings. Until something is chosen, whatever suits this PC, with nothing moving
-     * on its own if Windows' own animations are off.
-     */
+    // current effects
     var effects by mutableStateOf(Store.effects ?: Machine.read().suits().effects.let { if (animationsOff) it.copy(moving = false) else it }); private set
 
-    /** Nothing moving on its own, as chosen in Settings. */
+    // no motion
     val calm get() = !effects.moving
 
     fun choose(next: Effects) {
@@ -326,16 +322,13 @@ object Motion {
         Store.save()
     }
 
-    /** Shows [next] without keeping it, while a slider is dragged. */
+    // preview only
     fun preview(next: Effects) {
         effects = next
     }
 }
 
-/**
- * Space plays and pauses, Ctrl+arrows skip, Escape closes the player. Space counts when it's typed, not when the key
- * goes down: a text box takes in the typed space, so typing one there never pauses the music.
- */
+// keyboard shortcuts. space on typed not keydown or text boxes eat it
 internal fun shortcut(event: KeyEvent): Boolean {
     if (event.awtEventOrNull?.id == java.awt.event.KeyEvent.KEY_TYPED) {
         if (event.utf16CodePoint != ' '.code) return false
@@ -347,6 +340,7 @@ internal fun shortcut(event: KeyEvent): Boolean {
         event.isCtrlPressed && event.key == Key.DirectionRight -> Player.next()
         event.isCtrlPressed && event.key == Key.DirectionLeft -> Player.previous()
         event.isAltPressed && event.key == Key.DirectionLeft -> AppUi.back()
+        event.key == Key.Escape && AppUi.showSettings -> AppUi.showSettings = false
         event.key == Key.Escape && AppUi.showPlayer -> AppUi.showPlayer = false
         else -> return false
     }
@@ -358,24 +352,20 @@ internal interface Dwm : StdCallLibrary {
     fun DwmSetWindowAttribute(window: WinDef.HWND, attribute: Int, value: Pointer, size: Int): Int
 }
 
-/** A dark title bar in Kiku's colour, so the window doesn't wear a white strip. Windows 10 gets plain dark. */
+// dark title bar, white strip was ugly as fuck
 private fun darkTitleBar(handle: Long) = runCatching {
     val dwm = Native.load("dwmapi", Dwm::class.java)
     val window = WinDef.HWND(Pointer(handle))
-    dwm.DwmSetWindowAttribute(window, 20, IntByReference(1).pointer, 4) // immersive dark mode
-    dwm.DwmSetWindowAttribute(window, 35, IntByReference(0x000F0D0D).pointer, 4) // caption colour, as 0x00BBGGRR
+    dwm.DwmSetWindowAttribute(window, 20, IntByReference(1).pointer, 4) // dark mode
+    dwm.DwmSetWindowAttribute(window, 35, IntByReference(0x000F0D0D).pointer, 4) // 0x00BBGGRR bc windows is backwards
 }
 
-/**
- * Windows 11 rounds [handle]'s corners itself. Kiku's small windows used to be see-through to look rounded, but a
- * see-through window's frames could get stuck on their way to the screen (with RivaTuner's overlay running, at least),
- * and every window waited behind it: the whole of Kiku froze while the music played on.
- */
+// round corners. NO transparent windows ever, rtss freezes them to death
 internal fun roundCorners(handle: Long) = runCatching {
-    Native.load("dwmapi", Dwm::class.java).DwmSetWindowAttribute(WinDef.HWND(Pointer(handle)), 33, IntByReference(2).pointer, 4) // corner preference: round
+    Native.load("dwmapi", Dwm::class.java).DwmSetWindowAttribute(WinDef.HWND(Pointer(handle)), 33, IntByReference(2).pointer, 4) // round
 }
 
-/** Compose's own scrollbars are black, which can't be seen on Kiku's dark pages. */
+// visible scrollbars, the black ones were invisible lol
 private val KikuScrollbars = ScrollbarStyle(
     minimalHeight = 40.dp, thickness = 8.dp, shape = RoundedCornerShape(4.dp), hoverDurationMillis = 250,
     unhoverColor = Color.White.copy(alpha = 0.2f), hoverColor = Color.White.copy(alpha = 0.5f),
@@ -394,10 +384,11 @@ fun KikuApp() {
                 var splashDone by remember { mutableStateOf(false) }
                 var accepted by remember { mutableStateOf(Store.termsAccepted) }
                 var name by remember { mutableStateOf(Store.name) }
+                var renaming by remember { mutableStateOf(false) } // from settings. old name stays till a new one's in
                 val step = when {
                     !splashDone -> 0
                     !accepted -> 1
-                    name.isBlank() -> 2
+                    name.isBlank() || renaming -> 2
                     else -> 3
                 }
                 AnimatedContent(step, transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(400)) }, label = "firstRun") {
@@ -408,16 +399,13 @@ fun KikuApp() {
                             Store.save()
                             accepted = true
                         }
-                        2 -> NameScreen {
+                        2 -> NameScreen(start = if (renaming) name else "", onBack = if (renaming) ({ renaming = false }) else null) {
                             Store.name = it
                             Store.save()
                             name = it
+                            renaming = false
                         }
-                        else -> MainScreen(name) {
-                            Store.name = ""
-                            Store.save()
-                            name = ""
-                        }
+                        else -> MainScreen(name) { renaming = true }
                     }
                 }
             }
@@ -437,7 +425,7 @@ private fun Fact(icon: ImageVector, title: String, detail: String) {
     }
 }
 
-/** Shown once, before anything else. */
+// first run
 @Composable
 internal fun TermsScreen(onAccept: () -> Unit) {
     var reading by remember { mutableStateOf(false) }
@@ -468,10 +456,10 @@ internal fun TermsScreen(onAccept: () -> Unit) {
     if (reading) TermsDialog { reading = false }
 }
 
-/** First launch only. The name stays on this PC. */
+// name, local only
 @Composable
-internal fun NameScreen(onDone: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
+internal fun NameScreen(start: String = "", onBack: (() -> Unit)? = null, onDone: (String) -> Unit) {
+    var name by remember { mutableStateOf(start) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val ready = name.isNotBlank()
@@ -479,10 +467,12 @@ internal fun NameScreen(onDone: (String) -> Unit) {
         if (ready) onDone(name.trim())
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // only when changing it from settings, first run has nowhere to go back to
+        if (onBack != null) Box(Modifier.align(Alignment.TopStart).padding(24.dp)) { RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", 44, onClick = onBack) }
         Column(Modifier.width(420.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             LogoMark(Modifier.width(76.dp))
             Spacer(Modifier.height(40.dp))
-            Text("Welcome to Kiku", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text(if (onBack != null) "Change your name" else "Welcome to Kiku", fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Text("What's your name?", color = Subtle, fontSize = 16.sp)
             Spacer(Modifier.height(24.dp))
@@ -495,6 +485,7 @@ internal fun NameScreen(onDone: (String) -> Unit) {
                     cursorBrush = SolidColor(Accent),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).onKeyEvent {
                         if (it.type == KeyEventType.KeyDown && it.key == Key.Enter) submit()
+                        if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) onBack?.invoke()
                         false
                     },
                 )

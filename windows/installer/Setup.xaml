@@ -1,10 +1,7 @@
-<!--
-  The installer's window: one black card whose pages slide and fade into each other, in Kiku's black and white.
-  Setup.cs loads it at run time (it's compiled in as a resource), finds the named parts and moves between pages.
--->
+<!-- installer window -->
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      x:Name="Shell" Width="548" Height="428" Opacity="0" RenderTransformOrigin="0.5,0.5"
+      x:Name="Shell" Width="688" Height="448" Opacity="0" RenderTransformOrigin="0.5,0.5"
       TextElement.FontFamily="Segoe UI Variable Text, Segoe UI" TextElement.Foreground="White" TextElement.FontSize="14"
       TextOptions.TextFormattingMode="Ideal" UseLayoutRounding="True" SnapsToDevicePixels="True">
   <Grid.RenderTransform>
@@ -14,7 +11,7 @@
   <Grid.Resources>
     <SolidColorBrush x:Key="Subtle" Color="#A1A1A8" />
 
-    <!-- Kiku's mark, on the 1024 grid of docs/logo.svg. -->
+    <!-- logo -->
     <DrawingImage x:Key="Mark">
       <DrawingImage.Drawing>
         <GeometryDrawing Brush="White"
@@ -22,7 +19,7 @@
       </DrawingImage.Drawing>
     </DrawingImage>
 
-    <!-- The app icon: a dark tile with a fine rim and a soft shadow, the mark in white. -->
+    <!-- app icon -->
     <Style x:Key="Tile" TargetType="ContentControl">
       <Setter Property="Width" Value="88" />
       <Setter Property="Height" Value="88" />
@@ -52,7 +49,7 @@
       </Setter>
     </Style>
 
-    <!-- Windows 11's Segoe UI Variable: WPF can't find plain Segoe UI's semibold there, and Windows 10 falls back to it. -->
+    <!-- segoe ui variable, wpf cant find plain segoe semibold for shit -->
     <Style x:Key="Title" TargetType="TextBlock">
       <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
       <Setter Property="FontSize" Value="24" />
@@ -69,7 +66,7 @@
       <Setter Property="LineHeight" Value="20" />
     </Style>
 
-    <!-- Where the keyboard is: a white ring around the button, as in Kiku itself. -->
+    <!-- focus ring -->
     <Style x:Key="FocusRing">
       <Setter Property="Control.Template">
         <Setter.Value>
@@ -80,9 +77,7 @@
       </Setter>
     </Style>
 
-    <!--
-      A pill button. Under the pointer it tints towards its BorderBrush; pressed, it sinks a little and springs back.
-    -->
+    <!-- pill button -->
     <Style x:Key="Pill" TargetType="Button">
       <Setter Property="Background" Value="White" />
       <Setter Property="Foreground" Value="#0D0D0F" />
@@ -162,12 +157,12 @@
       <Setter Property="Foreground" Value="White" />
       <Setter Property="BorderBrush" Value="White" />
     </Style>
-    <!-- For removing Kiku: red words, as Apple marks a button that takes something away. -->
+    <!-- red remove -->
     <Style x:Key="Destructive" TargetType="Button" BasedOn="{StaticResource Quiet}">
       <Setter Property="Foreground" Value="#FF6961" />
     </Style>
 
-    <!-- Words to click, brightening under the pointer. -->
+    <!-- link button -->
     <Style x:Key="Link" TargetType="Button">
       <Setter Property="Foreground" Value="{StaticResource Subtle}" />
       <Setter Property="FontSize" Value="13" />
@@ -194,31 +189,48 @@
       </Setter>
     </Style>
 
+    <!-- x. Foreground = the cross, Background = the hover disc -->
     <Style x:Key="CloseButton" TargetType="Button">
       <Setter Property="Width" Value="28" />
       <Setter Property="Height" Value="28" />
       <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Foreground" Value="{StaticResource Subtle}" />
+      <Setter Property="Background" Value="White" />
       <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Grid>
-              <Ellipse x:Name="Disc" Fill="White" Opacity="0" />
-              <Path x:Name="Cross" Data="M9.5,9.5 L18.5,18.5 M18.5,9.5 L9.5,18.5" Stroke="{StaticResource Subtle}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+              <Ellipse x:Name="Disc" Fill="{TemplateBinding Background}" Opacity="0" />
+              <Path Data="M9.5,9.5 L18.5,18.5 M18.5,9.5 L9.5,18.5" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Disc" Property="Opacity" Value="0.12" />
-                <Setter TargetName="Cross" Property="Stroke" Value="White" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Foreground" Value="White" />
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <!-- same x, dark for the light card -->
+    <Style x:Key="CardClose" TargetType="Button" BasedOn="{StaticResource CloseButton}">
+      <Setter Property="Foreground" Value="#596070" />
+      <Setter Property="Background" Value="Black" />
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Foreground" Value="#141418" />
+        </Trigger>
+      </Style.Triggers>
     </Style>
   </Grid.Resources>
 
-  <!-- The card's shadow sits apart from the card, so animating the pages never redraws it. -->
+  <!-- shadow apart so animating pages doesnt redraw it -->
   <Border Margin="24" CornerRadius="16" Background="#0D0D0F">
     <Border.Effect>
       <DropShadowEffect BlurRadius="30" ShadowDepth="10" Direction="270" Opacity="0.55" Color="Black" />
@@ -226,7 +238,7 @@
   </Border>
 
   <Border x:Name="Card" Margin="24" CornerRadius="16" BorderBrush="#2EFFFFFF" BorderThickness="1">
-    <!-- Black, with soft light falling from above the icon. -->
+    <!-- bg -->
     <Border.Background>
       <RadialGradientBrush Center="0.5,0" GradientOrigin="0.5,0" RadiusX="0.85" RadiusY="0.8">
         <GradientStop Color="#232328" Offset="0" />
@@ -236,7 +248,7 @@
     <Grid>
       <Grid x:Name="Pages" ClipToBounds="True">
 
-        <!-- Install, or update an older Kiku. -->
+        <!-- welcome -->
         <Grid x:Name="Welcome" Visibility="Collapsed">
           <StackPanel VerticalAlignment="Center" Margin="0,0,0,10">
             <ContentControl Style="{StaticResource Tile}" />
@@ -247,7 +259,7 @@
           </StackPanel>
         </Grid>
 
-        <!-- Where Kiku goes. -->
+        <!-- folder -->
         <Grid x:Name="Folder" Visibility="Collapsed">
           <StackPanel VerticalAlignment="Center" Margin="48,0">
             <TextBlock Style="{StaticResource Title}" Text="Where should Kiku go?" />
@@ -266,28 +278,57 @@
           </StackPanel>
         </Grid>
 
-        <!-- Installing, updating or removing. -->
+        <!-- progress. steps on the left, logo building itself on the right -->
         <Grid x:Name="Working" Visibility="Collapsed">
-          <StackPanel VerticalAlignment="Center" Margin="0,0,0,10">
-            <ContentControl Style="{StaticResource Tile}" RenderTransformOrigin="0.5,0.5">
-              <ContentControl.RenderTransform>
-                <ScaleTransform x:Name="Breath" />
-              </ContentControl.RenderTransform>
-            </ContentControl>
-            <TextBlock x:Name="WorkingTitle" Style="{StaticResource Title}" Text="Installing Kiku" Margin="0,20,0,0" />
-            <TextBlock x:Name="WorkingLine" Style="{StaticResource Line}" Text="This only takes a moment." Margin="0,4,0,0" />
-            <!-- Each step of installing, in turn: waiting, under way with how far it's got, then ticked off. Setup.cs fills it. -->
-            <StackPanel x:Name="Phases" Width="252" Margin="0,20,0,0" />
-            <!-- The bar fills with how far everything's got; its stripes run along it while it works. -->
-            <Grid Width="252" Height="8" Margin="0,14,0,0">
-              <Border CornerRadius="4" Background="#24FFFFFF" />
-              <Border x:Name="Fill" CornerRadius="4" Background="White" Width="0" HorizontalAlignment="Left" />
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="252" />
+          </Grid.ColumnDefinitions>
+          <Grid Margin="38,36,18,22">
+            <StackPanel>
+              <TextBlock x:Name="WorkingEyebrow" FontSize="13" Foreground="{StaticResource Subtle}" />
+              <TextBlock x:Name="WorkingTitle" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="34" Text="Almost there." Margin="-1,4,0,0" />
+              <TextBlock x:Name="WorkingLine" Text="Your music, playlists and settings stay on this PC." Foreground="{StaticResource Subtle}" TextWrapping="Wrap" LineHeight="20" Margin="0,12,0,0" />
+              <!-- steps -->
+              <StackPanel x:Name="Phases" Margin="0,26,0,0" />
+            </StackPanel>
+            <Button x:Name="Hide" Style="{StaticResource Link}" Padding="0,5" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+          </Grid>
+          <Border x:Name="BuildCard" Grid.Column="1" Margin="0,8,8,8" CornerRadius="11" Background="#ECEEF2">
+            <Grid>
+              <!-- waves rise w/ the percent. canvas or wpf layout-clips them into ugly blocks -->
+              <Canvas>
+                <Path x:Name="WaveBack" Fill="#DCE2EC">
+                  <Path.RenderTransform>
+                    <TranslateTransform x:Name="WaveBackMove" />
+                  </Path.RenderTransform>
+                </Path>
+                <Path x:Name="WaveFront" Fill="#CBD4E4">
+                  <Path.RenderTransform>
+                    <TranslateTransform x:Name="WaveFrontMove" />
+                  </Path.RenderTransform>
+                </Path>
+              </Canvas>
+              <!-- faint whole logo, the built part on top -->
+              <Viewbox Width="88" VerticalAlignment="Top" Margin="0,66,0,0">
+                <Canvas Width="532" Height="620">
+                  <Path Canvas.Left="-246" Canvas.Top="-202" Fill="#13000000"
+                        Data="M486,202H538V822H486Z M366,307H418V468H366Z M366,556H418V717H366Z M606,307H658V468H606Z M606,556H658V717H606Z M316,486H468V538H316Z M556,486H708V538H556Z M246,387H298V637H246Z M726,387H778V637H726Z" />
+                  <Path x:Name="LogoBuilt" Canvas.Left="-246" Canvas.Top="-202" Fill="#141418" />
+                </Canvas>
+              </Viewbox>
+              <!-- same words as the downloads card: what's going on, big %, which version -->
+              <StackPanel VerticalAlignment="Bottom" Margin="22,0,20,20">
+                <TextBlock x:Name="BuildLabel" FontSize="12.5" Foreground="#596070" />
+                <TextBlock x:Name="BuildBig" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="46" FontWeight="Light" Foreground="#141418" Margin="-2,-4,0,-2" />
+                <TextBlock x:Name="BuildNote" FontSize="12.5" Foreground="#596070" />
+              </StackPanel>
+              <Button x:Name="CardHide" Style="{StaticResource CardClose}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,11,11,0" AutomationProperties.Name="Hide" />
             </Grid>
-            <Button x:Name="Stop" Style="{StaticResource Link}" Content="Cancel" Margin="0,14,0,0" />
-          </StackPanel>
+          </Border>
         </Grid>
 
-        <!-- Finished: a check draws itself, then Kiku asks whether to open. -->
+        <!-- done -->
         <Grid x:Name="Done" Visibility="Collapsed">
           <StackPanel VerticalAlignment="Center" Margin="0,0,0,10">
             <Grid Width="80" Height="80" RenderTransformOrigin="0.5,0.5">
@@ -313,7 +354,7 @@
           </StackPanel>
         </Grid>
 
-        <!-- A question or a problem: removing Kiku, Kiku already here, a newer one here, or something that went wrong. -->
+        <!-- question -->
         <Grid x:Name="Ask" Visibility="Collapsed">
           <StackPanel VerticalAlignment="Center" Margin="0,0,0,10">
             <ContentControl Style="{StaticResource Tile}" />

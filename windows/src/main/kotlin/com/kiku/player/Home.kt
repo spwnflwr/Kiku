@@ -53,18 +53,26 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.LocalTime
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
 
-/** The songs played lately, newest first, by path, kept between runs for the home page. */
+// recently played
 object History {
     var recent by mutableStateOf(Store.recent); private set
-    /** How many times each song has been played, by path: how popular it is, for suggestions. */
+    // play counts
     var plays by mutableStateOf(Store.plays); private set
     private val saving = CoroutineScope(Dispatchers.IO)
 
-    /** Called as each song starts. Songs only passing through from Online aren't kept. */
+    // on song start
     fun played(song: Song) {
         if (song.passing) return
-        // Never in the way of the song starting: this runs as it opens.
+        // dont block playback, ever
         runCatching {
             plays = plays + (song.path to (plays[song.path] ?: 0) + 1)
             Store.plays = plays
@@ -75,7 +83,7 @@ object History {
     }
 }
 
-/** Where Kiku opens: a greeting, the songs played lately as tiles, then shelves of what's new, the playlists and the genres. */
+// home page
 @Composable
 internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
     val songs = all.orEmpty()
@@ -88,10 +96,11 @@ internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
     }
     val byPath = remember(songs) { songs.associateBy { it.path } }
     val recent = History.recent.mapNotNull { byPath[it] }
-    // An album's songs share one cover, so each album shows once, by its latest song, rather than one cover down a row.
+    // one per album or the row is the same cover 10 times
     val picks = recent.distinctBy(::albumOf).take(8)
     val newest = remember(songs) { sortSongs(songs, SortOrder.Newest) }
-    val added = remember(newest) { newest.distinctBy(::albumOf).take(30) }
+    // not the same songs twice in a row of shelves, that was the messy part
+    val added = remember(newest, picks) { picks.mapTo(HashSet(), ::albumOf).let { shown -> newest.distinctBy(::albumOf).filterNot { albumOf(it) in shown }.take(30) } }
     val genres = remember(songs) { genreGroups(songs).filter { it.first != NO_GENRE } }
     val untagged = remember(songs) { songs.count { it.genre.isEmpty() } }
     val playlists = UserLibrary.playlists
@@ -114,8 +123,12 @@ internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
             if (all != null && songs.isEmpty()) {
                 item(key = "empty") { EmptyState("No music found yet.\nKiku looks in your Music folder. You can add more folders in Settings.", Icons.Rounded.Shuffle) }
             }
-            if (picks.isNotEmpty()) item(key = "picks") {
-                Picks(picks) { song -> Player.play(recent, recent.indexOf(song), from = "Recently played") }
+            // last song = big card, rest = tiles. no repeats
+            picks.firstOrNull()?.let { last ->
+                item(key = "hero") { Hero(last) { Player.play(recent, recent.indexOf(last), from = "Recently played") } }
+            }
+            if (picks.size > 1) item(key = "picks") {
+                Picks(picks.drop(1)) { song -> Player.play(recent, recent.indexOf(song), from = "Recently played") }
             }
             if (added.isNotEmpty()) item(key = "added") {
                 Shelf("Recently added", added, { it.path }) { song, width ->
@@ -132,7 +145,7 @@ internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
             }
             if (genres.size > 1) item(key = "genres") {
                 Shelf("Genres", genres, { it.first }) { (genre, inIt), width ->
-                    CollectionTile(genre, songCount(inIt.size), inIt, null, width, onOpen = { AppUi.open(Page.Genre(genre)) }) {
+                    GenreTile(genre, inIt, width, onOpen = { AppUi.open(Page.Genre(genre)) }) {
                         Player.play(sortSongs(inIt, UserLibrary.sortOrder), 0, from = genre)
                     }
                 }
@@ -144,24 +157,31 @@ internal fun HomePage(all: List<Song>?, name: String, bottom: Dp) {
     }
 }
 
-/** Songs from one album count as one; a song with no album stands alone. */
+// album dedupe
 private fun albumOf(song: Song): String = if (song.album.isBlank()) song.path else song.album.lowercase() + "\n" + song.artist.lowercase()
 
-private val TileMin = 250.dp
+private val TileMin = 220.dp
 private val CardMin = 160.dp
-/** Around a shelf's cards, so one growing under the pointer isn't cut off at the edge of its row. */
+// padding so hover doesnt clip the damn card
 private val Room = 8.dp
 
-/** The songs played lately as small tiles: two rows of as many as fit across, up to four. */
+// recent tiles
 @Composable
 private fun Picks(picks: List<Song>, onPlay: (Song) -> Unit) {
-    Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 30.dp)) {
+    // + Room or the next title sits too close
+    Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 30.dp, bottom = Room)) {
         Text("Jump back in", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val gap = 12.dp
             val columns = ((maxWidth + gap) / (TileMin + gap)).toInt().coerceIn(1, 4)
+            // whole rows only, a lone tile on row 2 looked broken
+            val count = when {
+                picks.size >= columns * 2 -> columns * 2
+                picks.size >= columns -> columns
+                else -> picks.size
+            }
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                picks.take(columns * 2).chunked(columns).forEach { row ->
+                picks.take(count).chunked(columns).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         row.forEach { song -> PickTile(song, Modifier.weight(1f)) { onPlay(song) } }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -192,10 +212,7 @@ private fun PickTile(song: Song, modifier: Modifier, onPlay: () -> Unit) {
     }
 }
 
-/**
- * A titled row of cards, as many as fit across, with arrows to page through the rest. Shift with the mouse wheel, or
- * a touchpad, scrolls it too.
- */
+// shelf row w/ arrows
 @Composable
 internal fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, card: @Composable (T, Dp) -> Unit) {
     val row = rememberLazyListState()
@@ -204,7 +221,7 @@ internal fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, card: @Co
         val gap = 18.dp
         val inner = maxWidth - Room * 2
         val columns = ((inner + gap) / (CardMin + gap)).toInt().coerceAtLeast(2)
-        val width = (inner - gap * (columns - 1)) / columns // whole cards: none cut off at the edge
+        val width = (inner - gap * (columns - 1)) / columns // no half cards, they look like shit
         Column {
             Row(Modifier.fillMaxWidth().padding(start = Room, end = Room, bottom = 14.dp - Room), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -236,7 +253,7 @@ private fun PageArrow(icon: ImageVector, label: String, enabled: Boolean, onClic
     ) { Icon(icon, null, Modifier.size(22.dp)) }
 }
 
-/** A song as a cover with its name under it; clicking plays it. The play button shows while the pointer is over it. */
+// song card
 @Composable
 internal fun SongCard(song: Song, width: Dp, onPlay: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
@@ -253,15 +270,106 @@ internal fun SongCard(song: Song, width: Dp, onPlay: () -> Unit) {
     }
 }
 
-/** A playlist or genre as its cover: clicking opens it, the play button plays it from the top. */
+// big last-played card, blurred cover behind
 @Composable
-private fun CollectionTile(name: String, detail: String, songs: List<Song>, playlist: Playlist?, width: Dp, onOpen: () -> Unit, onPlay: () -> Unit) {
+private fun Hero(song: Song, onPlay: () -> Unit) {
+    val art = rememberArt(song, 512)
+    val current = Player.current?.path == song.path
+    val playing = current && Player.isPlaying
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        Modifier.padding(start = 28.dp, end = 28.dp, top = 26.dp).fillMaxWidth().height(236.dp)
+            .shadow(24.dp, shape).clip(shape).background(NightSky),
+    ) {
+        art?.let { Image(it.ambient, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High) }
+        // words stay readable on any cover
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.62f), Color.Black.copy(alpha = 0.18f)))))
+        Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.12f), shape))
+        Row(Modifier.fillMaxSize().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            ArtImage(art, Modifier.size(188.dp).shadow(22.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)), live = playing)
+            Spacer(Modifier.width(30.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (current) "NOW PLAYING" else "LAST PLAYED", fontSize = 12.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.75f))
+                Text(
+                    song.title, fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+                )
+                Text(
+                    listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 15.sp, color = Color.White.copy(alpha = 0.8f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+                )
+                Spacer(Modifier.height(20.dp))
+                PillButton(if (playing) "Pause" else "Play", if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, Accent, Color.Black) {
+                    if (current) Player.toggle() else onPlay()
+                }
+            }
+        }
+    }
+}
+
+// genre card spotify-browse style, cover tilted in the corner
+@Composable
+private fun GenreTile(genre: String, songs: List<Song>, width: Dp, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val art = rememberArt(songs.firstOrNull(), 200)
+    val base = art?.color ?: DefaultArtColor
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
+    val playing = Player.isPlaying && Player.from == genre
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.width(width).height(width * 0.62f).hoverable(hover).bounceClick(onOpen)
+            .shadow(10.dp, shape).clip(shape).background(Brush.linearGradient(listOf(base.darken(0.1f), base.darken(0.62f)))),
+    ) {
+        ArtImage(
+            art,
+            Modifier.align(Alignment.BottomEnd).offset(x = 14.dp, y = 6.dp).size(width * 0.4f)
+                .graphicsLayer { rotationZ = 24f }.shadow(10.dp, RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)),
+        )
+        // full width or "Synthwave" snaps into "Synthwav/e"
+        Column(Modifier.padding(14.dp)) {
+            Text(genre, fontSize = 19.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(songCount(songs.size), fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f), modifier = Modifier.padding(top = 2.dp))
+        }
+        if (hovered || playing) Box(Modifier.align(Alignment.BottomStart).padding(12.dp).bounceClick { if (playing) Player.toggle() else onPlay() }) {
+            RoundPlay(playing, if (playing) "Pause $genre" else "Play $genre", Modifier, 38.dp)
+        }
+    }
+}
+
+// whole rows, same size as the shelves or it looks drunk
+@Composable
+internal fun PlaylistGrid(playlists: List<Playlist>, all: List<Song>) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {
+        val gap = 18.dp
+        val columns = ((maxWidth + gap) / (CardMin + gap)).toInt().coerceAtLeast(2)
+        val width = (maxWidth - gap * (columns - 1)) / columns
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            playlists.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { playlist ->
+                        val inIt = songsIn(playlist, all)
+                        CollectionTile(playlist.name, songCount(inIt.size), inIt, playlist, width, onOpen = { AppUi.open(Page.Playlist(playlist.id)) }) {
+                            Player.play(sortSongs(inIt, UserLibrary.sortOrder), 0, from = playlist.name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// playlist card, play/pause on hover
+@Composable
+internal fun CollectionTile(name: String, detail: String, songs: List<Song>, playlist: Playlist?, width: Dp, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val playing = Player.isPlaying && Player.from == name
     Column(Modifier.width(width).hoverable(hover).bounceClick(onOpen)) {
         Box {
             Box(Modifier.size(width).shadow(10.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))) { PlaylistCover(songs, Modifier.fillMaxSize(), playlist) }
-            if (hovered && songs.isNotEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).bounceClick(onPlay)) { RoundPlay(false, "Play $name", Modifier) }
+            if ((hovered || playing) && songs.isNotEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).bounceClick { if (playing) Player.toggle() else onPlay() }) {
+                RoundPlay(playing, if (playing) "Pause $name" else "Play $name", Modifier)
+            }
         }
         Spacer(Modifier.height(10.dp))
         Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -269,7 +377,7 @@ private fun CollectionTile(name: String, detail: String, songs: List<Song>, play
     }
 }
 
-/** A play button in the colour of what's playing. */
+// play button
 @Composable
 private fun RoundPlay(playing: Boolean, label: String, modifier: Modifier, size: Dp = 44.dp) {
     Box(

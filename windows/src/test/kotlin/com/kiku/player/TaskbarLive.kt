@@ -8,12 +8,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-/**
- * Puts the real taskbar player on this PC's real taskbar for KIKU_TASKBAR_LIVE seconds, so where it sits, whether it
- * stays above the taskbar and how it moves with the beat can be checked from outside. It plays a silent test song from
- * KIKU_SHOTS_MUSIC with a colourful cover, while a made-up song is fed to the visuals in its place. Settings go to a
- * folder of its own.
- */
+// live taskbar test on the real taskbar
 class TaskbarLive {
     @Test
     fun sitsOnTheRealTaskbar() {
@@ -28,8 +23,8 @@ class TaskbarLive {
         while ((MusicLibrary.songs?.size ?: 0) < 3 && System.currentTimeMillis() - started < 30_000) Thread.sleep(100)
         Motion.choose(EffectsPreset.Best.effects)
         TaskbarUi.restyle(TaskbarLook(), save = false)
-        val song = MusicLibrary.songs.orEmpty().first { it.title == "Levitating" } // the cover with the most colours
-        Player.play(listOf(song), 0) // the test songs are silent
+        val song = MusicLibrary.songs.orEmpty().first { it.title == "Levitating" } // most colours
+        Player.play(listOf(song), 0) // silent
         val running = AtomicBoolean(true)
         val feeder = thread(isDaemon = true, name = "made-up song") {
             val made = MadeUpSong()

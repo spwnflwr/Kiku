@@ -3,11 +3,11 @@ import SwiftUI
 @main
 struct KikuApp: App {
     init() {
-        UITabBar.appearance().isHidden = true // Kiku draws its own bar
+        UITabBar.appearance().isHidden = true // own bar
         #if DEBUG
         DebugHooks.apply()
         #endif
-        Soulseek.shared.start() // after any test server is set: with sharing on, it connects straight away
+        Soulseek.shared.start() // after test server
     }
 
     var body: some Scene {
@@ -20,7 +20,7 @@ struct KikuApp: App {
 }
 
 #if DEBUG
-/// Lets a local test server and test songs stand in for the real thing. Never in release builds: it would redirect passwords.
+// test server, NEVER in release or passwords go somewhere fucked
 enum DebugHooks {
     static func apply() {
         let environment = ProcessInfo.processInfo.environment
@@ -65,7 +65,7 @@ struct RootView: View {
     }
 }
 
-/// One line of what something means, with an icon.
+// info line
 private struct Fact: View {
     let icon: String
     let title: String
@@ -87,7 +87,7 @@ private struct Fact: View {
     }
 }
 
-/// Shown once, before anything else. It's also where location gets its first answer.
+// first run
 private struct TermsScreen: View {
     let onAccept: () -> Void
     @State private var useLocation = DailyMusic.shared.turnedOn
@@ -146,12 +146,12 @@ private struct TermsScreen: View {
     }
 }
 
-/// The same documents as in the repository, so what people read in the app can't drift from what's published.
+// same docs as repo
 private struct TermsSheet: View {
     var body: some View { DocumentSheet(files: [("TERMS", "md"), ("PRIVACY", "md")]) }
 }
 
-/// Shows the documents shipped with Kiku. Plain-text licences are reflowed into paragraphs under their own title.
+// docs viewer
 struct DocumentSheet: View {
     private let lines: [String]
 
@@ -196,7 +196,7 @@ struct DocumentSheet: View {
     }
 }
 
-/// What turning sharing on really means, said plainly before it happens. It's off until someone says yes here.
+// sharing warning
 private struct ShareSheet: View {
     let onAccept: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -235,7 +235,7 @@ private struct ShareSheet: View {
     }
 }
 
-/// Asks with the song's own cover in view, tinted by it.
+// delete sheet
 private struct DeleteSheet: View {
     let song: Song
     @Environment(\.dismiss) private var dismiss
@@ -280,7 +280,7 @@ private struct DeleteSheet: View {
     }
 }
 
-/// First launch only (the name stays on this device).
+// name, local only
 private struct NameScreen: View {
     let onDone: (String) -> Void
     @State private var name = ""
@@ -305,7 +305,7 @@ private struct NameScreen: View {
                 .frame(height: 54)
                 .liquidGlass(cornerRadius: 14)
                 .contentShape(Rectangle())
-                .onTapGesture { focused = true } // the whole box, not only the line of text in its middle
+                .onTapGesture { focused = true } // whole box tappable not just the tiny text
                 .padding(.top, 24)
                 .onSubmit { if ready { onDone(name.trimmed) } }
                 .accessibilityIdentifier("name-field")
@@ -368,7 +368,7 @@ struct MainScreen: View {
                 }
                 .transition(.opacity)
                 .zIndex(2)
-                .allowsHitTesting(ui.undo != nil) // only to reach Undo; the space around it lets touches through
+                .allowsHitTesting(ui.undo != nil) // undo only, touches pass thru
             }
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.9), value: ui.showNowPlaying)
@@ -398,7 +398,7 @@ struct MainScreen: View {
             withAnimation(.easeInOut(duration: 0.9)) { ui.artColor = art?.color ?? .kikuDefaultArt }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { library.reload() } // picks up songs added through the Files app
+            if phase == .active { library.reload() } // files app adds
         }
         .onChange(of: ui.tab) { _, _ in
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -416,8 +416,7 @@ struct MainScreen: View {
         )
     }
 
-    /// The pages side by side, so a swipe sideways turns to the next one as on Android. Each keeps its place while away,
-    /// and Kiku draws its own bar below.
+    // swipe pages like android
     private var pages: some View {
         TabView(selection: $ui.tab) {
             ForEach(AppTab.allCases) { page in
@@ -445,7 +444,7 @@ struct MainScreen: View {
             BottomNav()
         }
         .background {
-            // Liquid glass is so clear that words in the list would read straight through it. They fade out behind it instead.
+            // fade under the glass, its too clear lol
             LinearGradient(
                 stops: [.init(color: .clear, location: 0), .init(color: Color.kikuBg.opacity(0.98), location: 0.35)],
                 startPoint: .top, endPoint: .bottom
@@ -458,7 +457,7 @@ struct MainScreen: View {
     }
 }
 
-/// The floating glass bar for moving between pages. A soft pill glides to whichever one is open.
+// nav bar
 private struct BottomNav: View {
     @Namespace private var pill
 
@@ -469,7 +468,7 @@ private struct BottomNav: View {
                 let selected = ui.tab == item
                 Button {
                     if selected {
-                        ui.toTop += 1 // tapped again: back to the top of it
+                        ui.toTop += 1 // retap = top
                     } else {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) { ui.tab = item }
                     }
@@ -508,7 +507,7 @@ private struct MiniPlayer: View {
 
     var body: some View {
         let player = Player.shared
-        // No bars moving behind the words: grey ones showed through the glass as a smear.
+        // no bars, they smeared thru the glass like shit
         ZStack(alignment: .bottom) {
             HStack(spacing: 12) {
                 ArtImage(song: song, live: true)

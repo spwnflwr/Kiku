@@ -3,8 +3,6 @@ package com.kiku.player
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.hoverable
@@ -51,7 +49,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,7 +74,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -120,26 +116,35 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import java.net.URLEncoder
 import java.net.URL
 import javax.imageio.ImageIO
-import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.material.icons.rounded.Check
+import kotlin.math.PI
+import kotlin.math.sin
+import androidx.compose.animation.core.RepeatMode
 
 private val Amber = Color(0xFFFFB74D)
 private val Sky = Color(0xFF4FC3F7)
 
-// ---------- Screen ----------
+// screen
 
 private enum class ResultTab { Songs, Albums, Lossless }
 
-/** Online's three shelves: songs that stream for free, live radio, and music people share for downloading. */
+// online shelves
 private enum class Shelf(val label: String) { Stream("Stream"), Radio("Radio"), Shared("Shared") }
 
-/**
- * Music from the internet: free songs and radio that play straight away, and other people's shared music to pull into
- * the library. Just music: no chats, rooms or lists of people.
- */
+// online page
 @Composable
 fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onRequestHandled: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -155,7 +160,7 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
     val albums = remember(results) { groupAlbums(results) }
     val resultsList = rememberLazyListState()
     LaunchedEffect(Unit) { FreeMusic.showPopular() }
-    // Signing in as the page opens, instead of when the first search is sent, takes that wait out of searching.
+    // sign in early so search doesnt sit there like an idiot
     LaunchedEffect(Soulseek.account) { if (Soulseek.account != null) Soulseek.warmUp() }
     fun searchEverywhere(text: String) {
         FreeMusic.search(text)
@@ -166,7 +171,7 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
             query = request
             tab = ResultTab.Songs
             openAlbumKey = null
-            // A song someone already knows by name is most likely among what people share.
+            // shared first
             shelf = if (Soulseek.account != null) Shelf.Shared else Shelf.Stream
             searchEverywhere(request)
             onRequestHandled()
@@ -243,7 +248,7 @@ fun FindMusicScreen(userName: String, request: String?, bottomPadding: Dp, onReq
     if (showDownloads) DownloadsDialog { showDownloads = false }
 }
 
-/** People's shared music: songs, albums and lossless copies, each one to download or listen to. */
+// p2p results
 private fun LazyListScope.sharedShelf(
     songs: List<SongGroup>,
     losslessSongs: List<SongGroup>,
@@ -280,9 +285,9 @@ private fun LazyListScope.sharedShelf(
     }
 }
 
-// ---------- Free songs and radio ----------
+// free songs + radio
 
-/** Apple's segmented control: the choices in one glass capsule, with a pill that glides to the chosen one. */
+// segmented control, stolen from apple lol
 @Composable
 private fun Shelves(selected: Shelf, onSelect: (Shelf) -> Unit) {
     BoxWithConstraints(
@@ -315,7 +320,7 @@ private fun Shelves(selected: Shelf, onSelect: (Shelf) -> Unit) {
     }
 }
 
-/** Free songs or live stations: what's popular until there's a search, then what matches it. */
+// free list
 private fun LazyListScope.freeShelf(radio: Boolean) {
     val tracks = if (radio) FreeMusic.stations else FreeMusic.songs
     val finding = if (radio) FreeMusic.findingStations else FreeMusic.findingSongs
@@ -330,7 +335,7 @@ private fun LazyListScope.freeShelf(radio: Boolean) {
                     FreeMusic.countPlay(track)
                     Player.play(FreeMusic.asSongs(listOf(track)), 0)
                 }
-                else -> Player.play(FreeMusic.asSongs(tracks), index) // a song plays on into the ones listed after it, like an album would
+                else -> Player.play(FreeMusic.asSongs(tracks), index) // plays on like an album
             }
         }
     }
@@ -364,7 +369,7 @@ private fun FreeHeader(radio: Boolean, tracks: List<FreeTrack>, finding: Boolean
     }
 }
 
-/** One free song or station. Clicking anywhere on it plays it. */
+// free song row
 @Composable
 private fun FreeCard(track: FreeTrack, playing: Boolean, modifier: Modifier, onPlay: () -> Unit) {
     Row(
@@ -409,7 +414,7 @@ private val webPictures = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f,
 }
 private val pictureLoads = Semaphore(4)
 
-/** A free song's cover or a station's logo, fetched from its catalog, or a tile in a colour of its own without one. */
+// cover or colour tile
 @Composable
 private fun WebCover(url: String?, seed: String, icon: ImageVector, modifier: Modifier) {
     val picture by produceState(url?.let { synchronized(webPictures) { webPictures[it] } }, url) {
@@ -428,7 +433,7 @@ private fun WebCover(url: String?, seed: String, icon: ImageVector, modifier: Mo
     }
 }
 
-/** A result card's shape while people are still answering. */
+// loading card
 @Composable
 private fun SkeletonCard() {
     Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -445,16 +450,13 @@ private fun SkeletonCard() {
     }
 }
 
-/** A starting point for the name: letters from the person's own name and a few digits. They still choose it. */
+// name suggestion
 private fun suggestedName(userName: String): String {
     val letters = userName.lowercase().filter { it in 'a'..'z' }.take(12).ifEmpty { "listener" }
     return letters + Random.nextInt(100, 10_000)
 }
 
-/**
- * Most people have no account here, so this is one step: choose a name. Kiku makes a strong password itself and keeps
- * it encrypted, which also means nobody can reuse a real password on a network that sends passwords unencrypted.
- */
+// sign up: just a name, we make the password bc nobody wants to
 @Composable
 private fun SignInCard(userName: String) {
     var haveAccount by rememberSaveable { mutableStateOf(false) }
@@ -507,7 +509,7 @@ private fun SignInCard(userName: String) {
     }
 }
 
-// ---------- Results header ----------
+// results header
 
 @Composable
 private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, tab: ResultTab, order: ResultOrder, onOrder: (ResultOrder) -> Unit, onTab: (ResultTab) -> Unit) {
@@ -533,7 +535,7 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
         if (songCount > 0) {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Scrolls on a narrow screen, so no chip gets squeezed until its number breaks.
+                // scrolls when narrow so chips dont get crushed
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassChip("Songs", tab == ResultTab.Songs, songCount) { onTab(ResultTab.Songs) }
                     if (albumCount > 0) GlassChip("Albums", tab == ResultTab.Albums, albumCount) { onTab(ResultTab.Albums) }
@@ -546,14 +548,14 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
     }
 }
 
-// ---------- Songs ----------
+// songs
 
-/** One song. The button grabs the best copy right away; opening the card shows everyone who has it. */
+// song card
 @Composable
 private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
     var open by rememberSaveable(song.key) { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(250), label = "expand")
-    // The button follows whichever copy is downloading, even after moving on to someone else's.
+    // follows the active download even when it switches people
     val mine = Soulseek.downloads.filter { it.result.songKey == song.key }
     val source = (mine.firstOrNull { it.active } ?: mine.firstOrNull())?.result ?: song.best
     Column(modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp))) {
@@ -576,7 +578,7 @@ private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
             ListenControl(source)
             DownloadControl(source)
         }
-        if (!open) DownloadNote(source) // when open, the source's own row shows it
+        if (!open) DownloadNote(source) // shown in the row
         AnimatedVisibility(open) {
             Column(Modifier.padding(bottom = 6.dp)) {
                 song.sources.take(25).forEach { SourceRow(it) }
@@ -585,7 +587,7 @@ private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
     }
 }
 
-/** Who is sharing a copy, and how good and how quick that copy is. */
+// source row
 @Composable
 private fun SourceRow(result: SearchResult) {
     val color = uploaderColor(result.user)
@@ -625,7 +627,7 @@ private fun fileFacts(result: SearchResult) = buildString {
 
 private fun uploaderColor(user: String) = Color.hsv(user.hashCode().mod(360).toFloat(), 0.55f, 0.9f)
 
-/** A row of five bars, growing like a signal-strength icon. */
+// signal bars like ur phone
 @Composable
 private fun Meter(label: String, level: Int, color: Color) {
     Row(
@@ -650,7 +652,7 @@ private fun Meter(label: String, level: Int, color: Color) {
     }
 }
 
-// ---------- Albums ----------
+// albums
 
 @Composable
 private fun AlbumCard(album: AlbumGroup, modifier: Modifier, onOpen: () -> Unit) {
@@ -717,9 +719,9 @@ private fun TrackRow(result: SearchResult) {
     }
 }
 
-// ---------- Listening and downloading ----------
+// listen + download
 
-/** Plays the song as it comes in, without saving it. While it gets ready a spinner shows; click that to give up. */
+// listen button
 @Composable
 private fun ListenControl(result: SearchResult) {
     val listening = Soulseek.listening?.takeIf { result.key in it.tried }
@@ -764,7 +766,7 @@ private fun DownloadControl(result: SearchResult) {
             }
             Stage.Connecting, Stage.Queued -> KikuLoader(Modifier.size(32.dp).semantics { contentDescription = "Waiting. Click to cancel." }, color = Amber)
             Stage.Downloading -> {
-                val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
+                val fraction = download.fraction
                 CircularProgressIndicator(
                     progress = { fraction },
                     modifier = Modifier.size(38.dp).semantics { contentDescription = "Downloading. Click to cancel." },
@@ -790,7 +792,7 @@ private fun DownloadNote(result: SearchResult) {
     )
 }
 
-/** Opens the downloads panel. While songs are on their way it shows how many, and how far along they are together. */
+// downloads button
 @Composable
 private fun DownloadsButton(onClick: () -> Unit) {
     val going = Soulseek.downloads.filter { it.active }
@@ -822,102 +824,195 @@ private fun DownloadsButton(onClick: () -> Unit) {
     }
 }
 
-/**
- * Every song downloading or downloaded since Kiku opened, newest first: those on the way with how fast they're coming
- * and how long is left, then those already in the library, to play or find in their folder.
- */
+// downloads panel, updater look: steps left, logo building itself right
 @Composable
 internal fun DownloadsDialog(onClose: () -> Unit) {
     val downloads = Soulseek.downloads.toList()
     val going = downloads.filter { it.stage != Stage.Done }
     val done = downloads.filter { it.stage == Stage.Done }
-    val active = downloads.filter { it.active }
-    val total = active.sumOf { it.total }
-    val fraction = if (total > 0) active.sumOf { it.received }.toFloat() / total else 0f
-    val shape = RoundedCornerShape(26.dp)
+    val speed = rememberSpeed(Unit) { Soulseek.downloads.filter { it.active }.sumOf { it.received } }
+    val summary = summarize(downloads, speed)
+    val shape = RoundedCornerShape(24.dp)
     Dialog(onDismissRequest = onClose) {
-        Column(
-            Modifier.width(680.dp).heightIn(max = 720.dp).shadow(30.dp, shape).clip(shape)
-                .background(Brush.verticalGradient(0f to Color(0xFF123A27), 0.5f to SheetBg))
+        Row(
+            Modifier.width(780.dp).height(500.dp).shadow(30.dp, shape).clip(shape)
+                .background(Brush.linearGradient(listOf(Color(0xFF26262B), Color(0xFF0F0F12)), end = Offset(700f, 1000f)))
                 .border(1.dp, Color.White.copy(alpha = 0.1f), shape),
         ) {
-            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(58.dp).shadow(14.dp, RoundedCornerShape(15.dp)).clip(RoundedCornerShape(15.dp))
-                        .background(Brush.linearGradient(listOf(Accent, Color(0xFF0E9F6E)))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (active.isNotEmpty()) {
-                        CircularProgressIndicator(
-                            progress = { fraction }, modifier = Modifier.size(42.dp),
-                            color = Color.Black, strokeWidth = 3.dp, trackColor = Color.Black.copy(alpha = 0.15f),
-                        )
+            Column(Modifier.weight(1f).fillMaxHeight().padding(start = 34.dp, top = 32.dp, end = 10.dp, bottom = 18.dp)) {
+                Text(summary.eyebrow, fontSize = 13.sp, color = Subtle)
+                Text(summary.title, fontSize = 34.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.6).sp, modifier = Modifier.padding(top = 2.dp))
+                Spacer(Modifier.height(24.dp))
+                // no scrollbar, that grey line by the card looked like a glitch. the wheel still scrolls
+                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(end = 16.dp, bottom = 8.dp)) {
+                    if (downloads.isEmpty()) item(key = "empty") {
+                        Text("Songs you download show up here, with how far along each one is.", fontSize = 14.sp, color = Subtle)
                     }
-                    Icon(Icons.Rounded.Download, null, Modifier.size(if (active.isEmpty()) 30.dp else 20.dp), tint = Color.Black)
-                }
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Downloads", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        listOfNotNull(
-                            "${active.size} on the way, ${(fraction * 100).toInt()}% there".takeIf { active.isNotEmpty() },
-                            "${songCount(done.size)} in your library".takeIf { done.isNotEmpty() },
-                        ).joinToString("  ·  ").ifEmpty { "Nothing yet" },
-                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f),
-                    )
-                }
-                RoundButton(Icons.Rounded.Close, "Close", 36, onClick = onClose)
-            }
-            if (downloads.isEmpty()) {
-                EmptyState("Songs you download show up here, with how far along each one is.", Icons.Rounded.Download)
-            } else {
-                val list = rememberLazyListState()
-                Box(Modifier.weight(1f, fill = false)) {
-                    LazyColumn(state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
-                        if (going.isNotEmpty()) {
-                            item(contentType = "label") { ShelfLabel("ON THE WAY") }
-                            items(going, key = { System.identityHashCode(it) }, contentType = { "going" }) { DownloadCard(it) }
+                    items(going, key = { System.identityHashCode(it) }, contentType = { "going" }) { DownloadStep(it) }
+                    if (done.isNotEmpty()) {
+                        item(key = "library", contentType = "label") {
+                            Text(
+                                "IN YOUR LIBRARY", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Color.White.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(top = if (going.isEmpty()) 0.dp else 8.dp, bottom = 12.dp),
+                            )
                         }
-                        if (done.isNotEmpty()) {
-                            item(contentType = "label") { ShelfLabel("IN YOUR LIBRARY") }
-                            item(contentType = "done") {
-                                Column(Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(vertical = 6.dp)) {
-                                    done.forEachIndexed { i, download ->
-                                        if (i > 0) HorizontalDivider(Modifier.padding(start = 70.dp, end = 12.dp), color = Color.White.copy(alpha = 0.06f))
-                                        FinishedRow(download)
-                                    }
-                                }
-                            }
-                        }
+                        items(done, key = { System.identityHashCode(it) }, contentType = { "done" }) { FinishedStep(it) }
                     }
-                    Box(Modifier.matchParentSize()) { VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight()) }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextLink(if (summary.moving) "Hide, keep downloading" else "Close", onClick = onClose)
+                    Spacer(Modifier.weight(1f))
+                    TextLink("Open folder", Icons.Rounded.FolderOpen, onClick = ::openDownloadsFolder)
                 }
             }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
-            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                val folder = Soulseek.downloadsFolder()
-                Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp), tint = Subtle)
-                Spacer(Modifier.width(8.dp))
-                Text("Saved to ${folder.path}", fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(10.dp))
-                GlassPill("Open folder", Icons.Rounded.FolderOpen) {
-                    folder.mkdirs()
-                    runCatching { ProcessBuilder("explorer.exe", folder.path).start() }
-                }
-            }
+            BuildCard(summary, Modifier.width(252.dp).fillMaxHeight().padding(10.dp), onClose)
         }
     }
 }
 
-@Composable
-private fun ShelfLabel(text: String) {
-    Text(
-        text, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = Color.White.copy(alpha = 0.55f),
-        modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 8.dp),
+private fun openDownloadsFolder() {
+    val folder = Soulseek.downloadsFolder()
+    folder.mkdirs()
+    runCatching { ProcessBuilder("explorer.exe", folder.path).start() }
+}
+
+// what the panel says, worked out from the downloads alone so KikuTest can check it
+internal data class DownloadsSummary(
+    val eyebrow: String,
+    val title: String,
+    // the light card
+    val label: String,
+    val big: String,
+    val note: String,
+    val progress: Float,
+    val moving: Boolean,
+)
+
+internal fun summarize(downloads: List<Download>, speed: Long): DownloadsSummary {
+    val active = downloads.filter { it.active }
+    if (active.isNotEmpty()) {
+        val got = active.sumOf { it.received }
+        val total = active.sumOf { it.total }
+        val progress = if (total > 0) got.toFloat() / total else 0f
+        return DownloadsSummary(
+            eyebrow = "Downloading ${songCount(active.size)}",
+            title = "Almost there.",
+            label = "Downloading",
+            big = "${(progress * 100).toInt()}%",
+            note = megabytes(got, total) + if (speed > 0) " · ${speedText(speed)}" else "",
+            progress = progress,
+            moving = true,
+        )
+    }
+    val done = downloads.count { it.stage == Stage.Done }
+    return DownloadsSummary(
+        eyebrow = if (done > 0) "${songCount(done)} in your library" else "Downloads",
+        title = when {
+            done > 0 -> "All done."
+            downloads.isNotEmpty() -> "Didn't make it."
+            else -> "Nothing yet."
+        },
+        label = "In your library",
+        big = "$done",
+        note = when (done) {
+            0 -> "Nothing downloaded yet"
+            1 -> "song downloaded"
+            else -> "songs downloaded"
+        },
+        // all done = the whole logo
+        progress = if (done > 0) 1f else 0f,
+        moving = false,
     )
 }
 
-/** The file's kind and quality, like FLAC 16/44, picked out in green when nothing was lost making it. */
+// the line under a song on its way
+internal fun downloadStatus(download: Download, speed: Long): String {
+    val uploader = download.result.uploader
+    return when (download.stage) {
+        Stage.Downloading -> megabytes(download.received, download.total) +
+            if (speed > 0) " · ${speedText(speed)} · ${timeLeft((download.total - download.received) / speed)}" else ""
+        Stage.Connecting -> download.note ?: "Asking $uploader…"
+        Stage.Queued -> download.note?.let { "$it at $uploader" } ?: "Waiting for $uploader to send it"
+        Stage.Failed -> download.note ?: "Couldn't download this one. Click to try again."
+        Stage.Done -> "In your library"
+    }
+}
+
+internal fun megabytes(got: Long, total: Long) = "%.1f of %.1f MB".format(got / 1_048_576f, total / 1_048_576f)
+
+private val CardWhite = Color(0xFFECEEF2)
+private val CardInk = Color(0xFF141418)
+private val CardMuted = Color(0xFF596070)
+
+// light card, logo builds w/ progress (50% = half a logo)
+@Composable
+private fun BuildCard(summary: DownloadsSummary, modifier: Modifier, onClose: () -> Unit) {
+    val built by animateFloatAsState(summary.progress.coerceIn(0f, 1f), tween(900, easing = PageEasing), label = "build")
+    val wave = if (Tint.colors === Tint.Plain) Color(0xFFCBD4E4) else lerp(Tint.colors.first(), CardWhite, 0.62f)
+    // drift only while something's coming in, its a redraw every frame
+    val drift = if (summary.moving && !Motion.calm) {
+        rememberInfiniteTransition(label = "wave").animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "drift")
+    } else null
+    Box(modifier.clip(RoundedCornerShape(16.dp)).background(CardWhite)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val t = drift?.value ?: 0f
+            drawWave(lerp(wave, CardWhite, 0.45f), built, 0.35f - t, 8.dp.toPx(), 7.dp.toPx())
+            drawWave(wave, built, t, 6.dp.toPx(), 0f)
+        }
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 66.dp).width(88.dp)) {
+            LogoMark(Modifier.fillMaxWidth(), color = Color.Black.copy(alpha = 0.075f))
+            LogoMark(Modifier.fillMaxWidth(), progress = built, color = CardInk)
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, end = 18.dp, bottom = 20.dp)) {
+            Text(summary.label, fontSize = 12.5.sp, color = CardMuted)
+            Text(summary.big, fontSize = 46.sp, lineHeight = 52.sp, fontWeight = FontWeight.Light, color = CardInk, maxLines = 1)
+            Text(summary.note, fontSize = 12.5.sp, color = CardMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        val hover = remember { MutableInteractionSource() }
+        val hovered by hover.collectIsHoveredAsState()
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(10.dp).size(30.dp).clip(CircleShape)
+                .background(if (hovered) Color.Black.copy(alpha = 0.07f) else Color.Transparent)
+                .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Close, "Close", Modifier.size(18.dp), tint = if (hovered) CardInk else CardMuted) }
+    }
+}
+
+// wave, level 0..1 from the bottom
+private fun DrawScope.drawWave(color: Color, level: Float, shift: Float, amplitude: Float, lift: Float) {
+    val top = size.height * (1f - level) - lift
+    val edge = Path().apply {
+        moveTo(0f, size.height)
+        for (i in 0..48) {
+            val x = size.width * i / 48f
+            lineTo(x, top + amplitude * sin((x / size.width + shift) * 2f * PI.toFloat()))
+        }
+        lineTo(size.width, size.height)
+        close()
+    }
+    drawPath(edge, color)
+}
+
+// link, white on hover
+@Composable
+private fun TextLink(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val color = if (hovered) Color.White else Subtle
+    Row(
+        modifier.clip(RoundedCornerShape(8.dp)).hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(16.dp), tint = color)
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(text, fontSize = 13.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// format badge, accent when lossless
 @Composable
 private fun FormatBadge(format: String) {
     if (format.isBlank()) return
@@ -927,121 +1022,144 @@ private fun FormatBadge(format: String) {
     }
 }
 
-/** A song still coming: its progress, speed and time left, or what it's waiting for. */
+// song on its way
 @Composable
-private fun DownloadCard(download: Download) {
+private fun DownloadStep(download: Download) {
     val result = download.result
-    val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
-    Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Cover("${result.artist} ${result.title}", "song", result.title, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(result.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(result.artist.ifEmpty { "Unknown artist" }, fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(Modifier.width(8.dp))
-                    FormatBadge(result.format)
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            DownloadControl(result)
-        }
-        if (download.stage == Stage.Downloading) {
-            val speed = rememberSpeed(download)
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.padding(top = 12.dp).fillMaxWidth().height(5.dp).clip(CircleShape),
-                color = Accent, trackColor = Color.White.copy(alpha = 0.1f), drawStopIndicator = {},
-            )
-            Row(Modifier.padding(top = 7.dp)) {
-                Text(
-                    "%.1f of %.1f MB".format(download.received / 1_048_576f, download.total / 1_048_576f),
-                    fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f), modifier = Modifier.weight(1f),
-                )
-                if (speed > 0) {
-                    Text(
-                        "${speedText(speed)}  ·  ${timeLeft((download.total - download.received) / speed)}",
-                        fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f),
-                    )
-                }
-            }
-        } else {
-            val status = when (download.stage) {
-                Stage.Connecting -> download.note ?: "Asking ${result.uploader}\u2026"
-                Stage.Queued -> download.note?.let { "$it at ${result.uploader}" } ?: "Waiting for ${result.uploader} to send it"
-                else -> download.note ?: "Couldn't download this one. Click to try again."
-            }
-            Text(
-                status, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = if (download.stage == Stage.Failed) Amber else Color.White.copy(alpha = 0.75f),
-                modifier = Modifier.padding(start = 70.dp, top = 6.dp),
-            )
-        }
-    }
-}
-
-/** A downloaded song, now in the library: its own cover, a play button and where it is. */
-@Composable
-private fun FinishedRow(download: Download) {
-    val result = download.result
-    val saved = download.saved
-    val song = saved?.let { file -> MusicLibrary.songs?.firstOrNull { it.path == file.path } }
-    val art = rememberArt(song, 120)
+    val failed = download.stage == Stage.Failed
+    val coming = download.stage == Stage.Downloading
+    val speed = rememberSpeed(download) { download.received }
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
-            .hoverable(hover).padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().hoverable(hover)
+            .then(if (failed) Modifier.pointerHoverIcon(PointerIcon.Hand).clickable { Soulseek.download(listOf(result)) } else Modifier)
+            .padding(bottom = 18.dp),
     ) {
-        val cover = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
-        if (art != null) ArtImage(art, cover) else Cover("${result.artist} ${result.title}", "song", result.title, cover)
+        StepMark(download.stage, Modifier.padding(top = 2.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(song?.title ?: result.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.CheckCircle, null, Modifier.size(13.dp), tint = Accent)
-                Spacer(Modifier.width(5.dp))
-                Text(song?.artist ?: result.artist.ifEmpty { "Unknown artist" }, fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(
+                    result.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (coming) Color.White else Color.White.copy(alpha = 0.7f), modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(result.artist.ifEmpty { "Unknown artist" }, fontSize = 13.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(8.dp))
                 FormatBadge(result.format)
             }
+            Text(downloadStatus(download, speed), fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (failed) Amber else Subtle, modifier = Modifier.padding(top = 3.dp))
+            if (coming) ThinBar(download.fraction, Modifier.padding(top = 10.dp).fillMaxWidth(0.85f))
         }
         Spacer(Modifier.width(8.dp))
+        if (failed) StepAction(Icons.Rounded.Refresh, "Try again", Amber, 1f) { Soulseek.download(listOf(result)) }
+        else StepAction(Icons.Rounded.Close, "Cancel", Color.White, if (hovered) 1f else 0.3f) { Soulseek.cancel(download) }
+    }
+}
+
+// done row
+@Composable
+private fun FinishedStep(download: Download) {
+    val result = download.result
+    val saved = download.saved
+    val song = saved?.let { file -> MusicLibrary.songs?.firstOrNull { it.path == file.path } }
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val playing = song != null && Player.current?.path == song.path
+    Row(Modifier.fillMaxWidth().hoverable(hover).padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        StepMark(Stage.Done)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(song?.title ?: result.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (playing) Accent else Color.White.copy(alpha = 0.88f))
+            Text(
+                listOf(song?.artist ?: result.artist.ifEmpty { "Unknown artist" }, result.format).filter { it.isNotBlank() }.joinToString(" · "),
+                fontSize = 12.5.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        val shown = if (hovered || playing) 1f else 0f
         if (song != null) {
-            val playing = Player.current?.path == song.path
-            RoundButton(if (playing && Player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Play or pause" else "Play ${song.title}", 34) {
+            StepAction(if (playing && Player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Play or pause" else "Play ${song.title}", Color.White, shown) {
                 if (playing) Player.toggle() else Player.play(listOf(song), 0, from = "Downloads")
             }
-            Spacer(Modifier.width(6.dp))
         }
         if (saved != null) {
-            RoundButton(Icons.Rounded.FolderOpen, "Show in folder", 34, tint = Color.White.copy(alpha = 0.85f)) {
+            StepAction(Icons.Rounded.FolderOpen, "Show in folder", Color.White, if (hovered) 1f else 0f) {
                 runCatching { ProcessBuilder("explorer.exe", "/select,", saved.path).start() }
             }
         }
     }
 }
 
-/** How fast a download is coming in, in bytes a second, evened out over the last few seconds. 0 until it's known. */
+// step marks like the installer: pulse = waiting, dot = coming, tick = done
 @Composable
-private fun rememberSpeed(download: Download): Long {
-    val speed by produceState(0L, download) {
-        var lastBytes = download.received
+private fun StepMark(stage: Stage, modifier: Modifier = Modifier) {
+    val accent = Accent
+    val waiting = stage == Stage.Connecting || stage == Stage.Queued
+    val pulse = if (waiting && !Motion.calm) {
+        rememberInfiniteTransition(label = "ask").animateFloat(0.2f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse")
+    } else null
+    Box(modifier.size(18.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val line = 1.5.dp.toPx()
+            when (stage) {
+                Stage.Done -> drawCircle(accent)
+                Stage.Downloading -> {
+                    drawCircle(accent, style = Stroke(line))
+                    drawCircle(accent, radius = 4.dp.toPx())
+                }
+                Stage.Failed -> {
+                    drawCircle(Amber, style = Stroke(line))
+                    drawCircle(Amber, radius = 2.5.dp.toPx())
+                }
+                else -> {
+                    drawCircle(Color.White.copy(alpha = 0.3f), style = Stroke(line))
+                    drawCircle(accent, radius = 3.dp.toPx(), alpha = pulse?.value ?: 0.6f)
+                }
+            }
+        }
+        if (stage == Stage.Done) Icon(Icons.Rounded.Check, null, Modifier.size(13.dp), tint = Color.Black)
+    }
+}
+
+// 3dp bar in the accent
+@Composable
+private fun ThinBar(fraction: Float, modifier: Modifier) {
+    val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(400), label = "bar")
+    Box(modifier.height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(shown).clip(CircleShape).background(AccentBrush))
+    }
+}
+
+// small round icon button for a step
+@Composable
+private fun StepAction(icon: ImageVector, label: String, tint: Color, alpha: Float, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Box(
+        Modifier.size(32.dp).graphicsLayer { this.alpha = alpha }.clip(CircleShape)
+            .background(if (hovered) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+            .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, Modifier.size(18.dp), tint = tint) }
+}
+
+// speed, smoothed so it doesnt jump around like crazy
+@Composable
+private fun rememberSpeed(key: Any, bytes: () -> Long): Long {
+    val speed by produceState(0L, key) {
+        var lastBytes = bytes()
         var lastTime = System.nanoTime()
         var smooth = -1.0
         while (true) {
             delay(1_000)
             val now = System.nanoTime()
-            val bytes = download.received
-            val rate = (bytes - lastBytes).coerceAtLeast(0) * 1e9 / (now - lastTime)
+            val read = bytes()
+            val rate = (read - lastBytes).coerceAtLeast(0) * 1e9 / (now - lastTime)
             smooth = if (smooth < 0) rate else smooth * 0.6 + rate * 0.4
             value = smooth.toLong()
-            lastBytes = bytes
+            lastBytes = read
             lastTime = now
         }
     }
@@ -1057,15 +1175,15 @@ internal fun timeLeft(seconds: Long) = when {
     else -> "over an hour left"
 }
 
-// ---------- Cover art ----------
+// covers
 
-// Search results are only files, so covers are looked up by name on iTunes' free search API.
+// itunes covers, free
 private val covers = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>) = size > 120
 }
 private val noCover = ConcurrentHashMap.newKeySet<String>()
-private val coverLookups = Semaphore(3) // it allows about 20 lookups a minute: only what's on screen, a few at a time
-// The same song can be on screen twice at once (a result and its download): both wait for the one lookup.
+private val coverLookups = Semaphore(3) // 20/min or apple gets pissy
+// share the lookup
 private val lookingUp = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
 private val lookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -1092,10 +1210,10 @@ private suspend fun fetchCover(term: String, entity: String, key: String): Image
                 ImageIO.read(URL(art))!!.toComposeImageBitmap()
             }.getOrNull()
         }
-    }.also { if (it != null) synchronized(covers) { covers[key] = it } else noCover.add(key) } // a miss isn't retried: it would only burn the rate limit
+    }.also { if (it != null) synchronized(covers) { covers[key] = it } else noCover.add(key) } // no retries, it just burns the limit
 }
 
-/** The album's cover, or a tile in a colour of its own while there isn't one. */
+// album cover
 @Composable
 private fun Cover(term: String, entity: String, seed: String, modifier: Modifier) {
     val cover by produceState(synchronized(covers) { covers["$entity:$term"] }, term) { value = loadCover(term, entity) }

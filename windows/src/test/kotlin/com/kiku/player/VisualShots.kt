@@ -23,12 +23,7 @@ import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
 
-/**
- * Draws each visualizer look off-screen, over made-up covers, while a made-up song (kick, snare, hi-hats, bass, chords
- * and a tune) is fed to the real analyser, so the looks can be judged without a sound device. Three moments a fifth of
- * a second apart go side by side in one picture per look and cover. Runs only when KIKU_VISUALS names an output folder;
- * KIKU_VISUALS_ONLY can list some looks by name, and KIKU_VISUALS_LIGHTER=1 draws them with lighter effects.
- */
+// visual shots
 class VisualShots {
     @Test
     fun drawTheLooks() {
@@ -73,11 +68,7 @@ class VisualShots {
     }
 }
 
-/**
- * The taskbar player as the beat moves it: six moments a fifth of a second apart, one under the other, with the
- * brightness of its middle printed for each, so a pill that doesn't move shows up as six equal numbers. Runs only when
- * KIKU_VISUALS names an output folder and KIKU_SHOTS_MUSIC a folder of test songs.
- */
+// taskbar beat shots
 class TaskbarBeatShots {
     @Test
     fun drawTheTaskbarPlayerMoving() {
@@ -122,7 +113,7 @@ class TaskbarBeatShots {
     }
 }
 
-/** Renders [content] in real time and puts the frames at [moments] (ms from the start) side by side, or one under the other. */
+// render frames
 private fun filmstrip(moments: List<Long>, width: Int = 420, height: Int = width, across: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit): BufferedImage {
     val side = width
     val scene = ImageComposeScene(width, height, Density(1f)) {
@@ -133,7 +124,7 @@ private fun filmstrip(moments: List<Long>, width: Int = 420, height: Int = width
     val strip = if (across) BufferedImage(side * moments.size + 8 * (moments.size - 1), height, BufferedImage.TYPE_INT_RGB)
     else BufferedImage(width, height * moments.size + 8 * (moments.size - 1), BufferedImage.TYPE_INT_RGB)
     val start = System.nanoTime()
-    // KIKU_VISUALS_TRACE=1: where the drawing thread spends its time, sampled every 5 ms.
+    // trace
     val renderer = Thread.currentThread()
     val counts = HashMap<String, Int>()
     val sampler = if (System.getenv("KIKU_VISUALS_TRACE") != "1") null else thread(isDaemon = true) {
@@ -169,12 +160,12 @@ private fun coverFile(folder: File, name: String, pixel: (Float, Float) -> Int):
     return File(folder, "$name.png").also { ImageIO.write(image, "png", it) }
 }
 
-/** 120 beats a minute: a kick on every beat, a snare on two and four, hi-hats on the eighths, a bass, chords and a tune. */
+// fake 120bpm banger
 internal class MadeUpSong {
     private var n = 0L
     private val noise = java.util.Random(7)
     private var lastNoise = 0f
-    private val roots = doubleArrayOf(55.0, 49.0, 65.41, 61.74) // a bar each
+    private val roots = doubleArrayOf(55.0, 49.0, 65.41, 61.74) // bars
     private val tune = intArrayOf(0, 3, 5, 7, 10, 7, 5, 3, 12, 10, 7, 5, 3, 5, 7, 0)
 
     fun next(out: FloatArray, frames: Int) {
@@ -187,7 +178,7 @@ internal class MadeUpSong {
             val sinceEighth = (eighth - floor(eighth)) * 0.25
             val root = roots[(beatNumber / 4) % roots.size]
             val white = noise.nextFloat() * 2 - 1
-            val bright = white - lastNoise // differenced noise: only the top end
+            val bright = white - lastNoise // hiss
             lastNoise = white
             val kick = sin(2 * PI * (50 * sinceBeat + 70 * 0.03 * (1 - exp(-sinceBeat / 0.03)))) * exp(-sinceBeat / 0.16)
             val snare = if (beatNumber % 2 == 1) white * exp(-sinceBeat / 0.07) * 0.45 + sin(2 * PI * 190 * sinceBeat) * exp(-sinceBeat / 0.05) * 0.3 else 0.0

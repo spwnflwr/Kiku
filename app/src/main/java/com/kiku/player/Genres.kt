@@ -25,13 +25,13 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
-/** What a song with no known genre is filed under. */
+// unknown genre
 internal const val NO_GENRE = "Other"
 
-private const val LOOKUP_PAUSE_MS = 3_200L // Apple's search allows about 20 requests a minute
+private const val LOOKUP_PAUSE_MS = 3_200L // ~20 req/min or apple bans us
 private val NOT_GENRES = setOf("unknown", "<unknown>", "other", "none", "genre", "misc", "music")
 
-/** The many ways tags spell one genre, by their lower-case spelling, as on Windows. */
+// all the dumbass ways tags spell one genre
 private val SAME_GENRE = mapOf(
     "hip hop" to "Hip-Hop", "hip-hop" to "Hip-Hop", "hiphop" to "Hip-Hop", "rap" to "Hip-Hop", "hip-hop/rap" to "Hip-Hop", "rap/hip hop" to "Hip-Hop",
     "r&b" to "R&B", "rnb" to "R&B", "r'n'b" to "R&B", "r & b" to "R&B", "rhythm and blues" to "R&B", "r&b/soul" to "R&B",
@@ -43,10 +43,7 @@ private val SAME_GENRE = mapOf(
     "singer/songwriter" to "Singer-Songwriter", "singer-songwriter" to "Singer-Songwriter", "singer songwriter" to "Singer-Songwriter",
 )
 
-/**
- * A genre in one readable spelling, or null for the placeholders that tagging tools leave behind. A tag naming several
- * ("Trap; Hip-Hop", "Hip-Hop/Rap") files the song under its first, and spellings of one genre ("rap", "Hip Hop") meet.
- */
+// clean genre, "Hip-Hop/Rap; Trap" ass tags
 internal fun cleanGenre(raw: String?): String? {
     val whole = raw.orEmpty().trim().replace(Regex("\\s+"), " ")
     SAME_GENRE[whole.lowercase()]?.let { return it }
@@ -56,14 +53,14 @@ internal fun cleanGenre(raw: String?): String? {
     return if (genre == genre.lowercase()) genre.split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) } else genre
 }
 
-/** True if one name holds the other as whole words, which allows for extras like "feat. Someone" or "(Remastered)". */
+// whole word match
 internal fun sameName(a: String, b: String): Boolean {
     val x = " ${normalized(a)} "
     val y = " ${normalized(b)} "
     return x.isNotBlank() && y.isNotBlank() && (x in y || y in x)
 }
 
-/** The genres the files themselves name, by song id. A device without the table simply has none to offer. */
+// file genres by id
 internal fun loadGenres(context: Context): Map<Long, String> = runCatching {
     val songGenres = HashMap<Long, String>()
     context.contentResolver.query(Genres.EXTERNAL_CONTENT_URI, arrayOf(Genres._ID, Genres.NAME), null, null, null)?.use { genres ->
@@ -78,18 +75,15 @@ internal fun loadGenres(context: Context): Map<Long, String> = runCatching {
     songGenres
 }.getOrDefault(emptyMap())
 
-/**
- * Arranging the library by genre. Most genres come from the files; once the person agrees, the rest are looked up on
- * Apple's iTunes search, one song at a time, and remembered so each song is only ever asked about once.
- */
+// genre lookup
 object GenreSorter {
     var asked by mutableStateOf(false); private set
     var arranged by mutableStateOf(false); private set
-    /** Songs still to look up, while looking. */
+    // todo
     var remaining by mutableIntStateOf(0); private set
-    /** Goes up as lookups finish, so the library reloads with what was found. */
+    // bump to reload
     var version by mutableIntStateOf(0); private set
-    private val found = ConcurrentHashMap<String, String>() // by file path; empty when nothing matched
+    private val found = ConcurrentHashMap<String, String>() // by path, empty = no match
     private var prefs: SharedPreferences? = null
 
     fun attach(context: Context) {
@@ -127,7 +121,7 @@ object GenreSorter {
                 delay(LOOKUP_PAUSE_MS)
             }
         } catch (_: IOException) {
-            // Offline or told to slow down: the rest wait for the next launch.
+            // offline or throttled, try later
         } finally {
             remaining = 0
             publish()
@@ -138,11 +132,11 @@ object GenreSorter {
         val artist = song.artist.takeUnless { it == UNKNOWN_ARTIST }
         val term = URLEncoder.encode(listOfNotNull(artist, song.title).joinToString(" "), "UTF-8")
         val body = httpGet("https://itunes.apple.com/search?media=music&entity=song&limit=5&term=$term") ?: return ""
-        // A search also returns things that are merely similar, and a wrong genre is worse than none.
+        // strict match, a wrong genre is worse than none
         return runCatching {
             val results = JSONObject(body).getJSONArray("results")
             (0 until results.length()).map(results::getJSONObject).firstOrNull { result ->
-                // With no artist, the title has to name both, like a file called "The Weeknd - Blinding Lights".
+                // no artist = title has both, filename tags are a mess
                 sameName(result.getString("artistName"), artist ?: song.title) && (artist != null || sameName(result.getString("trackName"), song.title))
             }?.let { cleanGenre(it.getString("primaryGenreName")) }
         }.getOrNull().orEmpty()
@@ -154,7 +148,7 @@ object GenreSorter {
     }
 }
 
-/** Asked once, when there's a library to arrange. Saying no can be changed later in Settings or on the Playlists page. */
+// ask once and shut up
 @Composable
 internal fun GenrePrompt() {
     AlertDialog(

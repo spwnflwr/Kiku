@@ -12,32 +12,29 @@ import kotlin.concurrent.thread
 
 enum class Repeat { Off, All, One }
 
-/**
- * Plays songs: FFmpeg decodes, the equalizer and boost shape the sound, and Java's sound output sends it to Windows.
- * The screen calls in from its own thread; one audio thread owns the decoder and the output.
- */
+// player
 object Player {
     var current by mutableStateOf<Song?>(null); private set
     var isPlaying by mutableStateOf(false); private set
     var shuffle by mutableStateOf(false); private set
     var repeat by mutableStateOf(Repeat.Off); private set
     var durationMs by mutableLongStateOf(0L); private set
-    /** Read every frame by the seek bar, so it isn't observable state. */
+    // not state, read every frame
     @Volatile var positionMs = 0L; private set
-    /** Something to tell the person, such as a song that wouldn't play. */
+    // message
     var problem by mutableStateOf<String?>(null)
-    /** The playlist, genre or library the songs were chosen from, for the player to show; null for one song on its own. */
+    // playing from
     var from by mutableStateOf<String?>(null); private set
-    /** Goes up each time something new is played, so a song that's slow to arrive can tell it's no longer wanted. */
+    // generation counter so slow songs know theyre not wanted
     @Volatile var plays = 0; private set
 
     private const val FRAMES = 1024
     private val lock = Object()
     private var queue = emptyList<Song>()
-    private var order = emptyList<Int>() // queue positions in play order
+    private var order = emptyList<Int>() // play order positions
     private var at = 0
 
-    // Requests for the audio thread, guarded by the lock.
+    // requests, under the lock
     private var opening: Song? = null
     private var openAt = 0L
     private var stopping = false
@@ -66,7 +63,7 @@ object Player {
         }
     }
 
-    /** Play order: the list as it is, or shuffled with the chosen song first. */
+    // play order
     internal fun arrange(size: Int, first: Int, shuffled: Boolean): List<Int> =
         if (shuffled) listOf(first) + (0 until size).filter { it != first }.shuffled() else (0 until size).toList()
 
@@ -74,13 +71,13 @@ object Player {
         if (current == null) return
         paused = !paused
         isPlaying = !paused
-        if (paused) line?.stop() // at once, not after what's already buffered
+        if (paused) line?.stop() // right now
         lock.notifyAll()
     }
 
     fun next() = synchronized(lock) { step(1, userAsked = true) }
 
-    /** Back to the start of the song, unless it only just began: then the one before. */
+    // restart or prev
     fun previous() = synchronized(lock) {
         if (positionMs > 3_000 || at == 0 && repeat != Repeat.All) seek(0) else step(-1, userAsked = true)
     }
@@ -104,7 +101,7 @@ object Player {
         repeat = Repeat.entries[(repeat.ordinal + 1) % Repeat.entries.size]
     }
 
-    /** A deleted song leaves the queue; if it was playing, the next one starts. */
+    // deleted song leaves the queue
     fun remove(song: Song) = synchronized(lock) {
         val index = queue.indexOfFirst { it.path == song.path }
         if (index < 0) return
@@ -129,7 +126,7 @@ object Player {
         lock.notifyAll()
     }
 
-    // Callers hold the lock.
+    // hold the lock, dumbass
     private fun open(song: Song, startMs: Long = 0) {
         if (current?.path != song.path) History.played(song)
         current = song
@@ -141,7 +138,7 @@ object Player {
         lock.notifyAll()
     }
 
-    /** Moves along the queue. At the end it wraps with repeat-all, and otherwise stops (or, when asked, starts over paused). */
+    // next, wrap on repeat
     private fun step(direction: Int, userAsked: Boolean) {
         if (order.isEmpty()) return
         if (!userAsked && repeat == Repeat.One) return open(queue[order[at]])
@@ -161,12 +158,12 @@ object Player {
         open(queue[order[at]])
     }
 
-    /** True when the person has asked for something the audio thread hasn't got to yet. */
+    // pending request?
     private fun hasRequest() = synchronized(lock) { opening != null || stopping || seekTo >= 0 }
 
     private fun outputLine(): SourceDataLine? = line ?: runCatching {
         val format = AudioFormat(OUTPUT_RATE.toFloat(), 16, 2, true, false)
-        AudioSystem.getSourceDataLine(format).apply { open(format, OUTPUT_RATE * 4 / 5) } // about 200 ms, so pausing feels instant
+        AudioSystem.getSourceDataLine(format).apply { open(format, OUTPUT_RATE * 4 / 5) } // ~200ms so pause feels instant
     }.onFailure { problem = "Kiku couldn't find a speaker or headphones to play through." }.getOrNull()?.also { line = it }
 
     private fun run() {
@@ -216,7 +213,7 @@ object Player {
                 }.getOrNull()
                 decoder = opened
                 if (opened == null) {
-                    // Not when it was only cut short to make way for something else.
+                    // not when cut short
                     if (!hasRequest()) problem = if (song.online != null) "“${song.title}” couldn't be reached. Try again in a moment." else "“${song.title}” couldn't be played."
                     synchronized(lock) { if (opening == null) step(1, userAsked = false) }
                     continue
@@ -242,14 +239,14 @@ object Player {
             if (!output.isRunning) output.start()
             val frames = playing.read(samples)
             if (frames == 0) {
-                if (hasRequest()) continue // a song still arriving stopped waiting for more to make way for this; it hasn't ended
-                output.drain() // shortcut: songs end with a short gap; read the next one ahead if gapless albums matter
+                if (hasRequest()) continue // not actually ended, just interrupted
+                output.drain() // shortcut: tiny gap between songs, read ahead if gapless matters
                 playing.close()
                 decoder = null
                 synchronized(lock) { if (opening == null && seekTo < 0) step(1, userAsked = false) }
                 continue
             }
-            // What's written now is heard once everything already queued for the speakers has played.
+            // heard after whats queued
             val queuedNanos = (output.bufferSize - output.available()) / 4 * 1_000_000_000L / OUTPUT_RATE
             Eq.process(samples, frames) { Spectrum.feed(samples, frames, System.nanoTime() + queuedNanos) }
             for (i in 0 until frames * 2) {
@@ -257,7 +254,7 @@ object Player {
                 pcm[i * 2] = v.toByte()
                 pcm[i * 2 + 1] = (v shr 8).toByte()
             }
-            output.write(pcm, 0, frames * 4) // blocks while the buffer is full, which paces this loop
+            output.write(pcm, 0, frames * 4) // blocks when full, paces the loop for free
             positionMs = baseMs + (output.longFramePosition - baseFrame) * 1000 / OUTPUT_RATE
         }
     }

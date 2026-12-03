@@ -2,6 +2,36 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.12 (3 December 2026)
+
+**Windows** (with everything from the 1.8.8 to 1.8.11 test builds, which were never released)
+
+- The installer's progress page is redrawn. The steps are on the left: Unpacking, with how many MB are out, how fast and how long is left; Checking, against the SHA-256 the installer was built with; then Installing, or Updating. On the right is a light card where Kiku's logo builds itself as it goes, half built at 50% and whole at 100%, over waves that rise with it, with the percent in large and the versions it goes from and to. "Hide, keep updating", or the × on the card, tucks it away while it carries on, and it comes back when it's done. It still can't be stopped half way.
+- The Downloads panel in Online has the same look: your songs as steps, each with how much is in, its speed and the time left, and the light card with the logo building as they come in. The grey line beside the list is gone.
+- Home opens with a big card for the song you played last, its cover blurred behind it, one click from playing, or from pausing if it's the song on. Genres are tiles in their covers' colours, with a cover tilted in the corner. Liked songs has a picture of its own: a white heart on blue. No song shows up twice across the shelves, and the tiles fill whole rows.
+- The Playlists page uses the same plain covers as Home, the same size as the artists' circles below them, instead of boxed cards.
+- Music videos: give a song a video of 10 seconds or more, from the player or the song's menu, and it plays behind the full player, as on Spotify, shaded so the lyrics and buttons stay readable. The player's chips switch between the album and the Visual view, and the video can stay on behind either.
+- A song with no cover shows Kiku's logo on a blue night sky, with stars flying to the beat behind the one playing, and plays in blue.
+- The taskbar player ends in the song's cover, or the logo when there's none. It and the tray panel are drawn without the graphics card, so on-screen overlays such as RivaTuner's FPS counter no longer land on them, and the taskbar player is raised back above the taskbar the moment you switch apps.
+- Settings opens as a panel under the music bar instead of a window of its own, so play and pause still work while it's open. The taskbar player's preview in it can be dragged, and invites you to try it.
+- Opening Kiku from the tray or the taskbar, and About, animate in. Renaming yourself has a back button that keeps the old name.
+- Every file picker is Windows' own modern one, and remembers the last folder you used for videos and for pictures.
+- The blur behind the player is smooth, where a busy cover could make it blocky.
+- With nothing playing, buttons are white fading into a light grey, where a darker grey looked dirty.
+
+**Android**
+
+- Home opens with a big card for the song you played last, its cover blurred behind it, with Play, or Pause if it's the song on. Jump back in no longer repeats it. Genres are tiles in their covers' colours with a cover tilted in the corner, and Liked songs is a white heart on blue.
+- The Playlists tab's playlists are plain covers, like Home's, instead of boxed glass.
+- The Downloads sheet is redrawn like the Windows installer: a light card where Kiku's logo builds as your songs come in, with the percent and the speed, and each song as a step with how much is in, its speed and the time left.
+- Fixed long song names looking broken in the mini player and the player. They scrolled with letters cut in half at the edges; now only a name too long to fit slides, fading softly in and out at its ends.
+- With nothing playing, buttons are white fading into a light grey, as on Windows.
+
+**iPhone**
+
+- The first iPhone build since 1.7.6, with the iPhone changes from 1.8.0 and 1.8.1 below.
+- Home's card for the song you played last, genre tiles in their covers' colours, Liked songs as a white heart on blue, plain playlist covers, and the Downloads sheet with the logo that builds as your songs come in, as on Android.
+
 ## 1.8.7 (20 November 2026)
 
 **Windows**

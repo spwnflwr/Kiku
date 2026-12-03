@@ -7,7 +7,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -18,9 +17,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
@@ -73,7 +69,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -117,20 +112,17 @@ import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
-private val Amber = Color(0xFFFFB74D)
+internal val Amber = Color(0xFFFFB74D)
 private val Sky = Color(0xFF4FC3F7)
 
-// ---------- Screen ----------
+// screen
 
 private enum class ResultTab { Songs, Albums, Lossless }
 
-/** Online's three shelves: songs that stream for free, live radio, and music people share for downloading. */
+// online shelves
 private enum class Shelf(val label: String) { Stream("Stream"), Radio("Radio"), Shared("Shared") }
 
-/**
- * Music from the internet: free songs and radio that play straight away, and other people's shared music to pull into
- * the library. Just music: no chats, rooms or lists of people.
- */
+// online page
 @Composable
 fun FindMusicScreen(
     userName: String,
@@ -154,7 +146,7 @@ fun FindMusicScreen(
     val resultsList = rememberLazyListState()
     BackHandler(openAlbumKey != null) { openAlbumKey = null }
     LaunchedEffect(Unit) { FreeMusic.showPopular() }
-    // Signing in as the page opens, instead of when the first search is sent, takes that wait out of searching.
+    // sign in early so search doesnt sit there like an idiot
     LaunchedEffect(Soulseek.account) { if (Soulseek.account != null) Soulseek.warmUp() }
     fun searchEverywhere(text: String) {
         FreeMusic.search(text)
@@ -165,7 +157,7 @@ fun FindMusicScreen(
             query = request
             tab = ResultTab.Songs
             openAlbumKey = null
-            // A song someone already knows by name is most likely among what people share.
+            // shared first
             shelf = if (Soulseek.account != null) Shelf.Shared else Shelf.Stream
             searchEverywhere(request)
             onRequestHandled()
@@ -234,7 +226,7 @@ fun FindMusicScreen(
     if (showDownloads) DownloadsSheet { showDownloads = false }
 }
 
-/** People's shared music: songs, albums and lossless copies, each one to download. */
+// p2p results
 private fun LazyListScope.sharedShelf(
     songs: List<SongGroup>,
     losslessSongs: List<SongGroup>,
@@ -271,9 +263,9 @@ private fun LazyListScope.sharedShelf(
     }
 }
 
-// ---------- Free songs and radio ----------
+// free songs + radio
 
-/** Apple's segmented control: the choices in one glass capsule, with a pill that glides to the chosen one. */
+// segmented control, stolen from apple lol
 @Composable
 private fun Shelves(selected: Shelf, onSelect: (Shelf) -> Unit) {
     BoxWithConstraints(
@@ -305,7 +297,7 @@ private fun Shelves(selected: Shelf, onSelect: (Shelf) -> Unit) {
     }
 }
 
-/** Free songs or live stations: what's popular until there's a search, then what matches it. */
+// free list
 private fun LazyListScope.freeShelf(radio: Boolean, currentId: Long?, play: (List<Song>, Int) -> Unit) {
     val tracks = if (radio) FreeMusic.stations else FreeMusic.songs
     val finding = if (radio) FreeMusic.findingStations else FreeMusic.findingSongs
@@ -318,7 +310,7 @@ private fun LazyListScope.freeShelf(radio: Boolean, currentId: Long?, play: (Lis
                 FreeMusic.countPlay(track)
                 play(FreeMusic.asSongs(listOf(track)), 0)
             } else {
-                // A song plays on into the ones listed after it, like an album would.
+                // plays on like an album
                 play(FreeMusic.asSongs(tracks), index)
             }
         }
@@ -353,7 +345,7 @@ private fun FreeHeader(radio: Boolean, tracks: List<FreeTrack>, finding: Boolean
     }
 }
 
-/** One free song or station. Tapping anywhere on it plays it. */
+// free song row
 @Composable
 private fun FreeCard(track: FreeTrack, playing: Boolean, modifier: Modifier, onPlay: () -> Unit) {
     Row(
@@ -396,7 +388,7 @@ private fun FreeCard(track: FreeTrack, playing: Boolean, modifier: Modifier, onP
 private val webPictures = LruCache<String, ImageBitmap>(80)
 private val pictureLoads = Semaphore(4)
 
-/** A free song's cover or a station's logo, fetched from its catalog, or a tile in a colour of its own without one. */
+// cover or colour tile
 @Composable
 private fun WebCover(url: String?, seed: String, icon: ImageVector, modifier: Modifier) {
     val picture by produceState(url?.let { webPictures.get(it) }, url) {
@@ -411,7 +403,7 @@ private fun WebCover(url: String?, seed: String, icon: ImageVector, modifier: Mo
     }
 }
 
-/** Decodes a picture no bigger than needed for [sizePx], since logos and covers can be far larger than they're shown. */
+// decode small, logos can be huge for no fucking reason
 private fun decodeSmall(bytes: ByteArray, sizePx: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -420,7 +412,7 @@ private fun decodeSmall(bytes: ByteArray, sizePx: Int): ImageBitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
 }
 
-/** A result card's shape while people are still answering. */
+// loading card
 @Composable
 private fun SkeletonCard() {
     Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -435,82 +427,13 @@ private fun SkeletonCard() {
     }
 }
 
-/** Every song downloading or downloaded since Kiku opened, newest first, with what each one is waiting for. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DownloadsSheet(onClose: () -> Unit) {
-    val downloads = Soulseek.downloads
-    val going = downloads.count { it.active }
-    val done = downloads.count { it.stage == Stage.Done }
-    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = SheetBg, contentColor = Color.White) {
-        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
-            Text("Downloads", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(
-                listOfNotNull("$going on the way".takeIf { going > 0 }, "${songCount(done)} in your library".takeIf { done > 0 }).joinToString("  ·  ").ifEmpty { "Nothing yet" },
-                fontSize = 13.sp, color = Subtle,
-            )
-        }
-        if (downloads.isEmpty()) {
-            EmptyState("Songs you download show up here, with how far along each one is.", Icons.Rounded.Download)
-            Spacer(Modifier.navigationBarsPadding().height(16.dp))
-        } else {
-            LazyColumn(Modifier.fillMaxHeight(0.85f).navigationBarsPadding()) {
-                items(downloads.toList(), contentType = { "download" }) { DownloadRow(it) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DownloadRow(download: Download) {
-    val result = download.result
-    val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
-    val status = when (download.stage) {
-        Stage.Connecting -> download.note ?: "Asking ${result.uploader}…"
-        Stage.Queued -> download.note?.let { "$it at ${result.uploader}" } ?: "Waiting for ${result.uploader} to send it"
-        Stage.Downloading -> "%.1f of %.1f MB  ·  %d%%".format(download.received / 1_048_576f, download.total / 1_048_576f, (fraction * 100).toInt())
-        Stage.Done -> "In your library"
-        Stage.Failed -> download.note ?: "Couldn't download this one. Tap to try again."
-    }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp)).padding(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Cover("${result.artist} ${result.title}", "song", result.title, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(result.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${result.artist.ifEmpty { "Unknown artist" }}  ·  ${result.format}", fontSize = 12.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    status, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = when (download.stage) {
-                        Stage.Done -> Accent
-                        Stage.Failed -> Amber
-                        else -> Color.White.copy(alpha = 0.75f)
-                    },
-                )
-            }
-            DownloadControl(result)
-        }
-        if (download.stage == Stage.Downloading) {
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(4.dp).clip(CircleShape),
-                color = Accent, trackColor = Color.White.copy(alpha = 0.1f), drawStopIndicator = {},
-            )
-        }
-    }
-}
-
-/** A starting point for the name: letters from the person's own name and a few digits. They still choose it. */
+// name suggestion
 private fun suggestedName(userName: String): String {
     val letters = userName.lowercase().filter { it in 'a'..'z' }.take(12).ifEmpty { "listener" }
     return letters + Random.nextInt(100, 10_000)
 }
 
-/**
- * Most people have no account here, so this is one step: choose a name. Kiku makes a strong password itself and keeps
- * it encrypted, which also means nobody can reuse a real password on a network that sends passwords unencrypted.
- */
+// sign up: just a name, we make the password bc nobody wants to
 @Composable
 private fun SignInCard(userName: String) {
     var haveAccount by rememberSaveable { mutableStateOf(false) }
@@ -563,7 +486,7 @@ private fun SignInCard(userName: String) {
     }
 }
 
-// ---------- Results header ----------
+// results header
 
 @Composable
 private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, tab: ResultTab, order: ResultOrder, onOrder: (ResultOrder) -> Unit, onTab: (ResultTab) -> Unit) {
@@ -589,7 +512,7 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
         if (songCount > 0) {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Scrolls on a narrow screen, so no chip gets squeezed until its number breaks.
+                // scrolls when narrow so the chips dont get crushed
                 Row(Modifier.weight(1f).nestedScroll(KeepSwipe).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassChip("Songs", tab == ResultTab.Songs, songCount) { onTab(ResultTab.Songs) }
                     if (albumCount > 0) GlassChip("Albums", tab == ResultTab.Albums, albumCount) { onTab(ResultTab.Albums) }
@@ -605,14 +528,14 @@ private fun SearchHeader(songCount: Int, albumCount: Int, losslessCount: Int, ta
     }
 }
 
-// ---------- Songs ----------
+// songs
 
-/** One song. The button grabs the best copy right away; opening the card shows everyone who has it. */
+// song card
 @Composable
 private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
     var open by rememberSaveable(song.key) { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(250), label = "expand")
-    // The button follows whichever copy is downloading, even after moving on to someone else's.
+    // follows the active download even when it switches people
     val mine = Soulseek.downloads.filter { it.result.songKey == song.key }
     val source = (mine.firstOrNull { it.active } ?: mine.firstOrNull())?.result ?: song.best
     Column(modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp))) {
@@ -635,7 +558,7 @@ private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
             ListenControl(source)
             DownloadControl(source)
         }
-        if (!open) DownloadNote(source) // when open, the source's own row shows it
+        if (!open) DownloadNote(source) // shown in the row
         AnimatedVisibility(open) {
             Column(Modifier.padding(bottom = 6.dp)) {
                 song.sources.take(25).forEach { SourceRow(it) }
@@ -644,7 +567,7 @@ private fun SongCard(song: SongGroup, modifier: Modifier = Modifier) {
     }
 }
 
-/** Who is sharing a copy, and how good and how quick that copy is. */
+// source row
 @Composable
 private fun SourceRow(result: SearchResult) {
     val color = uploaderColor(result.user)
@@ -684,7 +607,7 @@ private fun fileFacts(result: SearchResult) = buildString {
 
 private fun uploaderColor(user: String) = Color.hsv(user.hashCode().mod(360).toFloat(), 0.55f, 0.9f)
 
-/** A row of five bars, growing like a signal-strength icon. */
+// signal bars like ur phone
 @Composable
 private fun Meter(label: String, level: Int, color: Color) {
     Row(
@@ -709,7 +632,7 @@ private fun Meter(label: String, level: Int, color: Color) {
     }
 }
 
-// ---------- Albums ----------
+// albums
 
 @Composable
 private fun AlbumCard(album: AlbumGroup, modifier: Modifier, onOpen: () -> Unit) {
@@ -776,9 +699,9 @@ private fun TrackRow(result: SearchResult) {
     }
 }
 
-// ---------- Listening and downloading ----------
+// listen + download
 
-/** Plays the song as it comes in, without saving it. While it gets ready a spinner shows; tap that to give up. */
+// listen button
 @Composable
 private fun ListenControl(result: SearchResult) {
     val listening = Soulseek.listening?.takeIf { result.key in it.tried }
@@ -828,7 +751,7 @@ private fun DownloadControl(result: SearchResult) {
             }
             Stage.Connecting, Stage.Queued -> KikuLoader(Modifier.size(32.dp).semantics { contentDescription = "Waiting. Tap to cancel." }, color = Amber)
             Stage.Downloading -> {
-                val fraction = if (download.total > 0) download.received.toFloat() / download.total else 0f
+                val fraction = download.fraction
                 CircularProgressIndicator(
                     progress = { fraction },
                     modifier = Modifier.size(38.dp).semantics { contentDescription = "Downloading. Tap to cancel." },
@@ -854,13 +777,13 @@ private fun DownloadNote(result: SearchResult) {
     )
 }
 
-// ---------- Cover art ----------
+// covers
 
-// Search results are only files, so covers are looked up by name on iTunes' free search API.
+// itunes covers, free lol
 private val covers = LruCache<String, ImageBitmap>(120)
 private val noCover = ConcurrentHashMap.newKeySet<String>()
-private val coverLookups = Semaphore(3) // it allows about 20 lookups a minute: only what's on screen, a few at a time
-// The same song can be on screen twice at once (a result and its download): both wait for the one lookup.
+private val coverLookups = Semaphore(3) // 20/min limit or apple gets pissy
+// share the lookup
 private val lookingUp = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
 private val lookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -887,10 +810,10 @@ private suspend fun fetchCover(term: String, entity: String, key: String): Image
                 URL(art).openStream().use { BitmapFactory.decodeStream(it) }!!.asImageBitmap()
             }.getOrNull()
         }
-    }.also { if (it != null) covers.put(key, it) else noCover.add(key) } // a miss isn't retried: it would only burn the rate limit
+    }.also { if (it != null) covers.put(key, it) else noCover.add(key) } // no retries, it just burns the rate limit
 }
 
-/** The album's cover, or a tile in a colour of its own while there isn't one. */
+// album cover
 @Composable
 private fun Cover(term: String, entity: String, seed: String, modifier: Modifier) {
     val cover by produceState(covers.get("$entity:$term"), term) { value = loadCover(term, entity) }

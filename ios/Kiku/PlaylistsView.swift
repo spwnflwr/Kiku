@@ -51,7 +51,7 @@ struct PlaylistsView: View {
                 .overlay(alignment: .bottomTrailing) {
                     BackToTop(visible: !atTop) { withAnimation { proxy.scrollTo(listTop, anchor: .top) } }
                 }
-                // The tab tapped again: first back out of an open playlist, then up to the top, as Apple's own apps do.
+                // retap: back then top
                 .onChange(of: AppUI.shared.toTop) { _, _ in
                     guard visible else { return }
                     if path.isEmpty { withAnimation { proxy.scrollTo(listTop, anchor: .top) } } else { path.removeAll() }
@@ -75,7 +75,7 @@ struct PlaylistsView: View {
                 }
             }
         }
-        // One picked on Home. This runs again when the page comes back on screen, so it waits for that if need be.
+        // from home
         .task(id: AppUI.shared.openCollection) {
             guard let picked = AppUI.shared.openCollection else { return }
             let id = String(picked.dropFirst(2))
@@ -85,7 +85,7 @@ struct PlaylistsView: View {
     }
 }
 
-/// A row in the overview that does something, rather than opening songs.
+// action row
 private struct ActionRow: View {
     let icon: String
     let label: String
@@ -125,24 +125,25 @@ private struct CardItem: Identifiable {
     var id: Route { route }
 }
 
-/// Playlists and genres as covers, two to a row, like an album shelf.
+// cover grid
 private struct CardRows: View {
     let items: [CardItem]
     let open: (Route) -> Void
 
     var body: some View {
         ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { start in
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 16) {
                 ForEach(items[start..<min(start + 2, items.count)]) { item in
                     CollectionCard(name: item.name, songs: item.songs, playlist: item.playlist) { open(item.route) }
                 }
                 if start + 1 == items.count { Color.clear.frame(maxWidth: .infinity) }
             }
-            .plainRow(top: 5, bottom: 5)
+            .plainRow(top: 9, bottom: 9, horizontal: 20)
         }
     }
 }
 
+// playlist tile, bare like home's. tap = open, the button = play
 private struct CollectionCard: View {
     let name: String
     let songs: [Song]
@@ -154,30 +155,29 @@ private struct CollectionCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 PlaylistCover(songs: songs, playlist: playlist)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding(.bottom, 8)
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+                    .padding(.bottom, 10)
                 Text(name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                Text(songCount(songs.count)).font(.system(size: 13)).foregroundStyle(Color.kikuSubtle)
+                Text(songCount(songs.count)).font(.system(size: 13)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
             }
-            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlass(cornerRadius: 22)
             .contentShape(Rectangle())
         }
         .buttonStyle(BounceStyle())
         .accessibilityLabel("\(name), \(songCount(songs.count))")
         .overlay {
-            // Over the cover's corner, outside the card's own button, so a tap plays rather than opens.
+            // play button on top
             if !songs.isEmpty {
                 GeometryReader { geometry in
-                    let side = geometry.size.width - 20
-                    CardPlayButton(name: name, songs: songs).position(x: 10 + side - 29, y: 10 + side - 29)
+                    let side = geometry.size.width
+                    CardPlayButton(name: name, songs: songs).position(x: side - 29, y: side - 29)
                 }
             }
         }
     }
 }
 
-/// Plays a playlist or genre straight from its card, from the top as its page sorts it, without opening it.
+// play from card
 private struct CardPlayButton: View {
     let name: String
     let songs: [Song]
@@ -199,7 +199,7 @@ private struct CardPlayButton: View {
     }
 }
 
-/// A square cover: the picture chosen for the playlist, or four songs' art as a mosaic once there are enough, otherwise the first song's.
+// playlist cover
 struct PlaylistCover: View {
     let songs: [Song]
     var playlist: Playlist?
@@ -210,6 +210,8 @@ struct PlaylistCover: View {
             .overlay {
                 if let name = playlist?.cover, !name.isEmpty {
                     PlaylistPicture(name: name)
+                } else if playlist?.id == likedID {
+                    LikedCover()
                 } else if songs.count >= 4 {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) { tile(0); tile(1) }
@@ -227,7 +229,23 @@ struct PlaylistCover: View {
     }
 }
 
-/// The picture chosen for a playlist.
+let likedBlue = [Color(hex: 0x7CC4FF), Color(hex: 0x2F4BD8), Color(hex: 0x16206E)]
+
+// liked = blue + heart, not some random album
+private struct LikedCover: View {
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                LinearGradient(colors: likedBlue, startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "heart.fill")
+                    .font(.system(size: geometry.size.width * 0.36))
+                    .foregroundStyle(.white)
+            }
+        }
+    }
+}
+
+// playlist pic
 private struct PlaylistPicture: View {
     let name: String
     @State private var art: Art?
@@ -249,7 +267,7 @@ private struct PlaylistPicture: View {
     }
 }
 
-/// The top of an open playlist or genre: a big cover, tinted by its picture or first song, its description, and how long it all lasts.
+// collection header
 private struct CollectionHeader: View {
     let title: String
     let songs: [Song]
@@ -285,10 +303,14 @@ private struct CollectionHeader: View {
         .padding(.top, 8)
         .background {
             LinearGradient(colors: [tint.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
-                .padding(.top, -300) // the wash reaches up under the navigation bar
+                .padding(.top, -300) // wash under nav bar
                 .padding(.horizontal, -20)
         }
         .task(id: "\(playlist?.cover ?? "")|\(songs.first?.id ?? "")") {
+            if playlist?.id == likedID, (playlist?.cover ?? "").isEmpty {
+                withAnimation(.easeInOut(duration: 0.6)) { tint = likedBlue[1] }
+                return
+            }
             var art: Art?
             if let name = playlist?.cover, let url = Covers.url(name) { art = await ArtStore.shared.loadPicture(url, size: 160) }
             if art == nil, let first = songs.first { art = await ArtStore.shared.load(first, size: 160) }
@@ -313,7 +335,7 @@ private struct GenrePage: View {
     }
 }
 
-/// An open playlist: its cover, description and length, adding songs, sharing, editing and deleting. Liked songs can only be added to and shared.
+// playlist page
 private struct PlaylistPage: View {
     let playlistID: String
     @Environment(\.dismiss) private var dismiss
@@ -370,8 +392,7 @@ private struct PlaylistPage: View {
     }
 }
 
-/// A playlist's name, picture and description, for a new playlist or one being edited. A chosen picture is copied in
-/// straight away so it can be shown, and deleted again if it ends up unused.
+// playlist editor
 struct PlaylistDetailsSheet: View {
     let start: Playlist?
     let songs: [Song]
@@ -394,7 +415,7 @@ struct PlaylistDetailsSheet: View {
     }
 
     private func useCover(_ next: String) {
-        if cover != (start?.cover ?? "") { Covers.delete(cover) } // one chosen in this sheet, now replaced
+        if cover != (start?.cover ?? "") { Covers.delete(cover) } // replaced pick
         cover = next
     }
 
@@ -448,7 +469,7 @@ struct PlaylistDetailsSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(start == nil ? "Create" : "Save") {
-                        if let start, start.cover != cover { Covers.delete(start.cover) } // the picture it had before
+                        if let start, start.cover != cover { Covers.delete(start.cover) } // old pic
                         onDone(name.trimmed, description.trimmed, cover)
                         dismiss()
                     }
@@ -469,7 +490,7 @@ struct PlaylistDetailsSheet: View {
                 pick = nil
             }
         }
-        .interactiveDismissDisabled() // Cancel and Create are the ways out, so a chosen picture never gets left behind
+        .interactiveDismissDisabled() // cancel/create only, no leftover pics
         .presentationDetents([.large])
         .glassSheet()
     }

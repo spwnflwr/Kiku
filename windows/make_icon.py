@@ -1,7 +1,7 @@
 """Draws Kiku's mark as the Windows icon: src/main/resources/kiku.png and kiku.ico. Run from this folder with python -I."""
 import struct, zlib
 
-# The mark's bars on the 1024 grid of docs/logo.svg, as in Logo.kt: centre lines, 52 wide.
+# logo bars
 BARS = [(512, 202, 512, 822), (392, 307, 392, 468), (392, 556, 392, 717), (632, 307, 632, 468), (632, 556, 632, 717),
         (316, 512, 468, 512), (556, 512, 708, 512), (272, 387, 272, 637), (752, 387, 752, 637)]
 HALF = 26
@@ -23,7 +23,7 @@ def inside_square(x, y, radius=180):
 def render(size, samples=4):
     rows = bytearray()
     scale = 1024 / size
-    # The mark sits a little smaller than the tile, centred.
+    # padding
     shrink = 0.92
     shift = 512 * (1 - shrink)
     for py in range(size):
@@ -54,7 +54,7 @@ def png(w, h, raw):
 
 images = {size: render(size) for size in (256, 64, 48, 32, 16)}
 open("src/main/resources/kiku.png", "wb").write(images[256])
-# An .ico can hold PNGs directly; 256 is written as 0 in its one-byte size fields.
+# 256 is written as 0, ico format is weird af
 header = struct.pack("<HHH", 0, 1, len(images))
 offset = 6 + 16 * len(images)
 entries, blobs = b"", b""

@@ -7,7 +7,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import org.jetbrains.skia.FilterTileMode
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageFilter
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.Surface
 import com.sun.nio.file.ExtendedWatchEventModifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,7 +51,7 @@ import kotlin.math.abs
 
 const val UNKNOWN_ARTIST = "Unknown artist"
 
-/** A song on this PC. Its full path is its identity. */
+// song. path = id
 data class Song(
     val path: String,
     val title: String,
@@ -51,25 +59,22 @@ data class Song(
     val album: String,
     val durationMs: Long,
     val genre: String,
-    /** When the file arrived on the PC, in seconds since 1970. */
+    // added time
     val dateAdded: Long,
-    /** Set while the song is still coming in from Online, to be heard before (or without) downloading it. */
+    // still downloading
     val arriving: Download? = null,
-    /** Set for a song or station playing from the internet, whose [path] is then its https address. */
+    // internet song
     val online: FreeTrack? = null,
 ) {
     val id get() = path
     val lossless get() = online == null && path.substringAfterLast('.').lowercase() in setOf("flac", "wav", "aiff", "aif")
-    /** Neither in the library nor going to be: heard from Online only, so there's nothing to like or file away. */
+    // online only, nothing to like
     val passing get() = arriving != null || online != null
 }
 
 private val windows1252: Charset = Charset.forName("windows-1252")
 
-/**
- * Some taggers save UTF-8 text but label it Latin-1, so "Can’t" arrives as "Canâ€™t". If the text turns back into
- * valid UTF-8 bytes, that's what it was meant to be; real accented names like "Beyoncé" don't, and stay as they are.
- */
+// fix mojibake (Canâ€™t → Can’t), shitty taggers
 fun fixMojibake(text: String): String {
     if (text.all { it.code < 0x80 }) return text
     val encoder = windows1252.newEncoder()
@@ -80,7 +85,7 @@ fun fixMojibake(text: String): String {
     }.getOrDefault(text)
 }
 
-/** Untagged files often carry the names in their file name, like "03 - The Weeknd - Blinding Lights". */
+// guess names from the filename bc nobody tags their shit
 fun nameFromFile(stem: String): Pair<String?, String> {
     val clean = stem.replace(Regex("""^\d{1,3}[ ._-]+"""), "").trim()
     if (" - " in clean) {
@@ -91,7 +96,7 @@ fun nameFromFile(stem: String): Pair<String?, String> {
     return null to clean.ifEmpty { stem }
 }
 
-/** The songs in the person's music folders. Tags are read once and remembered, so later starts are quick. */
+// the library
 object MusicLibrary {
     var songs by mutableStateOf<List<Song>?>(null); private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -100,7 +105,7 @@ object MusicLibrary {
 
     fun folders(): List<File> {
         val chosen = listOf(Folders.music) + Store.folders.map(::File)
-        // Downloads join the library too, wherever they're saved, unless that's inside one of its folders already.
+        // downloads too
         val downloads = Folders.downloads
         val inside = chosen.any { folder -> (downloads.absolutePath + File.separator).lowercase().startsWith(folder.absolutePath.lowercase() + File.separator) }
         return (if (inside) chosen else chosen + downloads).distinctBy { it.absolutePath.lowercase() }
@@ -112,7 +117,7 @@ object MusicLibrary {
         watch(folders())
         scope.launch {
             scanning.withLock { scan() }
-            // Then the genres the files don't name, if the person agreed: a few seconds a song, so not under the lock.
+            // genre lookup outside the lock, its slow as hell
             if (lookingUp.tryLock()) try {
                 GenreFinder.fillIn(songs.orEmpty()) { known ->
                     songs = songs?.map { song -> if (song.genre.isEmpty()) known[song.path]?.let { song.copy(genre = it) } ?: song else song }
@@ -125,10 +130,10 @@ object MusicLibrary {
 
     private var watched = emptyList<File>()
     private var watcher: Job? = null
-    /** What changes beside music without being music: Windows' own notes, lyrics, pictures and unfinished downloads. */
+    // not music, ignore that crap
     private val notMusic = setOf("ini", "db", "txt", "lrc", "jpg", "jpeg", "png", "json", "part", "tmp", "crdownload")
 
-    /** Songs added or deleted outside Kiku, in Explorer say, come and go by themselves a moment later. */
+    // watch folders, explorer changes show up by themselves
     private fun watch(folders: List<File>) {
         synchronized(this) {
             if (folders == watched) return
@@ -136,14 +141,14 @@ object MusicLibrary {
             watcher?.cancel()
             watcher = scope.launch {
                 FileSystems.getDefault().newWatchService().use { service ->
-                    // Each folder's whole tree, which Windows can watch in one go.
+                    // watch whole tree
                     for (folder in folders) runCatching { folder.toPath().register(service, arrayOf(ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY), ExtendedWatchEventModifier.FILE_TREE) }
                     while (isActive) {
                         val key = runInterruptible { service.take() }
                         val changed = key.pollEvents().any { (it.context() as? Path)?.fileName?.toString()?.substringAfterLast('.', "")?.lowercase() !in notMusic }
                         key.reset()
                         if (!changed) continue
-                        delay(1_500) // a copy of many songs settles first, then one look at them all
+                        delay(1_500) // let big copies settle first
                         var more = service.poll()
                         while (more != null) {
                             more.pollEvents()
@@ -207,10 +212,10 @@ object MusicLibrary {
             val known = cache[file.absolutePath]
             if (known != null && known.size == file.length() && known.modified == file.lastModified()) found += song(file, known) else fresh += file
         }
-        if (fresh.isNotEmpty() || songs == null) songs = found.toList() // what's already known shows straight away
+        if (fresh.isNotEmpty() || songs == null) songs = found.toList() // show known stuff right away
         var lastShown = System.nanoTime()
         for (file in fresh) {
-            val tags = readTags(file)?.takeIf { it.durationMs > 0 } ?: continue // not playable: leave it out
+            val tags = readTags(file)?.takeIf { it.durationMs > 0 } ?: continue // cant play it, skip
             val created = runCatching { Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).creationTime().toMillis() / 1000 }
                 .getOrElse { file.lastModified() / 1000 }
             val entry = Entry(file.length(), file.lastModified(), created, tags)
@@ -224,19 +229,16 @@ object MusicLibrary {
         val paths = files.mapTo(HashSet()) { it.absolutePath }
         val forgot = cache.keys.retainAll(paths)
         if (fresh.isNotEmpty() || forgot) writeCache(cache)
-        if (found != songs) songs = found.toList() // a look that found nothing new leaves the screens alone
+        if (found != songs) songs = found.toList() // nothing new
     }
 
-    /**
-     * Moves a song to the Recycle Bin, so a mistake can still be undone from there, then tells [done] whether it went.
-     * The song playing is let go of first: its file stays open even while paused, and Windows won't move an open file.
-     */
+    // recycle bin delete so oops is fixable. let go of the playing song first or windows bitches
     fun delete(song: Song, done: (Boolean) -> Unit) {
         val holding = Player.current?.path == song.path
         if (holding) Player.remove(song)
         scope.launch {
             val file = File(song.path)
-            var tries = if (holding) 20 else 1 // the audio thread lets go of it within moments
+            var tries = if (holding) 20 else 1 // audio thread lets go in a sec
             var gone = false
             while (!gone && tries-- > 0) {
                 gone = runCatching { Desktop.getDesktop().moveToTrash(file) }.getOrDefault(false) || !file.exists()
@@ -245,6 +247,7 @@ object MusicLibrary {
             if (gone) {
                 Player.remove(song)
                 UserLibrary.forget(song)
+                MusicVideos.forget(song.path)
                 ArtStore.forget(song)
                 songs = songs?.filterNot { it.path == song.path }
             }
@@ -253,14 +256,14 @@ object MusicLibrary {
     }
 }
 
-// ---------- Cover art ----------
+// cover art
 
-/** [palette] is a few of the cover's own colours, for the visualizers. */
+// cover colours
 class Art(val image: ImageBitmap, val ambient: ImageBitmap, val color: Color, val palette: List<Color> = listOf(color))
 
-val DefaultArtColor = Color(0xFF4A4A52) // a grey: with nothing to go on, Kiku is black, white and grey
+val DefaultArtColor = Color(0xFF2E4A8C) // no cover = the stars' blue
 
-/** Covers embedded in the files, or a cover image beside them, plus a colour from each for tinting the screens. */
+// covers + tint colour
 object ArtStore {
     private val cache = object : LinkedHashMap<String, Art?>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Art?>) = size > 400
@@ -271,13 +274,13 @@ object ArtStore {
 
     fun forget(song: Song) = synchronized(cache) { cache.keys.removeAll { it.startsWith(song.path + "@") } }
 
-    /** A song from the internet has its catalog's picture instead of a file to look in. */
+    // internet cover
     suspend fun load(path: String, size: Int): Art? = remembered(path, size) {
         val online = FreeMusic.songOf(path)?.online
         if (online != null) online.artUrl?.let(::downloadPicture) else picture(File(path))
     }
 
-    /** A picture file of its own, such as the one chosen for a playlist. */
+    // custom pic
     suspend fun loadPicture(file: File, size: Int): Art? = remembered(file.path, size) { runCatching { file.readBytes() }.getOrNull() }
 
     private suspend fun remembered(path: String, size: Int, bytes: () -> ByteArray?): Art? {
@@ -298,13 +301,24 @@ object ArtStore {
         val image = scaled(source, size)
         val tiny = scaled(image, 16)
         val color = vibrantColor(tiny)
-        return Art(image.toComposeImageBitmap(), tiny.toComposeImageBitmap(), color, paletteOf(tiny, color))
+        val bitmap = image.toComposeImageBitmap()
+        return Art(bitmap, ambientOf(bitmap), color, paletteOf(tiny, color))
     }
 
-    /**
-     * Reads only every few pixels of a big picture, keeping at least [pixels] across, so a 3000-pixel cover shown at 44
-     * isn't decoded whole first. The halving in [scaled] then smooths it.
-     */
+    // real gaussian at 96px. the old 16px thumb blown up to window size looked pixelated as hell
+    private fun ambientOf(cover: ImageBitmap): ImageBitmap = Surface.makeRasterN32Premul(AMBIENT, AMBIENT).use { surface ->
+        val side = minOf(cover.width, cover.height).toFloat()
+        val crop = Rect.makeXYWH((cover.width - side) / 2, (cover.height - side) / 2, side, side)
+        Paint().use { blur ->
+            blur.imageFilter = ImageFilter.makeBlur(AMBIENT / 10f, AMBIENT / 10f, FilterTileMode.CLAMP)
+            Image.makeFromBitmap(cover.asSkiaBitmap()).use { surface.canvas.drawImageRect(it, crop, Rect.makeWH(AMBIENT.toFloat(), AMBIENT.toFloat()), SamplingMode.LINEAR, blur, true) }
+        }
+        surface.makeImageSnapshot().use { it.toComposeImageBitmap() }
+    }
+
+    private const val AMBIENT = 96
+
+    // downsample big covers, 3000px for a 44px thumb lol
     private fun readAtLeast(bytes: ByteArray, pixels: Int): BufferedImage? = ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { input ->
         val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return null
         try {
@@ -316,7 +330,7 @@ object ArtStore {
         }
     }
 
-    /** Halving in steps averages the whole picture; one big jump would only sample a few pixels. */
+    // halve in steps or it looks like trash
     internal fun scaled(source: BufferedImage, size: Int): BufferedImage {
         var image = source
         while (minOf(image.width, image.height) > size) {
@@ -333,7 +347,7 @@ object ArtStore {
         return image
     }
 
-    /** The most colourful part of the cover, for tinting; a grey cover gives its average instead. */
+    // tint colour
     internal fun vibrantColor(image: BufferedImage): Color {
         val hsb = FloatArray(3)
         val scored = ArrayList<Pair<Float, Int>>(image.width * image.height)
@@ -348,10 +362,7 @@ object ArtStore {
         return Color(channel(16), channel(8), channel(0))
     }
 
-    /**
-     * Up to four of the cover's own colours, the one covering most of it first, each made bright enough to glow on the
-     * dark player. A cover with no real colour in it gives back its [tint].
-     */
+    // palette, bright enough to glow
     internal fun paletteOf(image: BufferedImage, tint: Color): List<Color> {
         val hsb = FloatArray(3)
         val hues = HashMap<Int, MutableList<Int>>()
@@ -360,7 +371,7 @@ object ArtStore {
             java.awt.Color.RGBtoHSB(rgb shr 16 and 255, rgb shr 8 and 255, rgb and 255, hsb)
             if (hsb[1] > 0.25f && hsb[2] > 0.2f) hues.getOrPut((hsb[0] * 12).toInt() % 12) { mutableListOf() } += rgb
         }
-        val enough = image.width * image.height / 40 // a speck of colour isn't the cover's colour
+        val enough = image.width * image.height / 40 // ignore tiny specks of colour
         return hues.values.filter { it.size >= enough }.sortedByDescending { it.size }.take(4).map { pixels ->
             fun channel(shift: Int) = pixels.sumOf { it shr shift and 255 } / pixels.size
             java.awt.Color.RGBtoHSB(channel(16), channel(8), channel(0), hsb)
@@ -369,23 +380,20 @@ object ArtStore {
     }
 }
 
-/**
- * Pictures people choose for their playlists. Each one is copied in, cut square and shrunk, so moving or deleting the
- * original can't break the cover, and a huge photo can't slow Kiku down.
- */
+// playlist pics, copied in
 object Covers {
     private val folder get() = File(Folders.data, "covers")
 
-    /** Only a plain name, as Kiku makes them, so an edited settings file can't point anywhere else on the PC. */
+    // plain names only, an edited settings file doesnt get to point anywhere sketchy
     fun file(name: String): File? = name.takeIf { it.isNotEmpty() && File(it).name == it }?.let { File(folder, it) }
 
-    /** The new cover's name, or null if [source] isn't a picture Kiku can read. */
+    // new cover name
     fun import(source: File): String? = runCatching {
         if (source.length() > 50L shl 20) return null
         val image = ImageIO.read(source) ?: return null
         val side = minOf(image.width, image.height)
         val square = ArtStore.scaled(image.getSubimage((image.width - side) / 2, (image.height - side) / 2, side, side), 600)
-        val flat = BufferedImage(square.width, square.height, BufferedImage.TYPE_INT_RGB) // JPEG has no transparency
+        val flat = BufferedImage(square.width, square.height, BufferedImage.TYPE_INT_RGB) // jpeg has no alpha, duh
         flat.createGraphics().apply {
             drawImage(square, 0, 0, null)
             dispose()
@@ -400,7 +408,7 @@ object Covers {
         file(name)?.delete()
     }
 
-    /** Pictures of playlists deleted earlier: kept for an Undo while Kiku ran, gone at the next start. */
+    // deleted pics kept for undo
     fun prune(inUse: Set<String>) {
         folder.listFiles()?.filter { it.name !in inUse }?.forEach { it.delete() }
     }
@@ -414,7 +422,7 @@ fun rememberArt(song: Song?, size: Int): Art? {
     return art
 }
 
-/** The picture chosen for a playlist, if there is one. */
+// playlist pic
 @Composable
 fun rememberCover(playlist: Playlist?, size: Int): Art? {
     val file = playlist?.cover?.let(Covers::file)

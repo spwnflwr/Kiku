@@ -167,7 +167,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     Online("Online", Icons.Rounded.Public),
 }
 
-private val NavHeight = 70.dp // the bar and the gap below it
+private val NavHeight = 70.dp // bar + gap
 private val MiniPlayerHeight = 78.dp
 
 class MainActivity : ComponentActivity() {
@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val clear = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(clear), SystemBarStyle.dark(clear))
-        // Lets a local test server stand in for the real network. Never in release builds: it would redirect passwords.
+        // fake server for tests, NEVER in release or passwords go to the wrong place
         if (BuildConfig.DEBUG) intent.getStringExtra("kiku_server")?.let(Soulseek::useServer)
         Soulseek.attach(this)
         UserLibrary.attach(this)
@@ -187,7 +187,7 @@ class MainActivity : ComponentActivity() {
         GenreSorter.attach(this)
         DailyMusic.attach(this)
         History.attach(this)
-        Tint.colors // made before any screen, so its state can never turn up part way through drawing one
+        Tint.colors // made early or snapshot errors. dont fucking move this
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         controllerFuture.addListener({ player = runCatching { controllerFuture.get() }.getOrNull() }, ContextCompat.getMainExecutor(this))
         setContent { MusicApp(player) }
@@ -250,7 +250,7 @@ private fun MainScreen(player: Player?) {
     var asked by rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted = isGranted() }
     LifecycleResumeEffect(Unit) {
-        granted = isGranted() // picks up a grant made in system Settings
+        granted = isGranted() // settings grant
         onPauseOrDispose {}
     }
     LaunchedEffect(Unit) {
@@ -261,7 +261,7 @@ private fun MainScreen(player: Player?) {
     }
     if (!granted) {
         PermissionScreen(name) {
-            // After a second refusal Android stops showing the dialog, so send them to Settings instead.
+            // denied twice → settings, android stops asking after that
             val canAsk = (context as? Activity)?.shouldShowRequestPermissionRationale(permissions.first()) == true || !asked
             if (canAsk) {
                 asked = true
@@ -284,9 +284,9 @@ private fun MainScreen(player: Player?) {
     val art = rememberArt(current?.id, 1024)
     val artColor by animateColorAsState(art?.color ?: DefaultArtColor, tween(900), label = "artColor")
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    // Each tab's own count of taps on it while open, which sends its list back to the top.
+    // tab taps
     val toTop = remember { mutableStateListOf(*Array(Tab.entries.size) { 0 }) }
-    // A playlist or genre ("p:" or "g:" and its id or name) to open on the Playlists tab, from Home.
+    // open from home
     var openCollection by rememberSaveable { mutableStateOf<String?>(null) }
     var onlineSearch by rememberSaveable { mutableStateOf<String?>(null) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
@@ -294,13 +294,13 @@ private fun MainScreen(player: Player?) {
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
-    // A way to take back what the notice says was just done, such as a song taken out of a playlist by mistake.
+    // undo
     var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val lastNotice = remember { mutableStateOf("") } // still shown while it fades away
+    val lastNotice = remember { mutableStateOf("") } // fading
     notice?.let { lastNotice.value = it }
     LaunchedEffect(notice, undo) {
         if (notice != null) {
-            delay(if (undo != null) 5_000 else 2_400) // longer when there's something to take back
+            delay(if (undo != null) 5_000 else 2_400) // longer w/ undo
             notice = null
             undo = null
         }
@@ -312,7 +312,7 @@ private fun MainScreen(player: Player?) {
     fun leave(song: Song, then: () -> Unit) {
         leaving += song.id
         scope.launch {
-            delay(300) // the row folding shut
+            delay(300) // folding
             then()
             leaving -= song.id
         }
@@ -336,7 +336,7 @@ private fun MainScreen(player: Player?) {
         play = { list, i -> if (list.getOrNull(i)?.id == current?.id) showNowPlaying = true else player?.playSongs(list, i) },
         shuffle = { list -> player?.playSongs(list, 0, shuffled = true) },
         delete = { songToDelete = it },
-        // Updates the notification and lock screen too, without interrupting the music.
+        // update notif quietly
         edited = { song -> player?.let { p -> queuePosition(p, song)?.let { p.replaceMediaItem(it, song.toMediaItem()) } } },
         notify = {
             notice = it
@@ -352,21 +352,21 @@ private fun MainScreen(player: Player?) {
 
     LaunchedEffect(ui?.isPlaying) { Spectrum.run(ui?.isPlaying == true) }
     LaunchedEffect(current?.id) { current?.let(History::played) }
-    LaunchedEffect(current?.id) { Tint.follow(context, current) } // Kiku's colours follow the song, as on Windows
-    // A song listened to from Online starts here once enough of it has arrived.
+    LaunchedEffect(current?.id) { Tint.follow(context, current) } // colours follow song
+    // listen start
     val latestPlayer by rememberUpdatedState(player)
     DisposableEffect(Unit) {
         Soulseek.onListenReady = { song -> latestPlayer?.playSongs(listOf(song), 0) }
         onDispose { Soulseek.onListenReady = null }
     }
-    // So they're saved even if the lyrics view never opens. A radio station has no lyrics to find.
+    // save lyrics even if nobody opens them
     LaunchedEffect(current) { current?.takeUnless { it.online?.live == true }?.let { fetchLyrics(it) } }
     LaunchedEffect(songs?.size, GenreSorter.arranged) {
         if (GenreSorter.arranged) songs?.let { GenreSorter.fillIn(it) }
     }
-    // Before the pages below, so anything open inside a page gets the back button first.
+    // back handler first
     BackHandler(tab != Tab.Home) { tab = Tab.Home }
-    // Swiping sideways moves between the tabs, like turning pages; the bar below follows the finger.
+    // swipe tabs
     val pager = rememberPagerState(initialPage = tab.ordinal) { Tab.entries.size }
     LaunchedEffect(pager.settledPage) { tab = Tab.entries[pager.settledPage] }
     LaunchedEffect(tab) { if (pager.settledPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
@@ -376,19 +376,19 @@ private fun MainScreen(player: Player?) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomPadding by animateDpAsState(navBottom + NavHeight + if (current != null) MiniPlayerHeight else 0.dp, label = "pageBottom")
     Box(Modifier.fillMaxSize()) {
-        // Behind what the glass blurs rather than in it: its glow moves with the beat, and the glass along the bottom
-        // would otherwise blur everything again on every frame of the music.
+        // glow behind the glass or it reblurs every beat and the phone melts
         AppBackground()
-        // Everything in here shows through the glass at the bottom.
+        // under the glass
         Box(Modifier.fillMaxSize().glassSource(glass)) {
-            // Each tab is its own page with its own list. Sharing one list let rows recycled from one tab draw over the other.
+            // own list per tab, shared one drew over itself like a drunk
             HorizontalPager(pager, Modifier.fillMaxSize(), key = { Tab.entries[it].name }) { index ->
                 val page = Tab.entries[index]
                 pages.SaveableStateProvider(page.name) {
                     CompositionLocalProvider(LocalToTop provides toTop[index]) {
                         when (page) {
                             Tab.Home -> HomeScreen(
-                                songs, name, bottomPadding, actions,
+                                songs, name, current?.id, ui?.isPlaying == true, bottomPadding, actions,
+                                onToggle = { player?.togglePlay() },
                                 onSettings = { showSettings = true },
                                 onFindOnline = {
                                     onlineSearch = it
@@ -412,12 +412,12 @@ private fun MainScreen(player: Player?) {
                     }
                 }
             }
-            // Keeps the clock and status icons readable when a list scrolls under them.
+            // status bar scrim
             Box(
                 Modifier.fillMaxWidth().height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 14.dp)
                     .background(Brush.verticalGradient(0f to Bg.copy(alpha = 0.95f), 0.7f to Bg.copy(alpha = 0.85f), 1f to Color.Transparent)),
             )
-            // Nothing can blur before Android 12, so words would read straight through the glass. They fade out behind it instead.
+            // no blur before 12, fade instead
             if (Build.VERSION.SDK_INT < 31) {
                 val fade = 36.dp
                 Box(
@@ -466,7 +466,7 @@ private fun MainScreen(player: Player?) {
                 if (picked == tab) toTop[picked.ordinal]++ else tab = picked
             }
         }
-        // The player grows up out of the mini player and sinks back into it, rather than sliding over the whole screen.
+        // player grows out of mini, smooth af
         AnimatedVisibility(
             showNowPlaying && current != null,
             enter = slideInVertically(tween(420, easing = PageEasing)) { it / 3 } + fadeIn(tween(220)) +
@@ -494,7 +494,7 @@ private fun MainScreen(player: Player?) {
                         notice = "Couldn't delete this song"
                     }
                 } catch (e: SecurityException) {
-                    // Android 11+ only lets an app silently delete files it created. For the rest, it shows its own prompt.
+                    // android 11+ wants its own delete prompt, ok boomer
                     if (Build.VERSION.SDK_INT >= 30) {
                         awaitingConsent = song
                         val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(song.uri))
@@ -524,23 +524,16 @@ private fun MainScreen(player: Player?) {
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
 }
 
-/**
- * Whether the phone asks for fewer animations (Remove animations in Accessibility, or developer settings), as people
- * do on slow phones and when motion bothers them. Kiku then stops what moves on its own every frame: the glow behind
- * the pages, the pulsing cover, the turning background. The visualizer still moves, since showing it is a choice.
- */
+// animations off?
 object Motion {
     private var animationsOff by mutableStateOf(false)
-    /**
-     * Lighter effects, for slower phones: no live blur behind the glass, nothing moving on its own, and the visualizer
-     * drawn half as often. On by itself on phones with little memory or few cores; Settings can change it.
-     */
+    // lighter effects for potato phones
     var lighter by mutableStateOf(false); private set
     val calm get() = animationsOff || lighter
     private var prefs: android.content.SharedPreferences? = null
 
     fun attach(context: Context) {
-        // shortcut: read once when Kiku starts; watch the setting if people expect it to follow live.
+        // shortcut: read once on start, too lazy to watch it
         animationsOff = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         prefs = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
         val activity = context.getSystemService(android.app.ActivityManager::class.java)
@@ -555,10 +548,10 @@ object Motion {
     }
 }
 
-/** The colour of what's playing washes down from the top, and swells with the bass. */
+// bg glow
 @Composable
 private fun AppBackground() {
-    // The song's colours (see Tint) wash down from the top, easing over as the songs change.
+    // colour wash
     Crossfade(Tint.colors, Modifier.fillMaxSize(), animationSpec = tween(900), label = "wash") { colors ->
         Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.horizontalGradient(colors.map { it.darken(0.55f) }))
@@ -566,7 +559,7 @@ private fun AppBackground() {
         }
     }
     val color = Tint.colors.first()
-    // In a layer of its own, so redrawing it with each beat doesn't redraw anything else.
+    // own layer
     if (!Motion.calm) Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         val beat = Spectrum.bass()
         if (beat > 0.02f) {
@@ -577,7 +570,7 @@ private fun AppBackground() {
     }
 }
 
-/** The floating glass bar for moving between pages. A soft pill glides to whichever one is open. */
+// nav bar
 @Composable
 private fun BottomNav(tab: Tab, at: Float, glass: HazeState, onSelect: (Tab) -> Unit) {
     BoxWithConstraints(
@@ -677,7 +670,7 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
     }
 }
 
-/** How long the visuals wait for Bluetooth headphones, which play a little behind what the phone sends them. */
+// bt delay, headphones lag behind
 @Composable
 private fun BluetoothDelayRow() {
     var delay by remember { mutableIntStateOf(Spectrum.bluetoothDelayMs) }
@@ -694,7 +687,7 @@ private fun BluetoothDelayRow() {
                 delay.toFloat(),
                 onValueChange = {
                     delay = (it / 10).roundToInt() * 10
-                    Spectrum.bluetoothDelayMs = delay // at once, so the bars show the change while dragging
+                    Spectrum.bluetoothDelayMs = delay // live while dragging
                 },
                 valueRange = 0f..500f,
                 onValueChangeFinished = Spectrum::saveDelay,
@@ -721,7 +714,7 @@ private fun ToggleRow(icon: ImageVector, label: String, detail: String, checked:
     }
 }
 
-/** What turning sharing on really means, said plainly before it happens. It's off until someone says yes here. */
+// sharing warning
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShareSheet(onCancel: () -> Unit, onAccept: () -> Unit) {
@@ -760,7 +753,7 @@ private fun ShareFact(icon: ImageVector, title: String, detail: String) {
     }
 }
 
-/** Shown once, before anything else. It's also where location gets its first answer. */
+// first run
 @Composable
 private fun TermsScreen(onAccept: () -> Unit) {
     var useLocation by rememberSaveable { mutableStateOf(DailyMusic.turnedOn) }
@@ -809,12 +802,12 @@ private fun TermsScreen(onAccept: () -> Unit) {
     if (reading) TermsSheet { reading = false }
 }
 
-/** The same documents as in the repository, so what people read in the app can't drift from what's published. */
+// same docs as repo
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TermsSheet(onClose: () -> Unit) = DocumentSheet(listOf("TERMS.md", "PRIVACY.md"), onClose)
 
-/** Shows the documents shipped with Kiku. Plain-text licences are reflowed into paragraphs under their own title. */
+// docs viewer
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DocumentSheet(names: List<String>, onClose: () -> Unit) {
@@ -841,7 +834,7 @@ private fun DocumentSheet(names: List<String>, onClose: () -> Unit) {
     }
 }
 
-/** First launch only (the name stays on this device). */
+// name, stays on the phone
 @Composable
 private fun NameScreen(onDone: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
@@ -898,7 +891,7 @@ private fun PermissionScreen(name: String, onAllow: () -> Unit) {
     }
 }
 
-/** Asks with the song's own cover in view, tinted by it, and slides away before anything happens. */
+// delete sheet
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DeleteSheet(song: Song, onCancel: () -> Unit, onConfirm: () -> Unit) {
@@ -915,7 +908,7 @@ private fun DeleteSheet(song: Song, onCancel: () -> Unit, onConfirm: () -> Unit)
                 .navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            BottomSheetDefaults.DragHandle() // inside, so the wash of colour reaches the sheet's top edge
+            BottomSheetDefaults.DragHandle() // wash to the edge
             ArtImage(art, Modifier.size(104.dp).shadow(18.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)))
             Spacer(Modifier.height(16.dp))
             Text("Delete this song?", fontSize = 22.sp, fontWeight = FontWeight.Bold)

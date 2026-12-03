@@ -35,7 +35,7 @@ import kotlin.math.log10
 
 private val OUTPUT_ERRORS = setOf(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
 
-/** Owns the player so music keeps going with the screen off, with lock-screen and notification controls. */
+// playback service, keeps the music going w/ screen off
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
@@ -43,12 +43,11 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) })
-        // Every audio buffer also passes through Spectrum, which powers the visualizers.
+        // spectrum tap
         val renderers = object : DefaultRenderersFactory(this) {
             init {
-                setEnableDecoderFallback(true) // a decoder that won't start makes way for another one on the phone
-                // FFmpeg's decoders go first. They read Apple Lossless, Dolby and DTS, which phones mostly can't, and they
-                // behave the same on every phone. Anything they don't know still goes to the phone's own decoders.
+                setEnableDecoderFallback(true) // fallback decoder when this one shits the bed
+                // ffmpeg decoders first, they handle alac/dolby/dts. phones dont
                 setExtensionRendererMode(EXTENSION_RENDERER_MODE_PREFER)
             }
 
@@ -71,7 +70,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         Loudness.attach(player.audioSessionId)
         Eq.attach(this, player.audioSessionId)
-        // A corrupt or unsupported file shouldn't freeze the player: move on, but give up if nothing in the queue plays.
+        // skip broken files, stop if nothing plays or we loop forever
         player.addListener(object : Player.Listener {
             private var failures = 0
             private var outputRetries = 0
@@ -84,8 +83,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // The sound output can fail for a moment (another app takes it, the speakers change). That's no fault of
-                // the song, so it gets another go from where it was, instead of every song being skipped in turn.
+                // output glitch, not the song's fault, retry same spot
                 if (error.errorCode in OUTPUT_ERRORS && outputRetries++ < 3) {
                     player.prepare()
                     return
@@ -99,7 +97,7 @@ class PlaybackService : MediaSessionService() {
         })
         session = MediaSession.Builder(this, player)
             .setCallback(object : MediaSession.Callback {
-                // Controllers don't send the playable URI across, so it travels in requestMetadata.
+                // uri via requestMetadata bc controllers dont send it, whatever
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
                     controller: MediaSession.ControllerInfo,
@@ -132,7 +130,7 @@ class PlaybackService : MediaSessionService() {
     }
 }
 
-/** Why a song didn't play, in words that say what to do about it, so a problem with one file can be told from another. */
+// errors humans can read
 internal fun playProblem(errorCode: Int, title: CharSequence?): String {
     val name = title?.let { "“$it”" } ?: "this song"
     return when (errorCode) {
@@ -151,10 +149,7 @@ internal fun playProblem(errorCode: Int, title: CharSequence?): String {
     }
 }
 
-/**
- * Volume past the system maximum, using the platform's LoudnessEnhancer (it limits peaks instead of hard-clipping).
- * Deliberately not saved: starting each session at 100% means a forgotten boost can't blast a new pair of headphones.
- */
+// boost via LoudnessEnhancer, NOT saved so nobody blows their ears out next time
 object Loudness {
     const val MAX_PERCENT = 300
     private var enhancer: LoudnessEnhancer? = null
@@ -162,14 +157,14 @@ object Loudness {
     var available by mutableStateOf(false); private set
 
     fun attach(audioSessionId: Int) {
-        enhancer = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull() // not every device or emulator has it
+        enhancer = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull() // not every device has it, ofc
         available = enhancer != null
     }
 
     fun set(value: Int) {
         percent = value.coerceIn(100, MAX_PERCENT)
         enhancer?.run {
-            setTargetGain((2000 * log10(percent / 100.0)).toInt()) // millibels of amplitude gain
+            setTargetGain((2000 * log10(percent / 100.0)).toInt()) // millibels
             enabled = percent > 100
         }
     }
@@ -182,22 +177,22 @@ object Loudness {
     }
 }
 
-/** Preset names phones give their equalizers for kinds of music, in lower case. */
+// genre preset names, gross
 private val GENRE_PRESETS = setOf(
     "classical", "dance", "folk", "heavy metal", "hip hop", "hip-hop", "jazz", "pop", "rock", "r&b", "latin", "electronic",
     "acoustic", "blues", "country", "reggae", "lounge", "piano", "metal", "soul", "rap", "edm", "k-pop",
 )
 
-/** The platform's equalizer on the player's audio. Unlike the boost, it stays how you left it. */
+// system eq
 object Eq {
     private var equalizer: Equalizer? = null
     private var prefs: SharedPreferences? = null
-    /** Centre frequency of each band in Hz. Empty when the device has no equalizer. */
+    // band freqs
     var bandsHz by mutableStateOf(emptyList<Int>()); private set
     var presets by mutableStateOf(emptyList<String>()); private set
-    private var presetIds = emptyList<Short>() // the phone's own number for each of [presets]
+    private var presetIds = emptyList<Short>() // preset ids
     var activePreset by mutableIntStateOf(-1); private set
-    /** Each band's level in millibels. */
+    // levels
     val levels = mutableStateListOf<Int>()
     var minLevel = -1500; private set
     var maxLevel = 1500; private set
@@ -210,7 +205,7 @@ object Eq {
         minLevel = eq.bandLevelRange[0].toInt()
         maxLevel = eq.bandLevelRange[1].toInt()
         bandsHz = List(bands) { eq.getCenterFreq(it.toShort()) / 1000 }
-        // Only presets for the sound itself (Normal, Flat, bass and the like): the genre ones were taken out.
+        // no genre presets, nuked them
         val kept = (0 until eq.numberOfPresets).map { it.toShort() }.filter { eq.getPresetName(it).lowercase() !in GENRE_PRESETS }
         presetIds = kept
         presets = kept.map { eq.getPresetName(it) }

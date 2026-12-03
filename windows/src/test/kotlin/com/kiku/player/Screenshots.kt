@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -21,10 +20,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Test
 import java.io.File
 
-/**
- * Draws the real screens off-screen into PNGs, so the design can be checked without opening a window on anyone's
- * desktop. Runs only when KIKU_SHOTS names an output folder and KIKU_SHOTS_MUSIC a folder of test songs.
- */
+// screenshots, off-screen so nobody's desktop gets spammed
 class Screenshots {
     @Test
     fun drawTheScreens() {
@@ -51,29 +47,31 @@ class Screenshots {
         val road = UserLibrary.create("Road Trip", songs.map { it.path }, "Windows down, volume up: songs for the long drive home.", Covers.import(sunset)!!)
         UserLibrary.toggleLiked(songs.first { it.title == "Blinding Lights" })
 
-        // Home in each of Kiku's colours: greys with nothing playing, a cover's own, and the rainbow of a song without one.
+        // home colours
         songs.reversed().forEach(History::played)
         val coverless = songs.first { runBlocking { ArtStore.load(it.path, 512) } == null }
         shot(out, "03a-home-plain") { MainScreen("Tester") {} }
         runBlocking { Tint.follow(songs.first { it.title == "Blinding Lights" }) }
         shot(out, "03b-home-album") { MainScreen("Tester") {} }
+        shot(out, "03d-home-whole", height = 1500) { MainScreen("Tester") {} } // every shelf, genres too
         runBlocking { Tint.follow(coverless) }
         shot(out, "03c-home-rainbow") { MainScreen("Tester") {} }
         runBlocking { Tint.follow(null) }
 
         shot(out, "01-terms") { TermsScreen {} }
         shot(out, "02-name") { NameScreen {} }
+        shot(out, "02b-rename") { NameScreen(start = "Tester", onBack = {}) {} }
         shot(out, "03-library") { MainScreen("Tester") {} }
         AppUi.page = Page.Playlists
         shot(out, "04-playlists") { MainScreen("Tester") {} }
         AppUi.page = Page.Playlist(road.id)
         shot(out, "05-playlist") { MainScreen("Tester") {} }
-        // A playlist with room for more, so it suggests some, and an artist's own page.
+        // playlist + artist
         val lateNight = UserLibrary.create("Late Night", listOf(songs.first { it.title == "Blinding Lights" }.path))
         AppUi.page = Page.Playlist(lateNight.id)
         shot(out, "05b-playlist-suggested") { MainScreen("Tester") {} }
         AppUi.page = Page.Artist(songs.first { it.title == "Blinding Lights" }.artist)
-        shot(out, "05c-artist", settle = 5_000) { MainScreen("Tester") {} } // its songs are sorted into artists away from the screen first
+        shot(out, "05c-artist", settle = 5_000) { MainScreen("Tester") {} } // sorted first
         AppUi.page = Page.Library
         val song = songs.first { it.title == "Blinding Lights" }
         val art = runBlocking { ArtStore.load(song.path, 512) }
@@ -84,7 +82,32 @@ class Screenshots {
             }
         }
         shot(out, "07-now-playing", settle = 6_000) { NowPlayingScreen(song, art, art?.color ?: DefaultArtColor) }
-        val flac = song.copy(path = song.path.removeSuffix(".mp3") + ".flac") // only its name: the badge reads the file type
+        // busy cover = where the old 16px blur went blocky
+        val busy = songs.first { it.title == "Levitating" }
+        val busyArt = runBlocking { ArtStore.load(busy.path, 512) }
+        shot(out, "07-now-playing-busy-cover", settle = 3_000) { NowPlayingScreen(busy, busyArt, busyArt?.color ?: DefaultArtColor) }
+        // no cover: blue stars
+        Player.play(listOf(coverless), 0) // silent
+        runBlocking { Tint.follow(coverless) }
+        shot(out, "07-now-playing-no-cover", settle = 3_000) { NowPlayingScreen(coverless, null, DefaultArtColor) }
+        // music video behind the player
+        val clip = testVideo(seconds = 12, width = 320, height = 180) { i, x, y ->
+            val luma = 60 + (x + y + i * 6) % 140
+            luma shl 16 or ((90 + (x * 2 + i * 3) % 120) shl 8) or (170 - (y + i * 2) % 90)
+        }
+        // a song w/ a cover AND a video, in every view
+        Player.play(listOf(song), 0) // silent
+        runBlocking { Tint.follow(song) }
+        MusicVideos.attach(song, clip)
+        for (view in PlayerView.entries) {
+            AppUi.chooseView(view, video = true)
+            shot(out, "07-view-${view.name.lowercase()}", settle = 4_000) { NowPlayingScreen(song, art, art?.color ?: DefaultArtColor) }
+        }
+        AppUi.chooseView(PlayerView.Video, video = true)
+        MusicVideos.forget(song.path)
+        Player.toggle()
+        runBlocking { Tint.follow(null) }
+        val flac = song.copy(path = song.path.removeSuffix(".mp3") + ".flac") // name only
         shot(out, "07-lossless", settle = 3_000) { NowPlayingScreen(flac, art, art?.color ?: DefaultArtColor) }
         AppUi.page = Page.Online
         shot(out, "08-online") { MainScreen("Tester") {} }
@@ -116,10 +139,10 @@ class Screenshots {
         shot(out, "11-tray-idle", width = px(TrayPanelWidth), height = px(trayPanelHeight(false))) {
             TrayPanel({}, {})
         }
-        Player.play(listOf(song), 0) // the test songs are silent
+        Player.play(listOf(song), 0) // test songs are silent
         Thread.sleep(400)
         Player.toggle()
-        runBlocking { Tint.follow(song) } // what the app does as each song starts
+        runBlocking { Tint.follow(song) } // song start stuff
         shot(out, "12-tray-playing", width = px(TrayPanelWidth), height = px(trayPanelHeight(true))) {
             TrayPanel({}, {})
         }
@@ -131,7 +154,7 @@ class Screenshots {
             "mine" to TaskbarLook(own = true),
             "no-cover" to TaskbarLook(cover = false),
         )
-        // As it sits on Windows 11's taskbar, 48 high, dark or light.
+        // taskbar 48px
         fun taskbar(name: String, light: Boolean) = shot(out, "14-taskbar-$name-${if (light) "light" else "dark"}", width = 340, height = 48) {
             Box(Modifier.fillMaxSize().background(if (light) Color(0xFFEEF1F5) else Color(0xFF1C1F26)), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(TaskbarPlayerSize)) { TaskbarPill(light) {} }
@@ -141,7 +164,7 @@ class Screenshots {
             TaskbarUi.restyle(look, save = false)
             taskbar(name, light)
         }
-        Player.play(listOf(songs.first { it.title == "Levitating" }), 0) // a cover of many colours
+        Player.play(listOf(songs.first { it.title == "Levitating" }), 0) // colourful cover
         Thread.sleep(400)
         Player.toggle()
         runBlocking { Tint.follow(Player.current) }
@@ -152,13 +175,13 @@ class Screenshots {
         Player.toggle()
         runBlocking { Tint.follow(coverless) }
         for (light in listOf(false, true)) taskbar("rainbow", light)
-        TaskbarUi.restyle(TaskbarLook(own = true), save = false) // so Settings shows the colour rows too
+        TaskbarUi.restyle(TaskbarLook(own = true), save = false) // colour rows
         for (page in SettingsPage.entries) {
-            if (page == SettingsPage.Sharing) continue // only with an account signed in
+            if (page == SettingsPage.Sharing) continue // needs account
             shot(out, "15-settings-${page.name.lowercase()}", height = 720) { Box(Modifier.fillMaxSize().background(Bg)) { SettingsDialog("Tester", {}, page) } }
         }
         AppUi.page = Page.Online
-        shot(out, "16-online-stream", settle = 8_000) { MainScreen("Tester") {} } // the free catalogs answer over the internet
+        shot(out, "16-online-stream", settle = 8_000) { MainScreen("Tester") {} } // internet, may fail, whatever
         AppUi.page = Page.Library
         shot(out, "17-equalizer") { Box(Modifier.fillMaxSize().background(Bg)) { EqualizerDialog {} } }
         AppUi.songToFile = song
@@ -170,9 +193,9 @@ class Screenshots {
     }
 }
 
-/** Draws [content] off-screen into out/name.png, letting it run for [settle] ms of real time first. */
+// render to png
 internal fun shot(out: File, name: String, settle: Long = 2_500, width: Int = 1280, height: Int = 820, content: @Composable () -> Unit) {
-    if (System.getenv("KIKU_SHOTS_ONLY")?.let { name.startsWith(it) } == false) return // KIKU_SHOTS_ONLY=15 draws only those
+    if (System.getenv("KIKU_SHOTS_ONLY")?.split(',')?.any { name.startsWith(it) } == false) return // KIKU_SHOTS_ONLY=03,04
     val scene = ImageComposeScene(width, height, Density(1f)) {
         MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
             Surface(color = Bg, contentColor = Color.White) { content() }
@@ -181,7 +204,7 @@ internal fun shot(out: File, name: String, settle: Long = 2_500, width: Int = 12
     val start = System.nanoTime()
     var image = scene.render(0)
     while (System.nanoTime() - start < settle * 1_000_000) {
-        Thread.sleep(30) // real time, so pictures and lyrics finish loading
+        Thread.sleep(30) // real time
         image = scene.render(System.nanoTime() - start)
     }
     File(out, "$name.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)

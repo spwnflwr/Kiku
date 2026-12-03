@@ -29,18 +29,10 @@ private val Sheen = Brush.verticalGradient(
     1f to Color.White.copy(alpha = 0.06f),
 )
 
-/**
- * What the glass above blurs. Where there's no blur (before Android 12, or with lighter effects) the content isn't
- * recorded a second time for it.
- */
+// blur source
 fun Modifier.glassSource(state: HazeState): Modifier = if (Build.VERSION.SDK_INT < 31 || Motion.lighter) this else haze(state)
 
-/**
- * Liquid glass: a see-through surface with a bright rim and a soft sheen along its top, so it reads as curved glass
- * catching the light. Given a [state] it also blurs what's behind it on Android 12+, unless effects are lighter: then
- * it stays see-through, as on older Android. Surfaces over the app's soft gradients have nothing to blur, so they skip
- * the state.
- */
+// liquid glass, fancy as hell
 fun Modifier.liquidGlass(shape: Shape, state: HazeState? = null, tint: Color = Color.White.copy(alpha = 0.07f)): Modifier =
     clip(shape)
         .then(

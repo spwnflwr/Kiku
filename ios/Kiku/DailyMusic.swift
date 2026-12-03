@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: - Choosing the song
 
-/// The weather, the genres that suit it, and the colours of its card.
+// weather mood
 enum Weather: String, Codable {
     case clear, cloudy, rain, storm, snow
 
@@ -39,7 +39,7 @@ enum Weather: String, Codable {
     }
 }
 
-/// Open-Meteo reports weather as a WMO code.
+// wmo code
 func weatherFromCode(_ code: Int) -> Weather {
     switch code {
     case 0, 1: return .clear
@@ -57,7 +57,7 @@ struct ChartSong: Equatable {
     let genre: String
 }
 
-/// Prefers songs whose genre suits the weather. The day number keeps the pick the same all day and different tomorrow.
+// day seed
 func pickForToday(_ chart: [ChartSong], weather: Weather?, day: Int) -> ChartSong? {
     if chart.isEmpty { return nil }
     let suited = chart.filter { song in weather?.moods.contains(song.genre) == true }
@@ -82,9 +82,7 @@ private func today() -> Int {
 
 // MARK: - Fetching it
 
-/// Music of the Day: today's weather (Open-Meteo, free and with no key to leak) plus what's popular in the person's
-/// country (Apple's public chart). It's opt-in, runs once a day, and never stores the location. Only coordinates rounded
-/// to about 10 km ever leave the phone.
+// music of the day: weather + charts
 @Observable final class DailyMusic {
     static let shared = DailyMusic()
 
@@ -124,7 +122,7 @@ private func today() -> Int {
         failed = false
     }
 
-    /// The day changed while Kiku stayed open, so yesterday's song makes way for a new one.
+    // new day
     func dropIfOld() {
         if let pick, pick.day != today() { self.pick = nil }
     }
@@ -149,7 +147,7 @@ private func today() -> Int {
             let address = "https://api.open-meteo.com/v1/forecast?latitude=\(place.latitude)&longitude=\(place.longitude)&current=temperature_2m,weather_code,is_day"
             if let body = try? await httpGet(address), let json = jsonObject(body) { current = json["current"] as? [String: Any] }
         }
-        // An unsupported country gets an error instead of a chart, so fall back to the US one.
+        // unsupported country → us
         var chart = await chartFor(code)
         if chart == nil {
             code = "us"
@@ -196,7 +194,7 @@ private func today() -> Int {
         return region.count == 2 && region.allSatisfy(\.isLetter) ? region : "us"
     }
 
-    /// With no location to go on (refused, or no fix), the main city of the phone's time zone is close enough for the weather.
+    // no location? timezone city, close enough
     private func timeZoneCity(country: String) async -> (latitude: Double, longitude: Double)? {
         let zone = TimeZone.current.identifier
         if !zone.contains("/") || zone.hasPrefix("Etc/") { return nil }
@@ -209,9 +207,9 @@ private func today() -> Int {
     }
 }
 
-/// One rough location, rounded to about 10 km: enough for the weather, not enough to say where someone is.
+// ~10km location, not stalking anyone
 private final class OneShotLocation: NSObject, CLLocationManagerDelegate {
-    private var manager: CLLocationManager? // kept after finishing: letting go of it can take Apple's question off the screen
+    private var manager: CLLocationManager? // keep it or apple's prompt vanishes, wtf apple
     private var waiting: CheckedContinuation<(latitude: Double, longitude: Double)?, Never>?
     private var timeout: DispatchWorkItem?
 
@@ -230,7 +228,7 @@ private final class OneShotLocation: NSObject, CLLocationManagerDelegate {
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
-            giveUp(after: 90) // the person's time to read the question, which shouldn't be rushed
+            giveUp(after: 90) // dont rush the prompt
         case .authorizedWhenInUse, .authorizedAlways:
             manager.requestLocation()
             giveUp(after: 8)
@@ -398,7 +396,7 @@ private struct PickRow: View {
 
 // MARK: - The animated sky behind it
 
-/// A gentle 20 frames a second: this sits on the home screen and shouldn't work the phone hard.
+// 20fps, chill
 private struct WeatherScene: View {
     let weather: Weather?
     let isDay: Bool
@@ -420,7 +418,7 @@ private struct WeatherScene: View {
                 case .storm:
                     drawClouds(&context, size, t, alpha: 0.1)
                     drawRain(&context, size, t, drops: 60, speed: 1.5)
-                    // A flash every few seconds.
+                    // lightning
                     let flash = t.truncatingRemainder(dividingBy: 5)
                     if flash < 0.12 {
                         context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color.white.opacity(0.2 * (1 - flash / 0.12))))

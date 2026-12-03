@@ -1,45 +1,16 @@
 package com.kiku.player
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -51,12 +22,6 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.concurrent.thread
-import kotlin.random.Random
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 
 const val SPECTRUM_BANDS = 48
 internal const val FFT_SIZE = 2048
@@ -64,7 +29,7 @@ private const val HOP = FFT_SIZE / 2
 private const val LOWEST_HZ = 40f
 private const val HIGHEST_HZ = 16_000f
 
-/** In-place radix-2 FFT. Both arrays must be the same power-of-two size. */
+// fft
 fun fft(re: FloatArray, im: FloatArray) {
     val n = re.size
     var j = 0
@@ -108,7 +73,7 @@ fun fft(re: FloatArray, im: FloatArray) {
 
 internal fun bandEdgeHz(band: Int) = LOWEST_HZ * (HIGHEST_HZ / LOWEST_HZ).pow(band.toFloat() / SPECTRUM_BANDS)
 
-/** Turns [FFT_SIZE] mono samples (-1..1) into [SPECTRUM_BANDS] log-spaced levels (0..1). */
+// bands
 internal class SpectrumAnalyzer {
     private val re = FloatArray(FFT_SIZE)
     private val im = FloatArray(FFT_SIZE)
@@ -121,7 +86,7 @@ internal class SpectrumAnalyzer {
         }
         fft(re, im)
         val binHz = sampleRate.toFloat() / FFT_SIZE
-        val fullScale = FFT_SIZE / 4f // what a full-volume sine peaks at under a Hann window
+        val fullScale = FFT_SIZE / 4f // hann sine peak
         for (band in out.indices) {
             val low = bandEdgeHz(band)
             val high = bandEdgeHz(band + 1)
@@ -130,48 +95,40 @@ internal class SpectrumAnalyzer {
             var peak = 0f
             for (bin in first..last) peak = max(peak, re[bin] * re[bin] + im[bin] * im[bin])
             val db = 10f * log10(peak / (fullScale * fullScale) + 1e-12f)
-            // Music gets quieter going up the scale; tilting about 3 dB per octave keeps the treble bars moving.
+            // +3db/oct tilt
             val tilted = db + 3f * log2(sqrt(low * high) / 1000f)
             out[band] = ((tilted + 55f) / 50f).coerceIn(0f, 1f)
         }
     }
 }
 
-/**
- * Live audio levels for the visualizers, from the samples the player is about to send to the speakers. They arrive
- * early (they queue ahead of the speaker), so each frame is stamped with when it will actually be heard and only
- * shown at that moment.
- */
+// visualizer levels
 object Spectrum {
-    /** Current bar heights (0..1). Only touched on the UI thread. */
+    // ui thread only
     private val levels = FloatArray(SPECTRUM_BANDS)
     private val tick = mutableLongStateOf(0L)
 
-    // Audio thread only.
+    // audio thread only, dont touch from ui
     private val analyzer = SpectrumAnalyzer()
     private val block = FloatArray(FFT_SIZE)
     private var filled = 0
-    /** When something on screen last drew the music. Nothing for a moment means nobody's looking. */
+    // last drawn
     @Volatile private var lastRead = 0L
-    /** When the visualizer's stage last drew, as it's the one thing worth 60 frames a second. */
+    // stage last drawn
     @Volatile private var lastStage = 0L
 
-    // A short queue of analyzed frames waiting to be heard, guarded by itself.
+    // frame queue
     private val queue = Array(128) { FloatArray(SPECTRUM_BANDS) }
     private val queueTimes = LongArray(queue.size)
     private var head = 0
     private var tail = 0
     private val fresh = FloatArray(SPECTRUM_BANDS)
 
-    /**
-     * True while Windows plays through Bluetooth. The radio link adds a delay Windows doesn't report, so the visuals
-     * wait [Store.bluetoothDelayMs] longer to stay with what's heard.
-     */
-    @Volatile var bluetooth = false; private set // plain, not screen state: other threads set and read it
+    // bluetooth delay, windows doesnt tell us shit
+    @Volatile var bluetooth = false; private set // plain var, threads touch it
 
     init {
-        // shortcut: asks Windows every 2 seconds while something draws the music; listen for device changes
-        // (IMMNotificationClient) if a switch of speakers needs catching sooner.
+        // shortcut: polls every 2s, IMMNotificationClient if anyone cares
         thread(isDaemon = true, name = "Kiku speaker check") {
             while (true) {
                 if (System.nanoTime() - lastRead < 2_000_000_000L) bluetooth = speakerIsBluetooth()
@@ -180,15 +137,15 @@ object Spectrum {
         }
     }
 
-    /** A new song or a jump: what was queued will never be heard. */
+    // flush
     fun reset() {
         filled = 0
         synchronized(queue) { tail = head }
     }
 
-    /** Interleaved stereo at [OUTPUT_RATE]; the first frame is heard at [heardAt] (System.nanoTime). */
+    // feed
     fun feed(samples: FloatArray, frames: Int, heardAt: Long) {
-        if (System.nanoTime() - lastRead > 1_000_000_000L) return // nobody's looking: save the work
+        if (System.nanoTime() - lastRead > 1_000_000_000L) return // nobodys watching, save the cpu
         val radio = if (bluetooth) Store.bluetoothDelayMs * 1_000_000L else 0L
         for (f in 0 until frames) {
             block[filled++] = (samples[f * 2] + samples[f * 2 + 1]) * 0.5f
@@ -205,13 +162,7 @@ object Spectrum {
         }
     }
 
-    /**
-     * Drives the bars while playing, then a moment longer so they settle, for every window at once: the main one, and
-     * the taskbar player while the main one is hidden. Each step redraws whatever window draws the music, so it steps
-     * only while one does (with a look every half second in case one has started to), and at most 60 times a second
-     * whatever the screen's own rate: a 144 Hz screen otherwise redrew everything 144 times a second. 60 only for the
-     * visualizer, with its smooth setting on; the glow and bars elsewhere look the same at 30.
-     */
+    // bars clock, runs for all windows even hidden
     suspend fun run(playing: Boolean) {
         val stopAt = if (playing) Long.MAX_VALUE else System.nanoTime() + 1_500_000_000L
         var last = 0L
@@ -241,9 +192,9 @@ object Spectrum {
                 tail = (tail + 1) % queue.size
             }
         }
-        val fall = exp(-seconds / 0.2f) // bars jump up instantly and fall gently, like a real level meter
+        val fall = exp(-seconds / 0.2f) // fast up slow down like a real meter
         for (i in levels.indices) levels[i] = max(fresh[i], levels[i] * fall)
-        // The song's usual bass over the last second or so, from its first sound rather than the silence before it.
+        // avg bass
         val low = lowEnd()
         usual = if (usual < 0f) (if (low > 0.05f) low else -1f) else usual + (low - usual) * min(1f, seconds / 1.2f)
         tick.longValue = now
@@ -256,29 +207,23 @@ object Spectrum {
         return sum / 6f
     }
 
-    /**
-     * How hard a kick is landing right now (0..1): the bass standing out above the song's own usual bass, so a pulse
-     * shows on every beat whether the recording is quiet or loud. A steady bass line alone stays at 0.
-     */
+    // kick 0..1, bass above its own avg
     fun kick(): Float {
         tick.longValue
         lastRead = System.nanoTime()
         return if (usual < 0f) 0f else ((lowEnd() - usual - 0.03f) / 0.3f).coerceIn(0f, 1f)
     }
 
-    /**
-     * When the bars last moved, for something that only moves along with them, such as the turning background:
-     * reading it redraws with each of their frames, without asking for frames of its own or keeping them going.
-     */
+    // tick
     fun pace(): Long = tick.longValue
 
-    /** For the visualizer's stage: [bass], asking for the smoother pace while it's drawn. */
+    // stage bass
     fun stageBass(): Float {
         lastStage = System.nanoTime()
         return bass()
     }
 
-    /** How hard the low end is hitting right now (0..1), for things that pulse with the beat. */
+    // bass 0..1
     fun bass(): Float {
         tick.longValue
         lastRead = System.nanoTime()
@@ -287,7 +232,7 @@ object Spectrum {
         return sum / 6f
     }
 
-    /** Height of bar [i] of [bars]. Reading this in a draw block redraws every frame without recomposing. */
+    // bar height, draw only
     fun band(i: Int, bars: Int): Float {
         tick.longValue
         lastRead = System.nanoTime()
@@ -299,10 +244,7 @@ object Spectrum {
     }
 }
 
-/**
- * Equalizer bars rising from the bottom edge. Silence draws nothing, unless [rest] gives a bar a height to sit at.
- * [still] bars stay at that height instead of following the music.
- */
+// bars
 @Composable
 fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Float = { 0f }, still: Boolean = Motion.effects.beatGlow == 0f) {
     Canvas(modifier) {
@@ -310,7 +252,7 @@ fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Flo
         val width = slot * 0.62f
         for (i in 0 until bars) {
             val height = size.height * if (still) rest(i) else max(rest(i), Spectrum.band(i, bars))
-            if (height < width) continue // anything shorter would just be a dot
+            if (height < width) continue // min height or its a dot
             drawRoundRect(
                 brush,
                 topLeft = Offset(slot * i + (slot - width) / 2, size.height - height),
@@ -318,45 +260,5 @@ fun SpectrumBars(modifier: Modifier, bars: Int, brush: Brush, rest: (Int) -> Flo
                 cornerRadius = CornerRadius(width / 2),
             )
         }
-    }
-}
-
-private val ringBrush = Brush.sweepGradient(Tint.Rainbow + Tint.Rainbow.first())
-
-/** Stands in for missing cover art: [center] ringed by the live spectrum, bass at the top, treble at the bottom. */
-@Composable
-fun SpectrumArt(
-    modifier: Modifier = Modifier,
-    brush: Brush = ringBrush,
-    still: Boolean = false,
-    center: @Composable BoxScope.() -> Unit = { LogoMark(Modifier.fillMaxWidth(0.3f)) },
-) {
-    Box(modifier.background(Brush.radialGradient(listOf(Color(0xFF2A2A30), Bg))), contentAlignment = Alignment.Center) {
-        if (!still) Canvas(Modifier.fillMaxSize()) {
-            val side = size.minDimension
-            val small = side < 200.dp.toPx()
-            val spokes = if (small) 12 else SPECTRUM_BANDS
-            val stroke = side * (if (small) 0.03f else 0.011f)
-            val ring = side * 0.31f
-            val reach = side * 0.16f
-            for (i in 0 until spokes) {
-                val level = Spectrum.band(i, spokes)
-                if (level < 0.02f) continue
-                val length = stroke + reach * level
-                val angle = PI * (i + 0.5) / spokes
-                val x = sin(angle).toFloat()
-                val y = -cos(angle).toFloat()
-                for (mirror in floatArrayOf(-1f, 1f)) {
-                    drawLine(
-                        brush,
-                        start = this.center + Offset(mirror * x * ring, y * ring),
-                        end = this.center + Offset(mirror * x * (ring + length), y * (ring + length)),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
-        }
-        center()
     }
 }

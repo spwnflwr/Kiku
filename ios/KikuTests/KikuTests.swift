@@ -104,7 +104,7 @@ final class KikuTests: XCTestCase {
 
     func testReadsFlacTagsLengthAndCover() {
         var stream = [UInt8](repeating: 0, count: 18)
-        // 44100 Hz (20 bits at byte 10), 88200 samples (36 bits ending at byte 17): two seconds.
+        // 44.1k, 2s
         stream[10] = 0x0A; stream[11] = 0xC4; stream[12] = 0x40
         stream[14] = 0x00; stream[15] = 0x01; stream[16] = 0x58; stream[17] = 0x88
         func littleEndian(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(value >> (8 * $0) & 255) } }
@@ -139,10 +139,10 @@ final class KikuTests: XCTestCase {
         func chartSong(_ name: String, _ genre: String) -> ChartSong { ChartSong(title: name, artist: "x", artURL: "", genre: genre) }
         let chart = [chartSong("Sunny", "Pop"), chartSong("Sad", "R&B/Soul"), chartSong("Loud", "Metal"), chartSong("Soft", "Jazz")]
         let rainy = (0...6).compactMap { pickForToday(chart, weather: .rain, day: $0)?.title }
-        XCTAssertEqual(Set(rainy), ["Sad", "Soft"]) // suits the weather, and changes from day to day
+        XCTAssertEqual(Set(rainy), ["Sad", "Soft"]) // weather + daily
         XCTAssertEqual(pickForToday(chart, weather: .rain, day: 100), pickForToday(chart, weather: .rain, day: 100))
-        XCTAssertEqual(pickForToday(Array(chart.prefix(1)), weather: .snow, day: 0)?.title, "Sunny") // nothing fits: still a song
-        XCTAssertEqual(pickForToday(chart, weather: nil, day: 3)?.title, "Soft") // no weather known: just the chart
+        XCTAssertEqual(pickForToday(Array(chart.prefix(1)), weather: .snow, day: 0)?.title, "Sunny") // still a song
+        XCTAssertEqual(pickForToday(chart, weather: nil, day: 3)?.title, "Soft") // chart only
         XCTAssertNil(pickForToday([], weather: .clear, day: 0))
     }
 
@@ -168,7 +168,7 @@ final class KikuTests: XCTestCase {
 
     // MARK: Network: everything here arrives from strangers
 
-    /// zlib framing around Apple's raw deflate: a header the reader checks, and a trailer it doesn't.
+    // zlib framing
     private func compress(_ bytes: [UInt8]) -> [UInt8] {
         let capacity = bytes.count + 1024
         var out = [UInt8](repeating: 0, count: capacity)
@@ -256,7 +256,7 @@ final class KikuTests: XCTestCase {
     }
 
     func testStringsRoundTripByteForByte() throws {
-        let raw = String(bytes: [0xE9, 0x41, 0xFF], encoding: .isoLatin1)! // not valid UTF-8
+        let raw = String(bytes: [0xE9, 0x41, 0xFF], encoding: .isoLatin1)! // bad utf-8
         XCTAssertEqual(try In(Out().raw(raw).bytes).str(), raw)
         XCTAssertEqual(readable(raw), raw)
         XCTAssertEqual(readable(try In(Out().str("音楽").bytes).str()), "音楽")
@@ -303,7 +303,7 @@ final class KikuTests: XCTestCase {
         ])
         XCTAssertEqual(songs.map(\.sources.count), [2, 1])
         XCTAssertEqual(songs[0].title, "Blinding Lights")
-        XCTAssertEqual(songs[0].best.user, "a") // keeps the incoming best-first order
+        XCTAssertEqual(songs[0].best.user, "a") // order kept
     }
 
     func testAFolderOfSongsIsAnAlbumAndTheFullestCopyWins() {
@@ -315,7 +315,7 @@ final class KikuTests: XCTestCase {
             file("b", "The Weeknd\\After Hours\\01 - Alone Again.mp3"),
             file("c", "Various\\One Track Folder\\01 - Lonely.mp3"),
         ])
-        XCTAssertEqual(albums.count, 1) // a single match isn't an album
+        XCTAssertEqual(albums.count, 1) // 1 match != album
         XCTAssertEqual(albums[0].title, "After Hours")
         XCTAssertEqual(albums[0].tracks[0].user, "b")
         XCTAssertEqual(albums[0].tracks.map(\.title), ["Alone Again", "Too Late", "Hardest To Love"])
@@ -327,7 +327,7 @@ final class KikuTests: XCTestCase {
     func testTextSavedWithTheWrongEncodingReadsRight() {
         XCTAssertEqual(fixMojibake("CANâ€™T SEE"), "CAN’T SEE")
         XCTAssertEqual(fixMojibake("CafÃ© del Mar"), "Café del Mar")
-        XCTAssertEqual(fixMojibake("Beyoncé"), "Beyoncé") // already right: left alone
+        XCTAssertEqual(fixMojibake("Beyoncé"), "Beyoncé") // already fine
         XCTAssertEqual(fixMojibake("中村レコード"), "中村レコード")
         XCTAssertEqual(fixMojibake("Plain"), "Plain")
     }
@@ -338,8 +338,8 @@ final class KikuTests: XCTestCase {
         XCTAssertEqual(networkQuery("Dua Lipa Levitating ft. DaBaby"), "dua lipa levitating")
         XCTAssertEqual(networkQuery("Simon & Garfunkel - The Boxer"), "simon garfunkel boxer")
         XCTAssertEqual(networkQuery("Don't Stop Me Now"), "don stop me now")
-        XCTAssertEqual(networkQuery("Left Behind"), "left behind") // "ft" only counts as a word of its own
-        XCTAssertEqual(networkQuery(" 愛 "), "愛") // nothing would be left, so it goes as typed
+        XCTAssertEqual(networkQuery("Left Behind"), "left behind") // ft as a word
+        XCTAssertEqual(networkQuery(" 愛 "), "愛") // as typed
         XCTAssertEqual(fewerWords("ashe stop wedding"), "stop wedding")
         XCTAssertNil(fewerWords("levitating"))
     }
@@ -354,7 +354,7 @@ final class KikuTests: XCTestCase {
         XCTAssertEqual(otherSources(mp3, all: all).map(\.user), ["a", "c"])
         XCTAssertTrue(otherSources(otherSong, all: all).isEmpty)
         let nameless = file("e", "Music\\!!!.mp3")
-        XCTAssertTrue(otherSources(nameless, all: [nameless, file("f", "Other\\???.mp3")]).isEmpty) // no words to compare
+        XCTAssertTrue(otherSources(nameless, all: [nameless, file("f", "Other\\???.mp3")]).isEmpty) // no words
     }
 
     private func shared(_ name: String, _ size: Int64 = 1) -> SharedFile {
@@ -374,11 +374,11 @@ final class KikuTests: XCTestCase {
         XCTAssertTrue(hit("weeknd blinding"))
         XCTAssertTrue(hit("BLINDING  lights"))
         XCTAssertFalse(hit("weeknd starboy"))
-        XCTAssertFalse(hit("blind")) // whole words only
+        XCTAssertFalse(hit("blind")) // whole words
         XCTAssertTrue(hit("*inding"))
         XCTAssertFalse(hit("blinding -weeknd"))
         XCTAssertTrue(hit("blinding -starboy"))
-        XCTAssertFalse(hit("-starboy")) // nothing actually asked for
+        XCTAssertFalse(hit("-starboy")) // nothing asked
         XCTAssertFalse(hit(""))
         XCTAssertFalse(hit("!!! ???"))
         XCTAssertTrue(NetworkSearch("ac/dc").matches(shared("AC-DC - Thunder.flac").words))
@@ -405,9 +405,9 @@ final class KikuTests: XCTestCase {
         XCTAssertEqual(try reader.str(), "A - One.flac")
         XCTAssertEqual(try reader.u64(), 300)
         XCTAssertEqual(try reader.str(), "")
-        XCTAssertEqual(try reader.u32(), 0) // attributes
+        XCTAssertEqual(try reader.u32(), 0) // attrs
         XCTAssertEqual(try reader.u32(), 0)
-        XCTAssertEqual(try reader.u32(), 0) // private folders
+        XCTAssertEqual(try reader.u32(), 0) // private
         XCTAssertEqual(reader.remaining, 0)
         XCTAssertEqual(try In(sharedListBody([])).u32(), 0)
     }
@@ -421,7 +421,7 @@ final class KikuTests: XCTestCase {
         let other = In(folderContentsBody(token: 9, folder: "C:\\Windows", files: files))
         XCTAssertEqual(try other.u32(), 9)
         XCTAssertEqual(try other.str(), "C:\\Windows")
-        XCTAssertEqual(try other.u32(), 0) // they learn nothing from asking
+        XCTAssertEqual(try other.u32(), 0) // nothing leaks
         XCTAssertEqual(other.remaining, 0)
     }
 
@@ -443,7 +443,7 @@ final class KikuTests: XCTestCase {
     func testLikingMakesOneListThatStaysFirstAndTogglesTheSong() {
         let library = UserLibrary.shared
         let liked = song("A liked one")
-        defer { library.deletePlaylist(id: likedID) } // the tour runs on this same simulator afterwards
+        defer { library.deletePlaylist(id: likedID) } // tour reuses this sim, dont kill it
         XCTAssertFalse(library.isLiked(liked))
         library.toggleLiked(liked)
         XCTAssertTrue(library.isLiked(liked))

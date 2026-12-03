@@ -84,9 +84,9 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// ---------- Choosing the song ----------
+// pick the song
 
-/** The weather, the genres that suit it, and the colours of its card. */
+// weather mood lmao
 enum class Weather(val label: String, val moods: Set<String>, val top: Color, val bottom: Color) {
     Clear("Clear", setOf("Pop", "Dance", "Electronic", "K-Pop", "Latin", "Reggae"), Color(0xFF2E6BE6), Color(0xFF123066)),
     Cloudy("Cloudy", setOf("Alternative", "Singer/Songwriter", "Indie Pop", "Pop"), Color(0xFF4A5A78), Color(0xFF1E2636)),
@@ -95,7 +95,7 @@ enum class Weather(val label: String, val moods: Set<String>, val top: Color, va
     Snow("Snowy", setOf("Christmas", "Holiday", "Classical", "Jazz", "Singer/Songwriter"), Color(0xFF5B7FA6), Color(0xFF1E2F45)),
 }
 
-/** Open-Meteo reports weather as a WMO code. */
+// wmo code
 internal fun weatherFromCode(code: Int): Weather = when (code) {
     0, 1 -> Weather.Clear
     in 51..67, in 80..82 -> Weather.Rain
@@ -106,7 +106,7 @@ internal fun weatherFromCode(code: Int): Weather = when (code) {
 
 internal class ChartSong(val title: String, val artist: String, val artUrl: String, val genre: String)
 
-/** Prefers songs whose genre suits the weather. The day number keeps the pick the same all day and different tomorrow. */
+// day seed so it doesnt change every damn time
 internal fun pickForToday(chart: List<ChartSong>, weather: Weather?, day: Long): ChartSong? {
     if (chart.isEmpty()) return null
     val fitting = chart.filter { weather != null && it.genre in weather.moods }.ifEmpty { chart }
@@ -124,13 +124,9 @@ data class DailyPick(
     val artUrl: String,
 )
 
-// ---------- Fetching it ----------
+// fetch
 
-/**
- * Music of the Day: today's weather (Open-Meteo, free and with no key to leak) plus what's popular in the person's
- * country (Apple's public chart). It's opt-in, runs once a day, and never stores the location. Only coordinates rounded
- * to about 10 km ever leave the phone.
- */
+// music of the day: weather + charts, free shit no keys
 object DailyMusic {
     var turnedOn by mutableStateOf(false); private set
     var hidden by mutableStateOf(false); private set
@@ -164,7 +160,7 @@ object DailyMusic {
         failed = false
     }
 
-    /** The day changed while Kiku stayed open, so yesterday's song makes way for a new one. */
+    // new day new song
     fun dropIfOld() {
         if (pick != null && pick?.day != LocalDate.now().toEpochDay()) pick = null
     }
@@ -187,7 +183,7 @@ object DailyMusic {
             }.getOrNull()
         }
         fun chartFor(country: String) = runCatching { parseChart(httpGet("https://itunes.apple.com/$country/rss/topsongs/limit=25/json")!!) }.getOrNull()
-        // An unsupported country gets an error instead of a chart, so fall back to the US one.
+        // unsupported country → us, whatever
         val chart = chartFor(code) ?: chartFor("us").also { code = "us" } ?: return null
         val today = weather?.let { weatherFromCode(it.getInt("weather_code")) }
         val day = LocalDate.now().toEpochDay()
@@ -216,7 +212,7 @@ object DailyMusic {
         }
     }
 
-    /** The time zone first: a phone's network agrees with it anyway, and it's what emulators with a made-up SIM get right. */
+    // timezone first
     private fun countryCode(context: Context): String {
         val phone = context.getSystemService(TelephonyManager::class.java)
         val zone = runCatching { android.icu.util.TimeZone.getRegion(TimeZone.getDefault().id) }.getOrNull()
@@ -225,7 +221,7 @@ object DailyMusic {
             ?.lowercase() ?: "us"
     }
 
-    /** With no location to go on (refused, or no fix), the main city of the phone's time zone is close enough for the weather. */
+    // no location? fine, timezone city, good enough
     private fun timeZoneCity(country: String): Pair<Double, Double>? = runCatching {
         val zone = TimeZone.getDefault().id
         if ('/' !in zone || zone.startsWith("Etc/")) return null
@@ -235,7 +231,7 @@ object DailyMusic {
         place.getDouble("latitude") to place.getDouble("longitude")
     }.getOrNull()
 
-    /** Rounded to one decimal, about 10 km: enough for the weather, not enough to say where someone is. */
+    // round to ~10km, not a fuckin tracker
     private suspend fun approximateLocation(context: Context): Pair<Double, Double>? {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
@@ -246,7 +242,7 @@ object DailyMusic {
         }.getOrNull()
     }
 
-    @Suppress("DEPRECATION") // the replacement needs Android 11; this works on every version Kiku supports
+    @Suppress("DEPRECATION") // works on old androids, the new api doesnt
     private suspend fun singleFix(manager: LocationManager): Location? = suspendCancellableCoroutine { waiting ->
         val provider = manager.getProviders(true).firstOrNull { it != LocationManager.PASSIVE_PROVIDER }
         if (provider == null) {
@@ -258,7 +254,7 @@ object DailyMusic {
                 if (waiting.isActive) waiting.resume(location)
             }
 
-            // Android 9 and 10 call these and have no default for them.
+            // android 9/10 crash without these, wtf google
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
             override fun onProviderEnabled(provider: String) = Unit
             override fun onProviderDisabled(provider: String) = Unit
@@ -283,7 +279,7 @@ object DailyMusic {
     }
 }
 
-// ---------- The card ----------
+// card
 
 @Composable
 internal fun DailyCard(songs: List<Song>, onPlaySong: (Song) -> Unit, onFindOnline: (String) -> Unit) {
@@ -378,15 +374,15 @@ private fun PickRow(pick: DailyPick, songs: List<Song>, onPlaySong: (Song) -> Un
     }
 }
 
-// ---------- The animated sky behind it ----------
+// sky
 
 @Composable
 private fun WeatherScene(weather: Weather?, isDay: Boolean, modifier: Modifier) {
-    // A gentle 20 frames a second: this sits on the home screen and shouldn't work the phone hard.
+    // 20fps, its a widget not crysis
     val time = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Motion.calm) {
         val start = System.nanoTime()
-        while (!Motion.calm) { // with lighter effects or no animations, the sky stands still
+        while (!Motion.calm) { // still when lighter
             time.floatValue = (System.nanoTime() - start) / 1e9f
             delay(50)
         }
@@ -403,7 +399,7 @@ private fun WeatherScene(weather: Weather?, isDay: Boolean, modifier: Modifier) 
             Weather.Storm -> {
                 clouds(t, 0.1f)
                 rain(t, drops = 60, speed = 1.5f)
-                // A flash every few seconds.
+                // lightning, flashy shit
                 val flash = (t % 5f)
                 if (flash < 0.12f) drawRect(Color.White.copy(alpha = 0.2f * (1f - flash / 0.12f)))
             }

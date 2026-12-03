@@ -11,8 +11,7 @@ private enum PlayerProblem: Error {
     case noAudioOutput
 }
 
-/// Plays the queue through AVAudioEngine, which is what makes the equalizer, the boost and the visualizers possible.
-/// Keeps going with the screen off, with lock-screen and headphone controls.
+// player. avaudioengine so eq/boost/visuals work at all
 @Observable final class Player {
     static let shared = Player()
 
@@ -21,7 +20,7 @@ private enum PlayerProblem: Error {
     private(set) var shuffle = false
     private(set) var repeatMode = RepeatMode.off
     private(set) var duration: Double = 0
-    /// True while there's anything for the visualizers to draw, including a moment after pausing so they can settle.
+    // visuals active
     private(set) var visualsAwake = false
 
     @ObservationIgnored private var queue = [Song]()
@@ -31,7 +30,7 @@ private enum PlayerProblem: Error {
 
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
-    private let input = AVAudioMixerNode() // converts any file's format to the fixed one the effects run in
+    private let input = AVAudioMixerNode() // format converter
     private let eq = AVAudioUnitEQ(numberOfBands: Eq.bandsHz.count)
     private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect,
@@ -46,7 +45,7 @@ private enum PlayerProblem: Error {
     @ObservationIgnored private var file: AVAudioFile?
     @ObservationIgnored private var startFrame: AVAudioFramePosition = 0
     @ObservationIgnored private var idlePosition: Double = 0
-    @ObservationIgnored private var generation = 0 // stale "finished" callbacks from stopped segments are ignored
+    @ObservationIgnored private var generation = 0 // ignore stale callbacks from dead segments
     @ObservationIgnored private var sleepWork: DispatchWorkItem?
 
     private init() {
@@ -128,7 +127,7 @@ private enum PlayerProblem: Error {
         if orderIndex + 1 < order.count {
             orderIndex += 1
         } else {
-            orderIndex = 0 // the skip button always goes somewhere
+            orderIndex = 0 // skip always goes somewhere
         }
         load(queue[order[orderIndex]], autoplay: isPlaying || order.count > 1)
     }
@@ -167,7 +166,7 @@ private enum PlayerProblem: Error {
 
     // MARK: Library changes
 
-    /// Keeps the queue and the lock screen up to date when a song is renamed, without interrupting the music.
+    // rename updates queue
     func sync(with songs: [Song]) {
         let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         queue = queue.map { byID[$0.id] ?? $0 }
@@ -177,7 +176,7 @@ private enum PlayerProblem: Error {
         }
     }
 
-    /// A deleted song leaves the queue, and if it was the one playing, the next one takes over.
+    // deleted song leaves queue
     func remove(_ song: Song) {
         let wasCurrent = current?.id == song.id
         let playingID = current?.id
@@ -208,7 +207,7 @@ private enum PlayerProblem: Error {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .default)
         try session.setActive(true)
-        // Touching a format with no output device behind it would crash the app rather than throw.
+        // no output device = instant crash not an error. apple why
         let hardware = engine.outputNode.outputFormat(forBus: 0)
         guard hardware.sampleRate > 0, hardware.channelCount > 0,
               let stereo = AVAudioFormat(standardFormatWithSampleRate: hardware.sampleRate, channels: 2) else {
@@ -261,7 +260,7 @@ private enum PlayerProblem: Error {
         }
     }
 
-    /// A corrupt or unsupported file shouldn't freeze the player: move on, but give up if nothing in the queue plays.
+    // skip broken files
     private func couldntPlay() {
         AppUI.shared.say("Couldn't play this song")
         file = nil
@@ -309,7 +308,7 @@ private enum PlayerProblem: Error {
             orderIndex = 0
             load(queue[order[0]], autoplay: true)
         } else {
-            // The end of the queue: stay on the last song, back at its start.
+            // end of queue
             idlePosition = 0
             startFrame = 0
             reschedule()
@@ -333,7 +332,7 @@ private enum PlayerProblem: Error {
 
     // MARK: Sound
 
-    /// Volume past the system maximum is amplified here; the limiter after it stops the peaks clipping harshly.
+    // boost + limiter so it doesnt clip like garbage
     func applySound() {
         for (band, level) in Eq.shared.levels.enumerated() { eq.bands[band].gain = level }
         eq.globalGain = 20 * log10(Float(Loudness.shared.percent) / 100)
@@ -355,14 +354,14 @@ private enum PlayerProblem: Error {
                 self.resume()
             }
         }
-        // Pulling out headphones pauses, instead of suddenly playing out loud.
+        // unplug = pause, no surprise speaker blast
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
                   self?.isPlaying == true else { return }
             self?.pause()
         }
-        // Switching outputs stops the engine; carry on from the same spot.
+        // route change kills the engine, resume
         center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, let file = self.file else { return }
             let wasPlaying = self.isPlaying
@@ -434,13 +433,13 @@ private enum PlayerProblem: Error {
 
 // MARK: - Equalizer and boost
 
-/// Unlike the boost, the equalizer stays how you left it.
+// eq persists
 @Observable final class Eq {
     static let shared = Eq()
     static let bandsHz: [Float] = [60, 230, 910, 3600, 14000]
     static let minLevel: Float = -15
     static let maxLevel: Float = 15
-    /// Presets for the sound itself, the same as Kiku's on Windows; the genre ones were taken out.
+    // same presets as windows
     static let presets: [(name: String, levels: [Float])] = [
         ("Flat", [0, 0, 0, 0, 0]),
         ("Normal", [3, 0, 0, 0, 3]),
@@ -481,7 +480,7 @@ private enum PlayerProblem: Error {
     }
 }
 
-/// Deliberately not saved: starting each session at 100% means a forgotten boost can't blast a new pair of headphones.
+// boost NOT saved so new headphones dont get destroyed
 @Observable final class Loudness {
     static let shared = Loudness()
     static let maxPercent = 300

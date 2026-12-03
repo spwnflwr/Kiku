@@ -67,11 +67,21 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import java.time.LocalTime
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 
-/** The songs played lately, newest first, by file path, kept between runs for the Home page. */
+// recently played
 object History {
     var recent by mutableStateOf(emptyList<String>()); private set
-    /** How many times each song has been played, by path: how popular it is, for suggestions. */
+    // play counts
     var plays by mutableStateOf(emptyMap<String, Int>()); private set
     private var prefs: SharedPreferences? = null
 
@@ -84,23 +94,23 @@ object History {
     }
 
     fun played(song: Song) {
-        if (song.online != null) return // only passing through from Online
+        if (song.online != null) return // online only
         plays = plays + (song.path to (plays[song.path] ?: 0) + 1)
         recent = (listOf(song.path) + recent.filterNot { it == song.path }).take(30)
         prefs?.edit()?.putString("recent", JSONArray(recent).toString())?.putString("plays", JSONObject(plays).toString())?.apply()
     }
 }
 
-/** A row that scrolls sideways keeps a sideways swipe to itself: it never turns the page, even at its ends. */
+// sideways rows keep their swipe, dont touch
 internal val KeepSwipe = object : NestedScrollConnection {
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = Offset(available.x, 0f)
     override suspend fun onPostFling(consumed: Velocity, available: Velocity) = Velocity(available.x, 0f)
 }
 
-/** Goes up each time the open tab is tapped again, asking its list to go back to the top. */
+// tab retap counter
 internal val LocalToTop = compositionLocalOf { 0 }
 
-/** Scrolls [list] back to the top when the tab is tapped again; not when the page comes back on screen. */
+// retap = top
 @Composable
 internal fun FollowToTop(list: LazyListState) {
     val asked = LocalToTop.current
@@ -113,11 +123,11 @@ internal fun FollowToTop(list: LazyListState) {
 }
 
 private suspend fun toTop(list: LazyListState) {
-    if (list.firstVisibleItemIndex > 12) list.scrollToItem(8) // a long way: jump most of it, then glide the rest
+    if (list.firstVisibleItemIndex > 12) list.scrollToItem(8) // jump then glide, scrolling 500 rows is slow as shit
     list.animateScrollToItem(0)
 }
 
-/** A round button that appears once a list is scrolled a way down, and takes it back to the top. */
+// back to top
 @Composable
 internal fun BoxScope.BackToTop(list: LazyListState, bottomPadding: Dp) {
     val scope = rememberCoroutineScope()
@@ -133,13 +143,16 @@ internal fun BoxScope.BackToTop(list: LazyListState, bottomPadding: Dp) {
     }
 }
 
-/** Where Kiku opens: a greeting, Music of the Day, then shelves of what was played lately, what's new, the playlists and the genres. */
+// home
 @Composable
 internal fun HomeScreen(
     songs: List<Song>?,
     userName: String,
+    currentId: Long?,
+    isPlaying: Boolean,
     bottomPadding: Dp,
     actions: SongActions,
+    onToggle: () -> Unit,
     onSettings: () -> Unit,
     onFindOnline: (String) -> Unit,
     onOpenCollection: (String) -> Unit,
@@ -172,6 +185,13 @@ internal fun HomeScreen(
                     IconButton(onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
                 }
             }
+            // last song = big card, the rest go in jump back in. no repeats
+            played.firstOrNull()?.let { last ->
+                item(key = "hero", contentType = "hero") {
+                    val current = last.id == currentId
+                    Hero(last, current, current && isPlaying) { if (current) onToggle() else actions.play(played, 0) }
+                }
+            }
             if (all.isNotEmpty()) item(contentType = "shuffle") {
                 PillButton("Shuffle everything", Icons.Rounded.Shuffle, Accent, Color.Black, Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) { actions.shuffle(all) }
             }
@@ -181,8 +201,8 @@ internal fun HomeScreen(
                     actions.play(order, order.indexOf(song))
                 })
             }
-            if (played.isNotEmpty()) shelf("Jump back in") {
-                items(played, key = { "p" + it.path }) { song -> SongCard(song, onMenu = { menuSong = song }) { actions.play(played, played.indexOf(song)) } }
+            if (played.size > 1) shelf("Jump back in") {
+                items(played.drop(1), key = { "p" + it.path }) { song -> SongCard(song, onMenu = { menuSong = song }) { actions.play(played, played.indexOf(song)) } }
             }
             if (added.isNotEmpty()) shelf("Recently added") {
                 items(added, key = { "a" + it.path }) { song -> SongCard(song, onMenu = { menuSong = song }) { actions.play(added, added.indexOf(song)) } }
@@ -194,11 +214,9 @@ internal fun HomeScreen(
                 }
             }
             if (genres.size > 1) shelf("Genres") {
-                items(genres, key = { "g" + it.first }) { (genre, inIt) ->
-                    CollectionTile(genre, songCount(inIt.size), inIt, null) { onOpenCollection("g:$genre") }
-                }
+                items(genres, key = { "g" + it.first }) { (genre, inIt) -> GenreTile(genre, inIt) { onOpenCollection("g:$genre") } }
             }
-            // Here beside the genres now, rather than on the Playlists tab.
+            // genres moved here, dont ask
             if (all.isNotEmpty() && !GenreSorter.arranged) item(contentType = "action") {
                 Box(Modifier.padding(top = 14.dp)) {
                     ActionRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online") { GenreSorter.answer(true) }
@@ -214,7 +232,7 @@ internal fun HomeScreen(
     }
 }
 
-/** A titled row of cards that scrolls sideways. */
+// shelf
 internal fun LazyListScope.shelf(title: String, cards: LazyListScope.() -> Unit) {
     item(key = "shelf $title", contentType = "shelf") {
         Column(Modifier.padding(top = 22.dp)) {
@@ -226,7 +244,7 @@ internal fun LazyListScope.shelf(title: String, cards: LazyListScope.() -> Unit)
 
 private val CardSide = 140.dp
 
-/** A song as a cover with its name under it: a tap plays it, a long press opens its menu. */
+// song card, long press = menu
 @Composable
 internal fun SongCard(song: Song, onMenu: () -> Unit, onPlay: () -> Unit) {
     Column(Modifier.width(CardSide).bounceClick(onMenu, onPlay)) {
@@ -244,5 +262,54 @@ private fun CollectionTile(name: String, detail: String, songs: List<Song>, play
         Spacer(Modifier.height(8.dp))
         Text(name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(detail, fontSize = 12.sp, color = Subtle, maxLines = 1)
+    }
+}
+
+// big last-played card, its cover blurred behind. grows w/ big fonts, no fixed height
+@Composable
+private fun Hero(song: Song, current: Boolean, playing: Boolean, onPlay: () -> Unit) {
+    val art = rememberArt(song.id, 320)
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp).fillMaxWidth().heightIn(min = 156.dp)
+            .shadow(16.dp, shape).clip(shape).background(Brush.linearGradient(listOf(Color(0xFF0E2266), Color(0xFF050A1F)))),
+    ) {
+        art?.let { Image(it.ambient, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+        // words stay readable on any cover
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.62f), Color.Black.copy(alpha = 0.18f)))))
+        Box(Modifier.matchParentSize().border(1.dp, Color.White.copy(alpha = 0.12f), shape))
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            ArtImage(art, Modifier.size(124.dp).shadow(16.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)), live = playing)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (current) "NOW PLAYING" else "LAST PLAYED", fontSize = 11.sp, letterSpacing = 1.3.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.75f))
+                Text(song.title, fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                Text(song.artist, fontSize = 13.sp, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(12.dp))
+                PillButton(if (playing) "Pause" else "Play", if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, Accent, Color.Black, Modifier.width(118.dp), onPlay)
+            }
+        }
+    }
+}
+
+// genre card spotify-browse style, cover tilted in the corner
+@Composable
+private fun GenreTile(genre: String, songs: List<Song>, onOpen: () -> Unit) {
+    val art = rememberArt(songs.firstOrNull()?.id, 160)
+    val base = art?.color ?: DefaultArtColor
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier.size(width = 156.dp, height = 96.dp).bounceClick(onOpen).shadow(8.dp, shape).clip(shape)
+            .background(Brush.linearGradient(listOf(base.darken(0.1f), base.darken(0.62f)))),
+    ) {
+        ArtImage(
+            art,
+            Modifier.align(Alignment.BottomEnd).offset(x = 14.dp, y = 6.dp).size(62.dp)
+                .graphicsLayer { rotationZ = 24f }.shadow(8.dp, RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)),
+        )
+        Column(Modifier.padding(12.dp)) {
+            Text(genre, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(songCount(songs.size), fontSize = 12.sp, color = Color.White.copy(alpha = 0.75f))
+        }
     }
 }

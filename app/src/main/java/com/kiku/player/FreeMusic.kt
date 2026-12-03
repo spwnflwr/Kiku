@@ -20,27 +20,22 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * A song or radio station that plays straight from the internet. Each comes from a catalog that offers its music to
- * apps for free and lawfully: artists' own uploads on Audius, Creative Commons music found through Openverse (from
- * Jamendo, ccMixter, Wikimedia Commons and Freesound), and the public streams of radio stations listed by
- * radio-browser.info.
- */
+// free song or radio station
 data class FreeTrack(
-    /** Unique across the catalogs, like "audius:95wro". */
+    // id like audius:xyz
     val key: String,
     val title: String,
     val artist: String,
     val album: String,
-    /** 0 for a station, which never ends. */
+    // 0 = radio, never ends
     val durationMs: Long,
     val streamUrl: String,
     val artUrl: String?,
-    /** Where it's from, as people know it: "Audius", "Jamendo", "Radio". */
+    // source name
     val source: String,
-    /** The Creative Commons licence it's shared under, whose terms ask for this credit; null where the catalog's own terms cover playing it. */
+    // cc licence
     val license: String? = null,
-    /** For a station: its country and sound quality. Its kind of music is its [artist]. */
+    // station info
     val details: String = "",
 ) {
     val live get() = key.startsWith("radio:")
@@ -49,13 +44,13 @@ data class FreeTrack(
 private const val AUDIUS = "https://api.audius.co/v1"
 private const val OPENVERSE = "https://api.openverse.org/v1/audio/"
 private const val RADIO = "https://all.api.radio-browser.info/json"
-private const val APP_NAME = "Kiku" // Audius asks every app to say who it is
+private const val APP_NAME = "Kiku" // audius wants us to say hi
 private const val STATION_ORDER = "hidebroken=true&is_https=true&order=clickcount&reverse=true&limit=30"
 private val AUDIUS_ID = Regex("[A-Za-z0-9]{1,32}")
 private val STATION_ID = Regex("[0-9a-fA-F-]{36}")
 private val COUNTRY = Regex("[A-Z]{2}")
 
-// org.json's optString turns JSON null into the text "null", hence isNull.
+// optString returns the string "null" ffs, hence isNull
 private fun JSONObject.field(key: String) = if (isNull(key)) null else optString(key).trim().ifEmpty { null }
 
 private fun isHttps(url: String) = url.startsWith("https://")
@@ -65,7 +60,7 @@ internal fun parseAudius(json: String): List<FreeTrack> {
     return (0 until list.length()).mapNotNull { i ->
         val t = list.optJSONObject(i) ?: return@mapNotNull null
         val id = t.field("id")?.takeIf { AUDIUS_ID.matches(it) } ?: return@mapNotNull null
-        // Only whole songs anyone may hear: not ones still being processed, deleted, or kept for buyers or followers.
+        // only full public songs, no paywalled crap
         val open = t.optBoolean("is_streamable") && !t.optBoolean("is_delete") && t.isNull("stream_conditions") &&
             t.optJSONObject("access")?.optBoolean("stream", true) != false
         if (!open) return@mapNotNull null
@@ -107,7 +102,7 @@ internal fun parseOpenverse(json: String): List<FreeTrack> {
     }
 }
 
-/** "by-nc-sa" and "3.0" become "CC BY-NC-SA 3.0", the way the licences name themselves. */
+// licence name
 internal fun licenseName(license: String?, version: String?) = when (license?.lowercase()) {
     null -> null
     "cc0" -> "CC0"
@@ -119,7 +114,7 @@ internal fun parseStations(json: String): List<FreeTrack> {
     val list = JSONArray(json)
     return (0 until list.length()).mapNotNull { i ->
         val s = list.optJSONObject(i) ?: return@mapNotNull null
-        // Encrypted streams only, and not the segmented (HLS) kind, which needs a part of the player Kiku leaves out.
+        // https only, no hls shit
         if (s.optInt("hls") != 0 || s.optInt("lastcheckok", 1) != 1) return@mapNotNull null
         val tags = s.field("tags").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(2)
             .joinToString(", ") { it.replaceFirstChar(Char::uppercase) }
@@ -139,11 +134,11 @@ internal fun parseStations(json: String): List<FreeTrack> {
     }
 }
 
-/** Songs from every catalog in one list, best match first. A list of what's popular keeps the order it came in. */
+// all catalogs merged
 internal fun rankFree(tracks: List<FreeTrack>, query: String) =
     if (query.isBlank()) tracks else tracks.sortedByDescending { relevance(it.title, it.artist, query) }
 
-/** A picture from the internet, for a cover: https only, and nothing that could be large enough to strain memory. */
+// cover pic, https + not huge or memory dies
 internal fun downloadPicture(url: String): ByteArray? {
     if (!isHttps(url)) return null
     val conn = URL(url).openConnection() as HttpURLConnection
@@ -168,29 +163,29 @@ internal fun downloadPicture(url: String): ByteArray? {
     }
 }
 
-/** Searching the free catalogs, and playing what they have. */
+// free music search
 object FreeMusic {
-    /** What [songs] and [stations] answer: a search, "" for what's popular, or null before anything was asked. */
+    // current query
     var query by mutableStateOf<String?>(null); private set
     var songs by mutableStateOf<List<FreeTrack>>(emptyList()); private set
     var stations by mutableStateOf<List<FreeTrack>>(emptyList()); private set
     var findingSongs by mutableStateOf(false); private set
     var findingStations by mutableStateOf(false); private set
-    /** No catalog could be reached, so an empty list doesn't mean there's nothing. */
+    // everything offline, rip
     var songsUnreachable by mutableStateOf(false); private set
     var stationsUnreachable by mutableStateOf(false); private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
-    /** Counts searches, so a slow answer to an older one can't land in the lists of a newer one. */
+    // search counter so old slow answers dont fuck up new ones
     @Volatile private var generation = 0
-    /** Songs started from here, by media ID, so the player can show them though they're not in the library. */
+    // songs by media id
     private val playing = ConcurrentHashMap<String, Song>()
 
-    /** An empty search goes back to what's popular. */
+    // empty = popular
     fun search(text: String) = start(text.trim())
 
-    /** What's popular, for an Online page nobody has searched on yet, or whose last try couldn't reach anything. */
+    // popular stuff
     fun showPopular() {
         if (query == null || (query == "" && songsUnreachable && stationsUnreachable)) start("")
     }
@@ -217,7 +212,7 @@ object FreeMusic {
                     songsUnreachable = unreachable
                 }
             }
-            // A station whose name matches comes before one that only plays that kind of music.
+            // name match first
             gather(mine, stationSources, { it.distinctBy(FreeTrack::key) }) { found, done, unreachable ->
                 stations = found
                 if (done) {
@@ -228,10 +223,7 @@ object FreeMusic {
         }
     }
 
-    /**
-     * Asks every source at once, and publishes the list again as each one answers, so the quickest catalog's songs
-     * appear without waiting for the slowest. The results keep the order of [sources], whatever order they arrive in.
-     */
+    // ask everyone at once, show whoever answers first
     private fun CoroutineScope.gather(
         search: Int,
         sources: List<() -> List<FreeTrack>>,
@@ -245,7 +237,7 @@ object FreeMusic {
             launch {
                 val got = runCatching(source).getOrNull()
                 synchronized(this@FreeMusic) {
-                    if (!isActive || search != generation) return@launch // a newer search has taken over
+                    if (!isActive || search != generation) return@launch // newer search took over, fuck this one
                     answers[index] = got.orEmpty()
                     answered++
                     if (got == null) failed++
@@ -264,17 +256,17 @@ object FreeMusic {
     private fun stationsNamed(q: String) = parseStations(fetch("$RADIO/stations/search?name=${enc(q)}&$STATION_ORDER"))
     private fun stationsTagged(q: String) = parseStations(fetch("$RADIO/stations/search?tag=${enc(q.lowercase())}&$STATION_ORDER"))
 
-    /** The country's favourite stations first, from the phone's region setting, then the world's. */
+    // local stations first
     private fun popularStations(): List<FreeTrack> {
         val country = Locale.getDefault().country.takeIf { COUNTRY.matches(it) }
         val local = country?.let { runCatching { parseStations(fetch("$RADIO/stations/search?countrycode=$it&$STATION_ORDER")) }.getOrNull() }.orEmpty()
         return if (local.size >= 10) local else local + parseStations(fetch("$RADIO/stations/search?$STATION_ORDER"))
     }
 
-    /** The ID [track] plays under. Negative, so it can never be a library song's. */
+    // negative id so it never clashes with a library song
     fun idOf(track: FreeTrack) = UUID.nameUUIDFromBytes(track.key.toByteArray()).mostSignificantBits or Long.MIN_VALUE
 
-    /** The player's songs for [tracks], remembered so the player can show them. */
+    // remember tracks
     fun asSongs(tracks: List<FreeTrack>): List<Song> = tracks.map { track ->
         Song(
             id = idOf(track),
@@ -292,7 +284,7 @@ object FreeMusic {
     fun songOf(mediaId: String?): Song? = mediaId?.let { playing[it] }
     fun songOf(id: Long): Song? = playing[id.toString()]
 
-    /** radio-browser.info asks apps to count each time a station is played: that's how its list knows what's popular. */
+    // radio-browser wants a click count, fine
     fun countPlay(track: FreeTrack) {
         if (track.live) scope.launch { runCatching { httpGet("$RADIO/url/${track.key.removePrefix("radio:")}") } }
     }

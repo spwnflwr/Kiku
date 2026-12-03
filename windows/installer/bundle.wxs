@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  The installer people download: Kiku's MSI, made by jpackage, inside a Burn bundle whose screens are Kiku's own
-  (Setup.cs and Setup.xaml). The MSI still does the real work: the files, the shortcuts, and replacing an older Kiku,
-  including the 1.5 and earlier ones that were the MSI alone. The packageInstaller task in windows/build.gradle.kts
-  passes in the variables.
--->
+<!-- burn bundle around jpackage msi -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <!-- Never change the UpgradeCode: it's how a newer installer knows it replaces this one. -->
+  <!-- NEVER change UpgradeCode or updates break -->
   <Bundle Name="Kiku" Version="$(var.Version)" Manufacturer="hannya-man" UpgradeCode="{41E18C13-7B5C-4AA7-9760-9A7367DDF572}"
           IconSourceFile="$(var.Icon)" Copyright="Copyright (c) 2026 hannya-man. MIT License." DisableModify="yes">
     <BootstrapperApplicationRef Id="ManagedBootstrapperApplicationHost">
@@ -14,20 +9,20 @@
       <Payload SourceFile="$(var.Here)\BootstrapperCore.config" />
     </BootstrapperApplicationRef>
 
-    <!-- Burn asks which package would bring .NET. None: every Windows Kiku runs on (10 and 11) has .NET 4 built in. -->
+    <!-- .net 4 is already on every windows, skip it -->
     <WixVariable Id="WixMbaPrereqPackageId" Value="None" />
     <WixVariable Id="WixMbaPrereqLicenseUrl" Value="https://dotnet.microsoft.com/download/dotnet-framework" />
 
-    <!-- The screens set this; installing quietly (/quiet) uses it as it is. -->
+    <!-- folder var -->
     <Variable Name="InstallFolder" Type="string" Value="[LocalAppDataFolder]Kiku" />
-    <!-- Shared by every version of Kiku's MSI, so the screens can ask Windows where an installed Kiku is. -->
+    <!-- msi upgrade code -->
     <Variable Name="KikuUpgradeCode" Type="string" Value="$(var.UpgradeCode)" />
-    <!-- The MSI's SHA-256 as built, and where Burn puts its copy while installing, so the screens can check that copy. -->
+    <!-- msi sha + cache path -->
     <Variable Name="KikuMsiSha256" Type="string" Value="$(var.MsiSha256)" />
     <Variable Name="KikuMsiCache" Type="string" Value="Kiku-$(var.Version)" />
 
     <Chain>
-      <!-- Windows Installer keeps its own copy for removing Kiku later, so Burn needn't keep another 80 MB. -->
+      <!-- dont cache the msi, 80mb of nope -->
       <MsiPackage Id="Kiku" SourceFile="$(var.Msi)" Compressed="yes" Vital="yes" Cache="no" CacheId="Kiku-$(var.Version)">
         <MsiProperty Name="INSTALLDIR" Value="[InstallFolder]" />
       </MsiPackage>

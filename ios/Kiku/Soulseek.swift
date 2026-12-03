@@ -5,16 +5,9 @@ import Foundation
 import Network
 import Observation
 
-/*
- * The Online tab: a client for the Soulseek peer-to-peer network, written from the community protocol documentation at
- * https://nicotine-plus.org/doc/SLSKPROTOCOL.html
- *
- * It is outbound only. There is no listening socket, so nothing on the internet can open a connection to the phone;
- * peers reach us by asking the server to tell us to dial them, the same path every firewalled client uses.
- * Nothing is shared unless the person turns sharing on, and then only what Kiku itself downloaded.
- */
+// soulseek client (nicotine+ docs)
 
-// The documentation reserves major version 177 for new clients; never reuse another client's numbers.
+// 177 is ours
 private let clientMajor = 177
 private let clientMinor = 19273
 
@@ -87,10 +80,10 @@ enum SocketError: Error {
     case failed
 }
 
-/// A plain blocking TCP socket, for code that reads one thing after another on its own thread.
+// blocking socket
 final class BlockingSocket {
     private let lock = NSLock()
-    private let writing = NSLock() // two threads can answer on one connection; their messages mustn't interleave
+    private let writing = NSLock() // no interleaving
     private let descriptor: Int32
     private var closed = false
 
@@ -98,7 +91,7 @@ final class BlockingSocket {
 
     deinit { close() }
 
-    /// Going through getaddrinfo even for raw addresses is what makes IPv4 peers reachable on IPv6-only mobile networks.
+    // getaddrinfo or ipv6-only carriers break everything
     static func open(host: String, port: Int, timeoutSeconds: Int32) throws -> BlockingSocket {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
@@ -113,7 +106,7 @@ final class BlockingSocket {
                 if connect(descriptor, address.pointee, timeoutSeconds) {
                     var on: Int32 = 1
                     let size = socklen_t(MemoryLayout<Int32>.size)
-                    // Without this, writing to a peer that hung up would kill the whole app.
+                    // SIGPIPE would kill the whole app lol, ignore it
                     setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, size)
                     setsockopt(descriptor, SOL_SOCKET, SO_KEEPALIVE, &on, size)
                     return BlockingSocket(descriptor: descriptor)
@@ -163,7 +156,7 @@ final class BlockingSocket {
         }
     }
 
-    /// Reads whatever has arrived, up to `limit` bytes. Throws when the connection ends.
+    // read up to limit
     func readSome(into buffer: UnsafeMutableRawPointer, limit: Int) throws -> Int {
         while true {
             let count = Darwin.recv(descriptor, buffer, limit, 0)
@@ -194,7 +187,7 @@ final class BlockingSocket {
         }
     }
 
-    /// Also wakes any thread blocked reading from it.
+    // wakes readers
     func close() {
         lock.lock()
         defer { lock.unlock() }
@@ -211,13 +204,13 @@ enum Stage {
     case connecting, queued, downloading, done, failed
 }
 
-/// One download. The worker threads go through the lock; the screen reads the observed copies, which only change on the main thread.
+// download, lock for workers
 @Observable final class Download: Identifiable {
     let id: String
     let others: [SearchResult]
-    /// Whose copy this is. It changes if that person can't send it and someone else has the song.
+    // current source
     private(set) var result: SearchResult
-    /// Every copy asked for so far, so the screen can follow the download and nobody gets asked twice.
+    // all requested
     private(set) var tried: Set<String>
     private(set) var stage = Stage.connecting
     private(set) var note: String?
@@ -255,7 +248,7 @@ enum Stage {
     var isConnecting: Bool { locked { workerStage == .connecting } }
     var isQueued: Bool { locked { workerStage == .queued } }
     var size: Int64 { locked { workerTotal } }
-    /// The copy the worker threads are fetching. `result` catches up on the main thread.
+    // worker copy
     var source: SearchResult { locked { workerResult } }
     var heardBack: Bool { locked { workerHeardBack } }
     var refused: Bool { locked { workerRefused } }
@@ -264,7 +257,7 @@ enum Stage {
     func markHeardBack() { locked { workerHeardBack = true } }
     func markRefused() { locked { workerRefused = true } }
 
-    /// Moves on to someone else's copy of the same song.
+    // next source
     func switchTo(_ next: SearchResult) {
         locked {
             workerResult = next
@@ -327,17 +320,17 @@ enum NetLink {
     private(set) var searching = false
     private(set) var lastQuery = ""
     private(set) var results = [SearchResult]()
-    /// What Kiku searched for as well, when nothing had every word.
+    // fallback query
     private(set) var alsoTried: String?
     private(set) var downloads = [Download]()
-    /// The person's choice. Off until they turn it on, and it only runs on a connection without data charges.
+    // sharing switch
     private(set) var sharing = false
-    /// False while sharing is switched on but waiting for Wi-Fi.
+    // waiting for wifi
     private(set) var shareRunning = false
     private(set) var sharedCount = 0
     private(set) var sendingNow: String?
 
-    /// An answer any number of threads can wait for.
+    // waitable answer
     private final class Waiter<Value> {
         private let group = DispatchGroup()
         private let lock = NSLock()
@@ -372,7 +365,7 @@ enum NetLink {
     @ObservationIgnored private var allowPrivatePeers = false
     private let loginLock = NSLock()
 
-    // Everything below is shared between worker threads, and guarded by this lock.
+    // lock for everything below, dont touch without it
     private let state = NSLock()
     @ObservationIgnored private var server: BlockingSocket?
     @ObservationIgnored private var myName = ""
@@ -388,7 +381,7 @@ enum NetLink {
     @ObservationIgnored private var workerDownloads = [Download]()
     @ObservationIgnored private var lastSearchAt = Date.distantPast
     @ObservationIgnored private var reconnecting = false
-    /// A refused login won't fix itself, and taking the account back from another device isn't Kiku's call to make.
+    // dont fight a refused login
     @ObservationIgnored private var mayConnectAlone = true
     @ObservationIgnored private var sharingOn = false
     @ObservationIgnored private var cheapNetwork = false
@@ -406,7 +399,7 @@ enum NetLink {
     private let shareLock = NSLock()
     private let network = NWPathMonitor()
 
-    /// Popular searches trigger hundreds of peers at once; past this limit the extras are simply declined.
+    // peer cap
     private let searchPeers: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 24
@@ -419,7 +412,7 @@ enum NetLink {
         sharingOn = sharing
     }
 
-    /// Sharing pauses by itself on mobile data or Low Data Mode, and picks up again on Wi-Fi.
+    // pause on cellular/low data
     func start() {
         network.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
@@ -450,7 +443,7 @@ enum NetLink {
         Thread.detachNewThread(work)
     }
 
-    /// Debug builds only: "host:port" of a local test server to use instead of the real network.
+    // debug test server
     func useServer(_ hostAndPort: String) {
         let parts = hostAndPort.split(separator: ":")
         guard parts.count == 2, let port = Int(parts[1]) else { return }
@@ -460,13 +453,11 @@ enum NetLink {
 
     // MARK: Account and server connection
 
-    /// With no password, Kiku makes a strong one and a free name becomes a new account: most people have no account and
-    /// shouldn't have to invent a password. A person still chooses the name, because the network's rules disallow
-    /// automatically created accounts. It's only kept once the server accepts it.
+    // no password = make one
     func signIn(user: String, password: String?) {
         background { [self] in
             let secret = password ?? Secrets.newPassword()
-            // Before signing in: a new account whose password can't be kept would be lost the moment Kiku closes.
+            // save pw first
             guard Secrets.save(user: user, password: secret) else {
                 ui { self.loginError = "This phone couldn't store your account safely." }
                 return
@@ -480,7 +471,7 @@ enum NetLink {
     }
 
     func signOut() {
-        switchSharing(false) // it was agreed to for this account: a new one gets asked again
+        switchSharing(false) // asked once per account
         locked { server }?.close()
         Secrets.clear()
         account = nil
@@ -493,7 +484,7 @@ enum NetLink {
     private func connect() -> Bool {
         if locked({ server }) != nil { return true }
         guard let saved = Secrets.load() else {
-            ui { if self.account != nil { self.signOut() } } // the keychain lost it, so this login can never work again
+            ui { if self.account != nil { self.signOut() } } // keychain lost it, dead login
             return false
         }
         return login(user: saved.user, password: saved.password, creating: false)
@@ -537,7 +528,7 @@ enum NetLink {
                 socket.close()
                 return false
             }
-            // We never accept connections, so this advertised port stays closed and peers fall back to asking us to dial.
+            // we never listen
             try socket.write(message(codeSetPort) { $0.u32(2234) })
             try socket.write(message(codeSetStatus) { $0.u32(2) })
             let shared = sharingNow ? shareIndex(fresh: true).count : 0
@@ -577,7 +568,7 @@ enum NetLink {
 
     private func openServerSocket() -> BlockingSocket? {
         #if DEBUG
-        // With sharing on, a debug build would sign in by itself at launch. Without a test server it must never reach the real network.
+        // debug must NEVER hit the real network
         if !allowPrivatePeers { return nil }
         #endif
         for endpoint in endpoints {
@@ -587,11 +578,11 @@ enum NetLink {
     }
 
     private func send(_ bytes: [UInt8]) {
-        guard let socket = locked({ server }) else { return } // offline: whoever is waiting on the reply times out
+        guard let socket = locked({ server }) else { return } // offline
         do {
             try socket.write(bytes)
         } catch {
-            socket.close() // wakes readServer, which cleans up
+            socket.close() // wakes readServer
         }
     }
 
@@ -614,7 +605,7 @@ enum NetLink {
                 }
             }
         } catch {
-            // dropped connection: handled below
+            // dropped
         }
         socket.close()
         let (wasCurrent, oldParent) = locked { () -> (Bool, BlockingSocket?) in
@@ -625,12 +616,12 @@ enum NetLink {
             if relogged { mayConnectAlone = false }
             return (current, parent)
         }
-        oldParent?.close() // a new login starts the search tree over
+        oldParent?.close() // new search tree
         if wasCurrent { ui { self.link = relogged ? .signedInElsewhere : .offline } }
         if !relogged { stayConnected() }
     }
 
-    /// Waiting downloads and sharing both depend on the server, the only way anyone can reach the phone.
+    // keep server
     private func stayConnected() {
         let first = locked { () -> Bool in
             if reconnecting { return false }
@@ -650,7 +641,7 @@ enum NetLink {
             Thread.sleep(forTimeInterval: 60)
             let idle = locked { Date().timeIntervalSince(lastUsed) >= 10 * 60 && !workerDownloads.contains { $0.active } && !(sharingOn && cheapNetwork) }
             if idle {
-                socket.close() // don't sit online for no reason
+                socket.close() // go offline when idle
                 return
             }
             send(message(codePing))
@@ -722,7 +713,7 @@ enum NetLink {
         locked { workerDownloads.contains { $0.active && $0.source.user == user } }
     }
 
-    /// The server says a peer wants to reach us. We only dial for a search or download of ours, or when sharing is on.
+    // connect request
     private func onDialRequest(user: String, kind: String, address: Int, port: Int, token: Int) {
         let forDownload = hasActiveDownload(user)
         let host = dottedQuad(address)
@@ -751,7 +742,7 @@ enum NetLink {
             return
         }
         defer { socket.close() }
-        // A misbehaving peer only ever costs its own connection.
+        // bad peer only kills itself
         try? socket.write(pierceFirewall(token))
         try? talkToPeer(user: user, socket: socket)
     }
@@ -761,7 +752,7 @@ enum NetLink {
             let size = try socket.readU32() - 4
             let code = try socket.readU32()
             guard (0...maxPeerMessage).contains(size) else { return }
-            // Only search results are ever big. Setting aside megabytes for anything else, on a stranger's say-so, would be a free way to exhaust memory.
+            // only search results can be big
             if size > maxSmallMessage && code != peerSearchResponse {
                 try socket.discard(size)
                 continue
@@ -769,7 +760,7 @@ enum NetLink {
             switch code {
             case peerSearchResponse:
                 try addResults(try socket.read(size), user: user)
-                if !hasActiveDownload(user) { return } // done with this peer: free the slot
+                if !hasActiveDownload(user) { return } // free slot
             case peerTransferRequest:
                 try onTransferRequest(user: user, reader: In(try socket.read(size)), socket: socket)
             case peerQueuePlace:
@@ -812,7 +803,7 @@ enum NetLink {
                     let (waiting, free) = locked { (uploadQueue.count, uploadSocket == nil) }
                     try socket.write(message(peerUserInfo) {
                         $0.str("")
-                        $0.u8(0) // no picture
+                        $0.u8(0) // no pic
                         $0.u32(1)
                         $0.u32(waiting)
                         $0.u8(free ? 1 : 0)
@@ -849,7 +840,7 @@ enum NetLink {
     func search(_ query: String) {
         let text = query.trimmed
         let now = Date()
-        if text.isEmpty || now.timeIntervalSince(lastSearchAt) < 2 { return } // be gentle with a shared network
+        if text.isEmpty || now.timeIntervalSince(lastSearchAt) < 2 { return } // be nice
         lastSearchAt = now
         let token = Int.random(in: 1...Int(Int32.max))
         locked {
@@ -858,7 +849,7 @@ enum NetLink {
             retryToken = 0
             incoming.removeAll()
             incomingChanged = false
-            searchUntil = now.addingTimeInterval(45) // some people's apps take a while to answer
+            searchUntil = now.addingTimeInterval(45) // slow peers
         }
         results = []
         lastQuery = text
@@ -875,7 +866,7 @@ enum NetLink {
                 $0.str(words)
             })
             var retried = false
-            // Answers trickle in from many peers: refresh in batches so the list doesn't thrash.
+            // batch updates
             while locked({ searchToken == token && Date() < searchUntil }) {
                 Thread.sleep(forTimeInterval: 0.4)
                 publishResults()
@@ -905,7 +896,7 @@ enum NetLink {
             guard response.token == searchToken || (retryToken != 0 && response.token == retryToken) else { return }
             for result in response.results {
                 if incoming.count >= maxResults { return }
-                // The network publishes phrases that must not appear in search results.
+                // banned phrases
                 let path = readable(result.path).lowercased()
                 if !excludedPhrases.contains(where: { path.contains($0) }) {
                     incoming[result.key] = result
@@ -926,11 +917,10 @@ enum NetLink {
 
     // MARK: Downloading
 
-    // shortcut: iOS suspends the app soon after it leaves the screen unless music is playing, which pauses downloads;
-    // they resume from where they stopped when tapped again. Use a background URLSession-style helper if that matters.
+    // shortcut: ios suspends us in bg, downloads resume later. cope
     func download(_ files: [SearchResult]) {
         locked { lastUsed = Date() }
-        // A whole album from one person shares one connection: the protocol allows only one per peer.
+        // one conn per peer
         for user in Set(files.map(\.user)) {
             var batch = [Download]()
             for result in files where result.user == user {
@@ -946,7 +936,7 @@ enum NetLink {
         }
     }
 
-    /// This copy's download, even if it has since moved on to someone else's copy.
+    // this copy's download
     func downloadOf(_ result: SearchResult) -> Download? {
         downloads.first { $0.tried.contains(result.key) }
     }
@@ -957,13 +947,12 @@ enum NetLink {
         try? FileManager.default.removeItem(at: partFile(download.source))
     }
 
-    /// One person not sending a song isn't the end of it: someone else usually has it. A nil `reason` means they've only
-    /// gone quiet, which isn't a refusal, so with nobody else to ask it keeps waiting for them.
+    // try someone else
     private func moveOn(_ download: Download, reason: String?) {
         guard download.active else { return }
         let old = download.source
         let next = locked { () -> SearchResult? in
-            // Results still arriving count too: more people may have answered since the download started.
+            // count late results
             let candidates = otherSources(old, all: download.others + incoming.values.sorted(by: bestFirst))
             guard let next = candidates.first(where: { other in !workerDownloads.contains { $0.hasTried(other.key) } }) else { return nil }
             download.switchTo(next)
@@ -976,8 +965,8 @@ enum NetLink {
             }
             return
         }
-        try? FileManager.default.removeItem(at: partFile(old)) // half of one person's copy can't be finished from another's
-        // shortcut: a whole album moving on opens one connection per song, not one per person; group them if peers object.
+        try? FileManager.default.removeItem(at: partFile(old)) // cant mix copies
+        // shortcut: one conn per song when moving on
         background { [self] in requestFiles([download]) }
     }
 
@@ -1003,7 +992,7 @@ enum NetLink {
 
     private func requestFiles(_ batch: [Download]) {
         let user = batch[0].source.user
-        // Our own connection is the problem here, so nobody else could send it either.
+        // our network's fault
         guard connect() else { return batch.forEach { $0.fail("Couldn't reach the network. Tap to try again.") } }
         guard let address = peerAddress(user) else {
             return batch.forEach { moveOn($0, reason: "The uploader is offline. Tap to try again.") }
@@ -1011,7 +1000,7 @@ enum NetLink {
         guard let socket = try? dial(host: address.host, port: address.port) else {
             return batch.forEach { moveOn($0, reason: "Couldn't reach the uploader. Tap to try again.") }
         }
-        // If the line goes quiet the peer can still start the transfer later by asking the server to have us dial.
+        // peer can dial later
         do {
             try socket.write(peerInit(locked { myName }))
             for download in batch {
@@ -1022,10 +1011,10 @@ enum NetLink {
             }
             try talkToPeer(user: user, socket: socket)
         } catch {
-            // see above: the transfer can still arrive by another route
+            // see above
         }
         socket.close()
-        // Some people block others without a word. Silence isn't a refusal, but someone else may simply send it.
+        // silent blockers, rude as hell
         for download in batch where download.isQueued && !download.heardBack && download.source.user == user {
             moveOn(download, reason: nil)
         }
@@ -1070,7 +1059,7 @@ enum NetLink {
             socket.setTimeout(seconds: 30)
             try socket.write(pierceFirewall(dialToken))
             let token = try socket.readU32()
-            // Only a transfer we agreed to, from the person we agreed it with, gets to write anything.
+            // only agreed transfers write
             guard let download = locked({ transfers.removeValue(forKey: token) }), download.active, download.source.user == user else { return }
             current = download
             let part = partFile(download.source)
@@ -1079,7 +1068,7 @@ enum NetLink {
                 try? FileManager.default.removeItem(at: part)
                 offset = 0
             }
-            // Anything already here from an interrupted attempt is kept.
+            // keep partial
             try socket.write(Out().u64(offset).bytes)
             download.move(to: .downloading)
             download.progress(offset)
@@ -1103,7 +1092,7 @@ enum NetLink {
         var got = offset
         var lastUpdate = Date.distantPast
         let total = download.size
-        // Stops at the agreed size, whatever the peer tries to send.
+        // stop at size
         while got < total && !download.cancelled {
             let wanted = Int(min(Int64(chunk.count), total - got))
             let count = try chunk.withUnsafeMutableBytes { try socket.readSome(into: $0.baseAddress!, limit: wanted) }
@@ -1122,11 +1111,11 @@ enum NetLink {
             return download.fail("That file can't be saved.")
         }
         do {
-            // The name is whatever the sender says it is, so look at what the file really contains before keeping it.
+            // check real contents, names lie
             let reader = try FileHandle(forReadingFrom: part)
             let header = try reader.read(upToCount: 12) ?? Data()
             try reader.close()
-            // Apple's decoder goes by the name's extension, so it gets the file under its real one.
+            // real extension or apple's decoder throws a fit
             let checked = part.deletingPathExtension().appendingPathExtension(name.afterLast("."))
             try? FileManager.default.removeItem(at: checked)
             try FileManager.default.moveItem(at: part, to: checked)
@@ -1146,7 +1135,7 @@ enum NetLink {
         }
     }
 
-    /// First bytes are easy to fake, so Apple's own decoder has to read real sound out of it too. This isn't a virus scan.
+    // decode check, not a virus scan
     private func holdsRealAudio(_ url: URL) -> Bool {
         guard let file = try? AVAudioFile(forReading: url), file.length > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else { return false }
@@ -1170,7 +1159,7 @@ enum NetLink {
         background { [self] in syncShare() }
     }
 
-    /// Brings what the network is told, and what's running, into line with the switch and the current connection.
+    // sync sharing state
     private func syncShare() {
         shareLock.lock()
         defer { shareLock.unlock() }
@@ -1205,7 +1194,7 @@ enum NetLink {
         if on && !wasRunning && locked({ parent == nil }) { send(message(codeHaveNoParent) { $0.u8(1) }) }
     }
 
-    /// Only what Kiku itself downloaded, never the rest of the phone.
+    // only kiku downloads
     private func shareIndex(fresh: Bool = false) -> [SharedFile] {
         let current = locked { () -> [SharedFile]? in fresh || Date().timeIntervalSince(indexedAt) > 60 ? nil : index }
         if let current { return current }
@@ -1226,7 +1215,7 @@ enum NetLink {
         return files
     }
 
-    /// What a peer asks for is only ever compared with the list Kiku gave out. It's never opened as a path.
+    // never open as path
     private func onQueueUpload(user: String, path: String, socket: BlockingSocket) throws {
         let shared = sharingNow ? shareIndex().first { $0.path == path && FileManager.default.fileExists(atPath: $0.url.path) } : nil
         guard let shared else {
@@ -1257,7 +1246,7 @@ enum NetLink {
         }
     }
 
-    /// One at a time, however many people are waiting: this is a phone.
+    // one upload, its a phone
     private func runUploads() {
         while let next = locked({ () -> Upload? in
             if let first = uploadQueue.first { return first }
@@ -1307,7 +1296,7 @@ enum NetLink {
         try socket.write(Out().u32(token).bytes)
         let offset = try In(try socket.read(8)).u64()
         let size = item.file.size
-        guard (0...size).contains(offset) else { throw SocketError.failed } // also the -1 that old clients send
+        guard (0...size).contains(offset) else { throw SocketError.failed } // also -1
         let file = try FileHandle(forReadingFrom: item.file.url)
         defer { try? file.close() }
         try file.seek(toOffset: UInt64(offset))
@@ -1316,7 +1305,7 @@ enum NetLink {
         defer { ui { self.sendingNow = nil } }
         var sent = offset
         while sent < size {
-            if Date().timeIntervalSince(started) > maxUploadSeconds { throw SocketError.failed } // one person can't hold the only slot
+            if Date().timeIntervalSince(started) > maxUploadSeconds { throw SocketError.failed } // no slot hogging
             guard let chunk = try file.read(upToCount: Int(min(64 * 1024, size - sent))), !chunk.isEmpty else { throw SocketError.failed }
             try socket.write([UInt8](chunk))
             sent += Int64(chunk.count)
@@ -1324,10 +1313,10 @@ enum NetLink {
         let speed = Int(Double(size - offset) / max(Date().timeIntervalSince(started), 1))
         locked { lastSpeed = speed }
         send(message(codeSendUploadSpeed) { $0.u32(speed) })
-        _ = try? socket.read(1) // the downloader closes first once it has everything
+        _ = try? socket.read(1) // downloader closes first
     }
 
-    /// Joins the network's search tree as a leaf, so searches can find what's shared. The first offer to send a search stays.
+    // join search tree
     private func tryParents(_ offers: [(address: Int, port: Int)]) {
         let starting = locked { () -> Bool in
             guard parentTries == 0 else { return false }
@@ -1343,7 +1332,7 @@ enum NetLink {
                     return parentTries == 0 && parent == nil
                 }
                 if nobody && sharingNow {
-                    Thread.sleep(forTimeInterval: 60) // nobody stayed: ask for more, gently
+                    Thread.sleep(forTimeInterval: 60) // ask for more
                     send(message(codeHaveNoParent) { $0.u8(1) })
                 }
             }
@@ -1389,7 +1378,7 @@ enum NetLink {
                 }
             }
         } catch {
-            // the parent left: the defer above asks for another
+            // parent left
         }
     }
 
@@ -1416,7 +1405,7 @@ enum NetLink {
         let hits = Array(shareIndex().lazy.filter { file in
             search.matches(file.words) && !phrases.contains { file.url.lastPathComponent.lowercased().contains($0) }
         }.prefix(maxResultsPerPeer))
-        // Too busy: past this limit a search simply goes unanswered.
+        // too busy, piss off
         guard !hits.isEmpty, searchPeers.operationCount < 88 else { return }
         searchPeers.addOperation { [self] in sendResults(user: user, token: token, hits: hits) }
     }
@@ -1428,6 +1417,6 @@ enum NetLink {
         let answer = searchResultBody(me: me, token: token, files: hits, slotFree: waiting == 0, speed: speed, queue: waiting)
         try? socket.write(peerInit(me))
         try? socket.write(message(peerSearchResponse) { $0.blob(deflate(answer)) })
-        try? talkToPeer(user: user, socket: socket) // they often ask for the file straight away, on this same connection
+        try? talkToPeer(user: user, socket: socket) // same conn request
     }
 }

@@ -7,24 +7,21 @@ import com.sun.jna.platform.win32.WinReg
 import org.json.JSONObject
 import java.awt.GraphicsEnvironment
 
-/**
- * How much Kiku moves, glows and blurs, effect by effect, as Settings has it. [EffectsPreset] names three sets of them; anything
- * else is the person's own mix.
- */
+// effects settings
 data class Effects(
-    /** A live blur behind the glass panels: the costliest effect, as what's under the glass is blurred again every time the window draws. */
+    // blur. expensive af, the cpu hates it
     val glassBlur: Boolean,
-    /** How strongly the glow behind the pages, the cover and the player bar pulse with the beat, 0 to 1, 0 being off. */
+    // beat glow 0..1
     val beatGlow: Float,
-    /** Things moving on their own: the full player's turning background, and pulses while things load. */
+    // stuff that moves by itself
     val moving: Boolean,
-    /** The visualizer at 60 frames a second rather than 30. */
+    // 60fps visualizer
     val smoothVisuals: Boolean,
-    /** The visualizer's lines glowing, in full detail. */
+    // glow lines
     val visualGlow: Boolean,
-    /** The lines of lyrics around the current one softly out of focus. */
+    // lyric blur
     val lyricDepth: Boolean,
-    /** The taskbar player's colours moving with the beat. */
+    // taskbar colours on beat
     val taskbarBeat: Boolean,
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -62,23 +59,23 @@ enum class EffectsPreset(val label: String, val detail: String, val effects: Eff
     }
 }
 
-/** This PC, as far as Kiku's effects go. */
+// pc specs
 data class Machine(val processor: String, val threads: Int, val memoryGb: Int, val graphics: List<String>, val refreshHz: Int) {
-    /** What it runs smoothly: everything, everything but the blur, or the least. [drawing] is how Kiku's window is drawn, if known. */
+    // what this pc can handle
     fun suits(drawing: String? = null): EffectsPreset = when {
-        drawing == "Software" || threads <= 2 || memoryGb < 4 -> EffectsPreset.Lightest // drawn without the graphics card, every effect is the processor's work
+        drawing == "Software" || threads <= 2 || memoryGb < 4 -> EffectsPreset.Lightest // no gpu, cpu does everything, rip ur laptop
         threads <= 4 || memoryGb < 8 -> EffectsPreset.Balanced
         else -> EffectsPreset.Best
     }
 
     companion object {
-        /** Read from Windows: the processor's name from the registry, the graphics cards' from their drivers' entries. */
+        // read cpu/gpu names from windows
         fun read(): Machine {
             val processor = runCatching {
                 Advapi32Util.registryGetStringValue(WinReg.HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString")
             }.getOrNull()?.let(::tidyName) ?: "Unknown processor"
             val memory = runCatching { WinBase.MEMORYSTATUSEX().also { Kernel32.INSTANCE.GlobalMemoryStatusEx(it) }.ullTotalPhys.toLong() }.getOrDefault(0L)
-            val displays = "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}" // Windows' class of display adapters
+            val displays = "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}" // display adapters class
             val graphics = runCatching {
                 Advapi32Util.registryGetKeys(WinReg.HKEY_LOCAL_MACHINE, displays).filter { it.all(Char::isDigit) }.mapNotNull { key ->
                     runCatching { Advapi32Util.registryGetStringValue(WinReg.HKEY_LOCAL_MACHINE, "$displays\\$key", "DriverDesc") }.getOrNull()
@@ -90,25 +87,25 @@ data class Machine(val processor: String, val threads: Int, val memoryGb: Int, v
             return Machine(processor, Runtime.getRuntime().availableProcessors(), ((memory + (1L shl 29)) shr 30).toInt(), graphics, refresh)
         }
 
-        /** Display drivers that aren't a graphics card: Windows' stand-in, remote desktops, and screens borrowed from other devices. */
+        // fake gpus (spacedesk and shit), skip these
         private val virtual = listOf("basic display", "basic render", "remote", "spacedesk", "virtual", "parsec", "citrix", "indirect")
 
-        /** "12th Gen Intel(R) Core(TM) i5-12500H" reads as "12th Gen Intel Core i5-12500H". */
+        // clean up intel's (R)(TM) bullshit
         internal fun tidyName(name: String) = name.replace("(R)", "").replace("(TM)", "").replace("(tm)", "").replace(Regex("\\s+"), " ").trim()
     }
 }
 
-/** How much of this PC's processor Kiku is using right now. */
+// cpu meter
 object Usage {
     private var lastCpu = 0L
     private var lastWall = 0L
 
-    /** Kiku's share of the processor since the last call, 0 to 1, of every core together, as Task Manager counts it. */
+    // cpu share since last call
     fun sample(): Float {
         val process = Kernel32.INSTANCE.GetCurrentProcess()
         val (creation, exit, kernel, user) = List(4) { WinBase.FILETIME() }
         val cpu = if (Kernel32.INSTANCE.GetProcessTimes(process, creation, exit, kernel, user)) {
-            (kernel.toDWordLong().toLong() + user.toDWordLong().toLong()) * 100 // FILETIMEs count tenths of a microsecond
+            (kernel.toDWordLong().toLong() + user.toDWordLong().toLong()) * 100 // 100ns ticks, windows why
         } else 0L
         val wall = System.nanoTime()
         val share = if (lastWall == 0L) 0f else ((cpu - lastCpu).toFloat() / (wall - lastWall) / Runtime.getRuntime().availableProcessors()).coerceIn(0f, 1f)

@@ -2,15 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Sharing only runs on connections without data charges, so it has to know which one this is. -->
+    <!-- metered check -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Only for Music of the Day, only if the person turns it on, and rounded to about 10 km before it leaves the phone. -->
+    <!-- music of the day only, ~10km so nobody gets stalked -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <!-- Saving lyrics and downloads to shared folders needs this only before Android 11. -->
+    <!-- pre android 11 bullshit -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
@@ -19,7 +19,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- allowBackup is off so the network password never leaves the device in a cloud backup. -->
+    <!-- no backup so the password doesnt leak to the damn cloud -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

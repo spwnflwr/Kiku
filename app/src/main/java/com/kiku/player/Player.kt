@@ -17,7 +17,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 
-/** Compose-observable snapshot of the player, refreshed on every player event. */
+// player snapshot
 class PlayerUi(private val player: Player) : Player.Listener {
     var mediaId by mutableStateOf<String?>(null); private set
     var isPlaying by mutableStateOf(false); private set
@@ -31,11 +31,11 @@ class PlayerUi(private val player: Player) : Player.Listener {
 
     private fun sync() {
         mediaId = player.currentMediaItem?.mediaId
-        // Count buffering as playing so the button flips the instant it's tapped.
+        // buffering counts as playing so the button feels instant
         isPlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
         shuffle = player.shuffleModeEnabled
         repeat = player.repeatMode
-        duration = player.duration.coerceAtLeast(0L) // C.TIME_UNSET is negative
+        duration = player.duration.coerceAtLeast(0L) // TIME_UNSET is negative, wtf
     }
 }
 
@@ -49,14 +49,11 @@ fun rememberPlayerUi(player: Player): PlayerUi {
     return ui
 }
 
-/**
- * Where the song is, ten times a second while it plays (five with lighter effects), three while paused. Each change
- * redraws the screen; a progress bar creeping a pixel or two a second looks no smoother more often.
- */
+// position, 10/s playing, 3 paused
 @Composable
 fun rememberPosition(player: Player): State<Long> = produceState(player.currentPosition, player) {
     while (true) {
-        withFrameNanos { } // only while the screen is drawing: with Kiku out of sight, this rests instead of waking 10 times a second
+        withFrameNanos { } // only while drawing, rest when hidden
         value = player.currentPosition
         delay(if (!player.isPlaying) 300 else if (Motion.lighter) 200 else 100)
     }
@@ -68,13 +65,13 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
     .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
     .setMediaMetadata(
         MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
-            // A library song's cover is inside its file; a streamed one's is a picture online, for the lock screen.
+            // cover for lock screen
             .setArtworkUri(online?.artUrl?.let(Uri::parse))
             .build(),
     )
     .build()
 
-/** Goes up each time someone starts music themselves, as opposed to the next song simply following on. */
+// user started counter
 @Volatile var playsStarted = 0
     private set
 

@@ -156,22 +156,30 @@ import java.nio.CharBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.time.LocalTime
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.ui.unit.offset
 
-val Bg = Color(0xFF0D0D0F) // the logo's panel colour
-/** The colour of what's playing, for words, icons and buttons. See [Tint]. */
+val Bg = Color(0xFF0D0D0F) // logo panel colour
+// accent
 val Accent: Color get() = Tint.accent
-/** The accent as a gradient, for what has room to show one: buttons, the open page, the chosen chip. */
+// accent gradient
 val AccentBrush: Brush get() = Tint.brush
 val Subtle = Color(0xFFA7A7AD)
 val Danger = Color(0xFFE5484D)
-/** Red for words on Kiku's dark cards, where [Danger] is too dark to read easily. */
+// readable red, the other one is too dark to see shit
 val DangerText = Color(0xFFFF6B6B)
-val DefaultArtColor = Color(0xFF4A4A52) // a grey: with nothing to go on, Kiku is black, white and grey
+val DefaultArtColor = Color(0xFF4A4A52) // grey default when theres nothing to go on
 const val UNKNOWN_ARTIST = "Unknown artist"
 
 fun Color.darken(f: Float) = lerp(this, Color.Black, f)
 
-/** The colour [at] (0 to 1) along a gradient through these colours. */
+// colour at
 fun List<Color>.colorAt(at: Float): Color {
     if (size == 1) return first()
     val x = at.coerceIn(0f, 1f) * (size - 1)
@@ -179,7 +187,7 @@ fun List<Color>.colorAt(at: Float): Color {
     return lerp(this[i], this[i + 1], x - i)
 }
 
-/** Hue (0 to 360), saturation and value (0 to 1). */
+// hsv
 private fun Color.hsv(): FloatArray {
     val max = maxOf(red, green, blue)
     val spread = max - minOf(red, green, blue)
@@ -192,56 +200,55 @@ private fun Color.hsv(): FloatArray {
     return floatArrayOf((hue + 360f) % 360f, if (max == 0f) 0f else spread / max, max)
 }
 
-/**
- * Kiku's colours follow the song playing, as on Windows: its cover's own colours, a rainbow for a song with no cover
- * (Kiku's logo stands in for it), and black, white and grey while nothing plays or the cover has no colour of its own.
- */
+// colours follow the song, same as windows
 object Tint {
     val Plain = listOf(Color(0xFFF4F4F6), Color(0xFFA4A4AD), Color(0xFF4E4E57))
     val Rainbow = listOf(Color(0xFFFF5E7E), Color(0xFFFFA94D), Color(0xFFFFE066), Color(0xFF69DB7C), Color(0xFF4DABF7), Color(0xFFB197FC))
+    // idle pills: white into light grey. the mid grey looked dirty af
+    private val Soft = listOf(Plain[0], Color(0xFFCFCFD6))
 
-    /** The colours gradients run through, the cover's main one first. */
+    // gradient colours
     var colors by mutableStateOf(Plain); private set
     var accent by mutableStateOf(Plain[0]); private set
-    var brush: Brush by mutableStateOf(Brush.linearGradient(Plain.take(2))); private set
+    var brush: Brush by mutableStateOf(Brush.linearGradient(Soft)); private set
 
-    /** As each song starts. Until the new cover has loaded, the last song's colours stay, rather than flashing. */
+    // keep old colours till the cover loads or it flashes like hell
     suspend fun follow(context: Context, song: Song?) {
-        val art = song?.let { loadArt(context, it.id, 1024) } // the size the player loads, so the cover is read once
+        val art = song?.let { loadArt(context, it.id, 1024) } // same size as the player so we read the cover once
         val next = if (song == null) Plain else if (art == null) Rainbow else gradientOf(art.color, art.palette)
         colors = next
         accent = if (art != null && next !== Plain) readable(art.color) else Plain[0]
         brush = Brush.linearGradient(
             when {
                 next === Rainbow -> Rainbow
-                next === Plain -> Plain.take(2)
+                next === Plain -> Soft
                 else -> listOf(accent, readable(next[1]))
             }
         )
     }
 
-    /** A cover's colours to run a gradient through. A cover of one colour runs into its neighbour on the colour wheel. */
+    // cover colours
     internal fun gradientOf(color: Color, palette: List<Color>): List<Color> {
         val (_, saturation, value) = color.hsv()
-        if (saturation < 0.2f || value < 0.12f) return Plain // no colour of its own: black, white and grey
+        if (saturation < 0.2f || value < 0.12f) return Plain // greys
         if (palette.size > 1) return palette
         val (hue, s, v) = palette.first().hsv()
         return listOf(palette.first(), Color.hsv((hue + 25f) % 360f, s, v * 0.8f))
     }
 
-    /** [color]'s hue, made light enough to read on Kiku's dark pages and to carry black words on it. */
+    // readable hue
     internal fun readable(color: Color): Color {
         val (hue, s, _) = color.hsv()
         var saturation = s.coerceIn(0.3f, 0.75f)
         while (true) {
             val next = Color.hsv(hue, saturation, 1f)
             if (next.luminance() >= 0.3f || saturation <= 0.2f) return next
-            saturation -= 0.05f // a deep blue or red only gets light enough paler
+            saturation -= 0.05f // paler for dark blues/reds or you cant read shit
         }
     }
 }
 
-// ---------- Data ----------
+// data
 
 data class Song(
     val id: Long,
@@ -251,21 +258,18 @@ data class Song(
     val durationMs: Long,
     val mimeType: String,
     val path: String,
-    /** When the file arrived on the device, in seconds: for anything downloaded, that's its download date. */
+    // added time
     val dateAdded: Long,
-    /** From the file's tags, a lookup or an edit; empty if nobody knows. */
+    // genre
     val genre: String = "",
-    /** Set for a song or station playing from the internet, which isn't in the library; its [id] is then negative. */
+    // internet song, negative id
     val online: FreeTrack? = null,
 ) {
     val uri: Uri get() = online?.let { Uri.parse(it.streamUrl) } ?: ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id)
     val lossless get() = "flac" in mimeType || "wav" in mimeType
 }
 
-/**
- * Kinds of file nothing in Kiku can open (Windows Media, AIFF, Monkey's Audio, WavPack, DSD, Musepack, MIDI, RealAudio,
- * iTunes' copy-protected .m4p and more). Listing them would only offer songs that fail when tapped.
- */
+// cant play these, fuck wma and friends
 private val UNPLAYABLE = setOf(
     "wma", "asf", "aif", "aiff", "aifc", "ape", "wv", "dsf", "dff", "mpc", "mp+", "mpp", "mid", "midi", "kar", "rmi", "xmf",
     "mxmf", "imy", "ota", "rtttl", "rtx", "caf", "ra", "rm", "ram", "tta", "tak", "shn", "au", "snd", "voc", "mod", "xm",
@@ -274,16 +278,13 @@ private val UNPLAYABLE = setOf(
 
 internal fun canPlay(path: String) = path.substringAfterLast('/').substringAfterLast('.', "").lowercase() !in UNPLAYABLE
 
-/** How many files the last library read left out because Kiku can't play them, by kind ("WMA" to 3). */
+// skipped count
 var unplayableFiles by mutableStateOf(emptyMap<String, Int>())
     private set
 
 private val windows1252: Charset = Charset.forName("windows-1252")
 
-/**
- * Some taggers save UTF-8 text but label it Latin-1, so "Can’t" arrives as "Canâ€™t". If the text turns back into
- * valid UTF-8 bytes, that's what it was meant to be; real accented names like "Beyoncé" don't, and stay as they are.
- */
+// fix mojibake (Canâ€™t garbage)
 internal fun fixMojibake(text: String): String {
     if (text.all { it.code < 0x80 }) return text
     val encoder = windows1252.newEncoder()
@@ -298,7 +299,7 @@ internal fun fixMojibake(text: String): String {
 }
 
 fun loadSongs(context: Context): List<Song> {
-    // Android 11 keeps each song's genre on the song, so one query does; before that it's one query per genre.
+    // genre query
     val genreOnSong = Build.VERSION.SDK_INT >= 30
     val projection = arrayOf(Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.DURATION, Media.MIME_TYPE, Media.DATA, Media.DATE_ADDED) +
         if (genreOnSong) arrayOf(Media.GENRE) else emptyArray()
@@ -330,22 +331,18 @@ fun loadSongs(context: Context): List<Song> {
     }.orEmpty().also { unplayableFiles = skipped }
 }
 
-/**
- * Permanently deletes a song's file; false if the file couldn't be removed. Before Android 11, removing the library
- * entry can leave the file on disk, so it's deleted directly. From Android 11, this throws SecurityException for files
- * the app didn't create, and the caller has to get the system's consent.
- */
+// delete file. old android may leave it behind, the bastard
 fun deleteSongFile(context: Context, song: Song): Boolean {
     if (Build.VERSION.SDK_INT < 30 && File(song.path).run { exists() && !delete() }) return false
     context.contentResolver.delete(song.uri, null, null)
     return true
 }
 
-/** [palette] is a few of the cover's own colours, for the visualizers. */
+// palette
 class Art(val bitmap: Bitmap, val color: Color, val palette: List<Color> = listOf(color)) {
     val image = bitmap.asImageBitmap()
 
-    /** A tiny copy for the player background. Halving in steps averages the whole cover; one big downscale would only sample a few pixels. */
+    // tiny copy, halve in steps or it looks like ass
     val ambient by lazy {
         var small = bitmap
         while (small.width > 16 && small.height > 16) {
@@ -359,10 +356,7 @@ private val artCache = object : LruCache<String, Art>(48 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Art) = value.bitmap.byteCount
 }
 
-/**
- * Cover art embedded in the file (works on every Android version), or for a song playing from the internet its
- * catalog's picture, plus its palette colour for tinting the UI.
- */
+// cover + palette
 suspend fun loadArt(context: Context, id: Long, sizePx: Int): Art? {
     artCache.get("$id@$sizePx")?.let { return it }
     return withContext(Dispatchers.IO) {
@@ -376,7 +370,7 @@ suspend fun loadArt(context: Context, id: Long, sizePx: Int): Art? {
                 retriever.release()
             }
         }.getOrNull() ?: return@withContext null
-        // Decode at roughly the size shown; full-size covers can be 3000px+.
+        // decode small, covers can be 3000px wtf
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
@@ -389,10 +383,7 @@ suspend fun loadArt(context: Context, id: Long, sizePx: Int): Art? {
     }?.also { artCache.put("$id@$sizePx", it) }
 }
 
-/**
- * Up to four of the cover's own colours, the one covering most of it first, each made bright enough to glow on the
- * dark player. A cover with no real colour in it gives back its [tint].
- */
+// palette, bright enough to glow
 internal fun paletteOf(palette: Palette, tint: Color): List<Color> = palette.swatches
     .filter { it.hsl[1] > 0.25f && it.hsl[2] > 0.12f }
     .sortedByDescending { it.population }
@@ -400,7 +391,7 @@ internal fun paletteOf(palette: Palette, tint: Color): List<Color> = palette.swa
     .map { Color(ColorUtils.HSLToColor(floatArrayOf(it.hsl[0], minOf(it.hsl[1], 0.85f), maxOf(it.hsl[2], 0.6f)))) }
     .ifEmpty { listOf(tint) }
 
-/** A grey stand-in, shaped like what's loading, that pulses gently (or sits still when the phone asks for fewer animations). */
+// skeleton loader
 @Composable
 fun Skeleton(modifier: Modifier, shape: Shape = RoundedCornerShape(6.dp)) {
     val alpha = if (Motion.calm) 0.08f else {
@@ -418,9 +409,9 @@ fun rememberArt(id: Long?, sizePx: Int): Art? {
     return art
 }
 
-// ---------- Shared bits ----------
+// shared bits
 
-/** The cover, or when a song has none: a live visualizer if it's the song playing ([live]), otherwise Kiku's mark in the rainbow. */
+// cover or fallback
 @Composable
 fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
     Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
@@ -453,11 +444,11 @@ fun PlayPauseIcon(isPlaying: Boolean, modifier: Modifier = Modifier, tint: Color
     }
 }
 
-/** Apple-style squish on press instead of a ripple. */
+// squish click instead of that ugly ripple
 @Composable
 fun Modifier.bounceClick(onClick: () -> Unit): Modifier = bounceClick(null, onClick)
 
-/** As [bounceClick], with something to do on a long press too, such as a song's menu. */
+// + long press
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.bounceClick(onLongClick: (() -> Unit)?, onClick: () -> Unit): Modifier {
@@ -472,7 +463,7 @@ fun Modifier.bounceClick(onLongClick: (() -> Unit)?, onClick: () -> Unit): Modif
 @Composable
 fun PillButton(label: String, icon: ImageVector, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        // The accent paints as its gradient: the cover's colours, or the rainbow for a song without one.
+        // accent gradient paint
         modifier.bounceClick(onClick).height(48.dp).clip(RoundedCornerShape(14.dp)).then(if (bg == Accent) Modifier.background(AccentBrush) else Modifier.background(bg)),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -514,7 +505,7 @@ fun GlassChip(label: String, selected: Boolean, count: Int? = null, onClick: () 
     }
 }
 
-/** When the song changes, its name slides and fades across instead of snapping. */
+// title slide
 @Composable
 fun SongChange(song: Song, modifier: Modifier = Modifier, content: @Composable (Song) -> Unit) {
     AnimatedContent(
@@ -528,6 +519,39 @@ fun SongChange(song: Song, modifier: Modifier = Modifier, content: @Composable (
         label = "songChange",
         contentKey = { it.id },
     ) { content(it) }
+}
+
+private val TitleFade = 12.dp
+
+// one line title. too long = it slides w/ soft edges. the hard cut chopped letters in half, looked broken af
+@Composable
+internal fun SlidingTitle(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    val merged = LocalTextStyle.current.merge(style)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val room = constraints.maxWidth
+        val tooLong = remember(text, merged, room) { measurer.measure(text, merged, softWrap = false, maxLines = 1).size.width > room }
+        Text(
+            text, style = merged, maxLines = 1, softWrap = false,
+            modifier = if (!tooLong) Modifier else Modifier.growStart(TitleFade).fadeEnds(TitleFade)
+                .basicMarquee(initialDelayMillis = 1_500, spacing = MarqueeSpacing(TitleFade * 4)).padding(start = TitleFade),
+        )
+    }
+}
+
+// fade both ends of whatever's drawn
+private fun Modifier.fadeEnds(width: Dp) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val edge = (width.toPx() / size.width).coerceIn(0f, 0.5f)
+        drawRect(Brush.horizontalGradient(0f to Color.Transparent, edge to Color.Black, 1f - edge to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+    }
+
+// reach past the start edge so the fade sits in the margin, not on the first letter
+private fun Modifier.growStart(by: Dp) = layout { measurable, constraints ->
+    val extra = by.roundToPx()
+    val placeable = measurable.measure(constraints.offset(horizontal = extra))
+    layout((placeable.width - extra).coerceAtLeast(0), placeable.height) { placeable.placeRelative(-extra, 0) }
 }
 
 fun formatTime(ms: Long): String {
@@ -572,29 +596,29 @@ fun SearchField(
     }
 }
 
-// ---------- Pages ----------
+// pages
 
 internal val PageEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
-/** How one page hands over to the next: a quick fade, and a small slide that shows which way you went. */
+// page transition
 internal fun pageTransition(forward: Boolean): ContentTransform {
     val way = if (forward) 1 else -1
-    // The old page is gone before the new one appears, so two pages' words never show on top of each other.
+    // old page gone first so words dont pile up
     return (fadeIn(tween(220, delayMillis = 90)) + slideInHorizontally(tween(360, easing = PageEasing)) { way * it / 8 }) togetherWith
         (fadeOut(tween(90)) + slideOutHorizontally(tween(360, easing = PageEasing)) { -way * it / 8 })
 }
 
-/** What can be done to songs on any page. */
+// song actions
 internal class SongActions(
     val play: (List<Song>, Int) -> Unit,
     val shuffle: (List<Song>) -> Unit,
     val delete: (Song) -> Unit,
     val edited: (Song) -> Unit,
     val notify: (String) -> Unit,
-    /** Rows folding shut before they're removed. */
+    // fold rows
     val leaving: List<Long>,
     val leave: (Song, () -> Unit) -> Unit,
-    /** Says what was just done, with an Undo that runs [takeBack]. */
+    // notice w/ undo
     val offerUndo: (text: String, takeBack: () -> Unit) -> Unit,
 )
 
@@ -620,7 +644,7 @@ internal fun LibraryScreen(
                         if (songs == null) "Loading your library…" else "${songCount(songs.size)} on this device",
                         color = Subtle, fontSize = 13.sp,
                     )
-                    // Said once here, so nobody wonders where those files went.
+                    // say it once so nobody freaks out
                     val skipped = unplayableFiles
                     if (songs != null && skipped.isNotEmpty()) {
                         val count = skipped.values.sum()
@@ -637,7 +661,7 @@ internal fun LibraryScreen(
     }
 }
 
-/** A searchable, sortable list of songs, under whatever [header] the page puts on top. */
+// song list
 @Composable
 internal fun SongListPage(
     songs: List<Song>,
@@ -647,21 +671,19 @@ internal fun SongListPage(
     currentId: Long?,
     bottomPadding: Dp,
     actions: SongActions,
-    /** Each song's section, by path: the sections come in the order [songs] reaches them, each under its heading. */
+    // sections
     sectionOf: Map<String, String>? = null,
-    /** Opens an artist's page; given, artists whose names match the search show above the songs. */
+    // artist results
     onArtist: ((String) -> Unit)? = null,
     footer: LazyListScope.() -> Unit = {},
     header: LazyListScope.() -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var menuSong by remember { mutableStateOf<Song?>(null) }
-    // A playlist keeps its own order until another is picked on its page, for that page alone. Sorting one by genre
-    // broke it up under headings, so that isn't offered there.
+    // playlists keep their order. genre sort broke this shit, dont add it back
     var playlistOrder by rememberSaveable { mutableStateOf<SortOrder?>(null) }
     val order = if (openPlaylist != null) playlistOrder else UserLibrary.sortOrder
-    // A big library filtered on every keystroke stutters on an old phone: wait for a pause in the typing, then filter
-    // and sort away from the screen's thread. The list on screen stays until the new one is ready.
+    // debounce + off thread, old phones choke on every keystroke
     var search by remember { mutableStateOf("") }
     LaunchedEffect(query) {
         if (query.isNotBlank()) delay(180)
@@ -682,7 +704,7 @@ internal fun SongListPage(
     }
     val artistsFound = remember(everyone, search) { if (search.isEmpty()) emptyList() else everyone.filter { it.name.contains(search, ignoreCase = true) }.take(8) }
     val shown = sorted.orEmpty()
-    // An artist's page has its sections; sorted by genre or by artist, the songs come under a heading for each.
+    // artist sections
     val heading: ((Song) -> String)? = when {
         sectionOf != null -> { s -> sectionOf[s.path].orEmpty() }
         order == SortOrder.Genre -> { s -> s.genre.ifEmpty { NO_GENRE } }
@@ -730,7 +752,7 @@ internal fun SongListPage(
             else -> itemsIndexed(shown, key = { _, s -> s.id }, contentType = { _, _ -> "song" }) { i, s ->
                 val detail = if (order == SortOrder.Newest || order == SortOrder.Oldest) formatDate(s.dateAdded) else formatTime(s.durationMs)
                 Column(Modifier.animateItem(fadeOutSpec = null)) {
-                    // Folding shut carries everything below up with it, where a fade would let the next row slide over this one.
+                    // fold not fade, fade let rows slide over each other
                     AnimatedVisibility(s.id !in actions.leaving, exit = shrinkVertically(tween(300)) + fadeOut(tween(180))) {
                     Column {
                     if (grouped && heading != null && (i == 0 || !heading(shown[i - 1]).equals(heading(s), ignoreCase = true))) {
@@ -739,7 +761,7 @@ internal fun SongListPage(
                             modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
                         )
                     }
-                    // No swiping: a sideways swipe turns to the next tab, and one swipe too far used to offer to delete the song.
+                    // NO swipe to delete, it was eating peoples songs holy shit
                     SongRow(s, s.id == currentId, detail, onMenu = { menuSong = s }) { actions.play(shown, i) }
                     }
                     }
@@ -755,7 +777,7 @@ internal fun SongListPage(
     }
 }
 
-/** An order to sort by, as one small dropdown beside the search, so the songs start sooner. */
+// sort dropdown
 @Composable
 internal fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -785,10 +807,10 @@ internal fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, o
     }
 }
 
-// A paused song's row still shows which one it is, without looking like a glitch.
+// paused row still shows, not a glitch i swear
 internal val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
-/** A song in a list. A long press opens its menu, as the three dots do. */
+// song row
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -> Unit, onClick: () -> Unit) {
@@ -827,7 +849,7 @@ private fun SongRow(song: Song, isCurrent: Boolean, detail: String, onMenu: () -
     }
 }
 
-/** An artist found by a search: their picture, name and how many songs; a tap opens their page. */
+// artist result
 @Composable
 private fun ArtistChip(artist: ArtistSongs, onOpen: () -> Unit) {
     Row(
@@ -852,15 +874,12 @@ internal fun EmptyState(message: String, icon: ImageVector = Icons.Rounded.Libra
     }
 }
 
-// ---------- Mini player ----------
+// mini player
 
 private val MiniCover = 72.dp
 private val MiniBase = Color(0xFF26262B)
 
-/**
- * The song playing, along the bottom, in the Windows taskbar player's design: the song's colours as a gradient that
- * runs into its cover at the right end, the song, then back, play and next. A tap anywhere else opens the player.
- */
+// mini player, taskbar style bc it looks sick
 @Composable
 fun MiniPlayer(
     song: Song,
@@ -872,12 +891,12 @@ fun MiniPlayer(
     onNext: () -> Unit,
     onOpen: () -> Unit,
 ) {
-    // The cover's main colour comes last, beside the cover, so the two run together. Each eases to the next song's.
+    // main colour by the cover
     val colors = Tint.colors.reversed()
     val stops = List(5) { lerp(MiniBase, colors.colorAt(it / 4f), 0.62f) }
         .mapIndexed { i, stop -> animateColorAsState(stop, tween(450), label = "miniStop$i").value }
     val right = stops.last()
-    // Black words where the colours under them are bright, white where they're dark, whichever reads best.
+    // black/white text, whichever doesnt suck
     val ink = if (stops.take(3).map { it.luminance() }.average() > 0.18) Color(0xFF1A1A1A) else Color.White
     Box(
         Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth().height(66.dp)
@@ -886,13 +905,13 @@ fun MiniPlayer(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.horizontalGradient(stops, endX = if (art != null) size.width - MiniCover.toPx() else size.width))
-            // Light along the top and shade along the bottom, so it reads as one rounded piece.
+            // shine + shade
             drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.12f), 0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.16f)))
         }
         if (art != null) {
             Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(MiniCover)) {
                 Image(art.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                // From exactly the gradient's last colour, so there's no edge where the cover begins.
+                // no edge at the cover, that hard edge was ugly af
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to right, 0.15f to right.copy(alpha = 0.85f), 0.75f to right.copy(alpha = 0f))))
             }
         }
@@ -902,7 +921,7 @@ fun MiniPlayer(
         ) {
             SongChange(song, Modifier.weight(1f)) { shown ->
                 Column {
-                    Text(shown.title, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.basicMarquee())
+                    SlidingTitle(shown.title, TextStyle(color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
                     Text(shown.artist, color = ink.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

@@ -3,10 +3,7 @@ package com.kiku.player
 import org.junit.Test
 import java.io.File
 
-/**
- * Opens every audio file under KIKU_CHECK (folders separated by ';') with Kiku's own decoder, reads its start, jumps to
- * its middle and reads again, and prints the ones that fail and why. Reads only.
- */
+// decode every file, see what breaks
 class LibraryCheck {
     @Test
     fun everySongPlays() {
@@ -36,7 +33,7 @@ class LibraryCheck {
         println("CHECK DONE ${files.size} files, $bad failed")
     }
 
-    /** A song started really plays, and lands in the play history. Needs KIKU_SHOTS_MUSIC, a folder of silent test songs. */
+    // play check
     @Test
     fun aSongPlaysAndIsRemembered() {
         val music = System.getenv("KIKU_SHOTS_MUSIC") ?: return
@@ -58,11 +55,7 @@ class LibraryCheck {
         Player.toggle()
     }
 
-    /**
-     * Songs deleted or added outside Kiku come and go by themselves, and the song playing lets go of its file so it can
-     * be deleted. Needs KIKU_WATCH, a folder of silent test songs, copied to a scratch folder first, so nothing of the
-     * person's is touched. Run it on its own: the folders are fixed by whichever test reads them first.
-     */
+    // watch check
     @Test
     fun changesOutsideKikuShowUpAndThePlayingSongLetsGo() {
         val source = System.getenv("KIKU_WATCH")?.let(::File) ?: return
@@ -88,7 +81,7 @@ class LibraryCheck {
         val playing = MusicLibrary.songs!!.first()
         Player.play(listOf(playing), 0)
         Thread.sleep(800)
-        Player.toggle() // paused, which still holds the file open
+        Player.toggle() // paused, file still open
         kotlin.test.assertFalse(File(playing.path).delete(), "Windows won't delete a song that's open")
         Player.remove(playing)
         waitFor("once Kiku lets go of it, it can be deleted") { File(playing.path).delete() || !File(playing.path).exists() }

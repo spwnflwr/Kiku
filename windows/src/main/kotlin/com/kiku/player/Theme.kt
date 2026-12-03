@@ -47,7 +47,6 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -104,20 +103,20 @@ import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import kotlin.math.roundToInt
 
-val Bg = Color(0xFF0D0D0F) // the logo's panel colour
-/** The colour of what's playing, for words, icons and buttons. See [Tint]. */
+val Bg = Color(0xFF0D0D0F) // logo panel colour
+// accent
 val Accent: Color get() = Tint.accent
-/** The accent as a gradient, for what has room to show one: buttons, the open page, the chosen chip. */
+// accent gradient
 val AccentBrush: Brush get() = Tint.brush
 val Subtle = Color(0xFFA7A7AD)
 val Danger = Color(0xFFE5484D)
-/** Red for words on Kiku's dark cards, where [Danger] is too dark to read easily. */
+// readable red
 val DangerText = Color(0xFFFF6B6B)
 val SheetBg = Color(0xFF1A1A20)
 
 fun Color.darken(f: Float) = lerp(this, Color.Black, f)
 
-/** The colour [at] (0 to 1) along a gradient through these colours. */
+// colour at
 fun List<Color>.colorAt(at: Float): Color {
     if (size == 1) return first()
     val x = at.coerceIn(0f, 1f) * (size - 1)
@@ -127,32 +126,31 @@ fun List<Color>.colorAt(at: Float): Color {
 
 private fun Color.hsb(): FloatArray = java.awt.Color.RGBtoHSB((red * 255).roundToInt(), (green * 255).roundToInt(), (blue * 255).roundToInt(), null)
 
-/**
- * Kiku's colours follow the song playing: its cover's own colours, a rainbow for a song with no cover (Kiku's logo
- * stands in for it), and black, white and grey while nothing plays or the cover has no colour of its own.
- */
+// colours follow the song. blue night sky w/o cover (the stars art), greys when idle. NEVER green
 object Tint {
     val Plain = listOf(Color(0xFFF4F4F6), Color(0xFFA4A4AD), Color(0xFF4E4E57))
-    val Rainbow = listOf(Color(0xFFFF5E7E), Color(0xFFFFA94D), Color(0xFFFFE066), Color(0xFF69DB7C), Color(0xFF4DABF7), Color(0xFFB197FC))
+    val Night = listOf(Color(0xFF7CC4FF), Color(0xFF4A7DFF), Color(0xFF2F4BD8))
+    // idle pills: white into light grey. the mid grey looked dirty af
+    private val Soft = listOf(Plain[0], Color(0xFFCFCFD6))
 
-    /** The colours gradients run through, the cover's main one first. */
+    // gradient colours
     var colors by mutableStateOf(Plain); private set
     var accent by mutableStateOf(Plain[0]); private set
-    var brush: Brush by mutableStateOf(Brush.linearGradient(Plain.take(2))); private set
+    var brush: Brush by mutableStateOf(Brush.linearGradient(Soft)); private set
 
-    /** The person's own colour, a point on the colour wheel (0 to 1) kept whatever plays; null takes it from the music. */
+    // own hue
     var ownHue by mutableStateOf(Store.ownHue); private set
     private var playing: Song? = null
     private var cover: Art? = null
 
-    /** As each song starts. Until the new cover has loaded, the last song's colours stay, rather than flashing. */
+    // keep old colours till the cover loads or it flashes like hell
     suspend fun follow(song: Song?) {
         cover = song?.let { ArtStore.load(it.path, 512) }
         playing = song
         show()
     }
 
-    /** A colour of the person's own from Settings, or null for the music's again. [save] is false while a slider moves. */
+    // set own hue
     fun choose(hue: Float?, save: Boolean = true) {
         ownHue = hue
         Store.ownHue = hue
@@ -166,41 +164,31 @@ object Tint {
         val next = when {
             own != null -> listOf(hueColor(own), hueColor((own + 0.07f) % 1f))
             playing == null -> Plain
-            art == null -> Rainbow
+            art == null -> Night
             else -> gradientOf(art.color, art.palette)
         }
         colors = next
-        accent = when {
-            own != null -> readable(next[0])
-            art != null && next !== Plain -> readable(art.color)
-            else -> Plain[0]
-        }
-        brush = Brush.linearGradient(
-            when {
-                next === Rainbow -> Rainbow
-                next === Plain -> Plain.take(2)
-                else -> listOf(accent, readable(next[1]))
-            }
-        )
+        accent = if (next === Plain) Plain[0] else readable(if (own == null && art != null) art.color else next[0])
+        brush = Brush.linearGradient(if (next === Plain) Soft else listOf(accent, readable(next[1])))
     }
 
-    /** A cover's colours to run a gradient through. A cover of one colour runs into its neighbour on the colour wheel. */
+    // cover colours
     internal fun gradientOf(color: Color, palette: List<Color>): List<Color> {
         val (_, saturation, brightness) = color.hsb()
-        if (saturation < 0.2f || brightness < 0.12f) return Plain // no colour of its own: black, white and grey
+        if (saturation < 0.2f || brightness < 0.12f) return Plain // greys
         if (palette.size > 1) return palette
         val (hue, s, b) = palette.first().hsb()
         return listOf(palette.first(), Color.hsv((hue * 360f + 25f) % 360f, s, b * 0.8f))
     }
 
-    /** [color]'s hue, made light enough to read on Kiku's dark pages and to carry black words on it. */
+    // readable hue
     internal fun readable(color: Color): Color {
         val (hue, s, _) = color.hsb()
         var saturation = s.coerceIn(0.3f, 0.75f)
         while (true) {
             val next = Color.hsv(hue * 360f, saturation, 1f)
             if (next.luminance() >= 0.3f || saturation <= 0.2f) return next
-            saturation -= 0.05f // a deep blue or red only gets light enough paler
+            saturation -= 0.05f // paler for dark blues/reds or you cant read shit
         }
     }
 }
@@ -218,35 +206,27 @@ private val Sheen = Brush.verticalGradient(
     1f to Color.White.copy(alpha = 0.06f),
 )
 
-/**
- * What the glass above blurs. With the blur off in Settings, the content isn't recorded a second time for it.
- */
+// blur source
 fun Modifier.glassSource(state: HazeState): Modifier = if (Motion.effects.glassBlur) haze(state) else this
 
-/**
- * Liquid glass: a see-through surface with a bright rim and a soft sheen along its top, so it reads as curved glass
- * catching the light. Given a [state] it also blurs what's behind it.
- */
+// liquid glass
 fun Modifier.liquidGlass(shape: Shape, state: HazeState? = null, tint: Color = Color.White.copy(alpha = 0.07f)): Modifier =
     clip(shape)
         .then(
-            if (state == null || !Motion.effects.glassBlur) Modifier.background(tint) // the blur off in Settings: see-through, without it
+            if (state == null || !Motion.effects.glassBlur) Modifier.background(tint) // no blur
             else Modifier.hazeChild(state, HazeStyle(backgroundColor = Bg, tints = listOf(HazeTint(tint)), blurRadius = 28.dp, noiseFactor = 0.05f))
         )
         .drawBehind { drawRect(Sheen) }
         .border(1.dp, Rim, shape)
 
-/**
- * Apple-style squish on press instead of a ripple, and the hand pointer a desktop expects. Reached with Tab, it shows
- * a white ring, so people using the keyboard can see where they are.
- */
+// squish click + hand cursor, ring only for tab
 @Composable
 fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val hovered by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
-    // A click focuses the button too, which left the ring on whatever was clicked last; only the keyboard's focus shows it.
+    // ring only for keyboard, the click ring was annoying af
     var clicked by remember { mutableStateOf(false) }
     LaunchedEffect(focused) { if (!focused) clicked = false }
     val scale by animateFloatAsState(if (pressed) 0.93f else if (hovered) 1.03f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
@@ -277,7 +257,7 @@ fun Modifier.bounceClick(onClick: () -> Unit): Modifier {
 @Composable
 fun PillButton(label: String, icon: ImageVector, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        // The accent paints as its gradient: the cover's colours, or the rainbow for a song without one.
+        // accent gradient paint
         modifier.bounceClick(onClick).height(44.dp).clip(RoundedCornerShape(14.dp)).then(if (bg == Accent) Modifier.background(AccentBrush) else Modifier.background(bg))
             .padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.Center,
@@ -320,7 +300,7 @@ fun GlassChip(label: String, selected: Boolean, count: Int? = null, onClick: () 
     }
 }
 
-/** A round glass button with an icon, for the player's controls. */
+// glass round button
 @Composable
 fun RoundButton(icon: ImageVector, label: String, size: Int = 40, tint: Color = Color.White, glass: HazeState? = null, onClick: () -> Unit) {
     Box(
@@ -340,33 +320,25 @@ fun PlayPauseIcon(isPlaying: Boolean, modifier: Modifier = Modifier, tint: Color
     }
 }
 
-/** The cover, or when a song has none: a live visualizer if it's the song playing ([live]), otherwise Kiku's mark in the rainbow. */
+// cover, or kiku's logo when theres none (+ stars if its the song playing)
 @Composable
 fun ArtImage(art: Art?, modifier: Modifier = Modifier, live: Boolean = false) {
     Crossfade(art, modifier, animationSpec = tween(450), label = "art") { a ->
-        when {
-            a != null -> Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            live -> SpectrumArt(Modifier.fillMaxSize(), still = Motion.effects.beatGlow == 0f)
-            else -> Box(
-                Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF2C2C33), Color(0xFF141417)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                LogoMark(Modifier.fillMaxWidth(0.4f), colors = Tint.Rainbow)
-            }
-        }
+        if (a != null) Image(a.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else NoCoverArt(Modifier.fillMaxSize(), live)
     }
 }
 
 val PageEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
-/** How one page hands over to the next: a quick fade, and a small slide that shows which way you went. */
+// page transition
 fun pageTransition(forward: Boolean): ContentTransform {
     val way = if (forward) 1 else -1
     return (fadeIn(tween(220, delayMillis = 90)) + slideInHorizontally(tween(360, easing = PageEasing)) { way * it / 12 }) togetherWith
         (fadeOut(tween(90)) + slideOutHorizontally(tween(360, easing = PageEasing)) { -way * it / 12 })
 }
 
-/** When the song changes, its name slides and fades across instead of snapping. */
+// title slide
 @Composable
 fun SongChange(song: Song, modifier: Modifier = Modifier, content: @Composable (Song) -> Unit) {
     AnimatedContent(
@@ -416,7 +388,7 @@ fun SearchField(query: String, placeholder: String, modifier: Modifier = Modifie
     }
 }
 
-/** An order to sort by, as one small dropdown, so the list starts sooner than under a row of chips. */
+// sort dropdown
 @Composable
 fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -446,7 +418,7 @@ fun <T> SortMenu(selected: T, options: List<T>, label: (T) -> String, onPick: (T
     }
 }
 
-/** A grey stand-in, shaped like what's loading, that pulses gently (or sits still when Windows asks for fewer animations). */
+// skeleton loader
 @Composable
 fun Skeleton(modifier: Modifier, shape: Shape = RoundedCornerShape(6.dp)) {
     val alpha = if (Motion.calm) 0.08f else {
@@ -464,10 +436,7 @@ fun EmptyState(message: String, icon: ImageVector) {
     }
 }
 
-/**
- * The colours of what's playing wash down from the top, and glow from there with the beat: it swells and brightens on
- * every kick and settles between them, as strongly as Settings' beat glow says.
- */
+// bg glow on beat
 @Composable
 fun AppBackground() {
     Crossfade(Tint.colors, Modifier.fillMaxSize(), animationSpec = tween(900), label = "wash") { colors ->
@@ -479,8 +448,8 @@ fun AppBackground() {
     val color = Tint.colors.first()
     val strength = Motion.effects.beatGlow
     if (strength > 0f) Canvas(Modifier.fillMaxSize()) {
-        val beat = Spectrum.bass() // the bass line's swell
-        val kick = Spectrum.kick() // and a flare on every kick
+        val beat = Spectrum.bass() // bass swell
+        val kick = Spectrum.kick() // kick flare
         val hub = androidx.compose.ui.geometry.Offset(size.width / 2, 0f)
         val radius = size.width * (0.55f + 0.2f * beat + 0.25f * kick)
         drawCircle(Brush.radialGradient(listOf(color.copy(alpha = strength * (0.08f + 0.3f * beat + 0.55f * kick)), Color.Transparent), hub, radius), radius, hub)

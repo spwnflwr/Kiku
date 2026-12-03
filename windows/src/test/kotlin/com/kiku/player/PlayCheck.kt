@@ -17,12 +17,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Test
 import java.io.File
 
-/**
- * Starts songs from Home with the pointer, the way a click does, while the main window, the taskbar player and the
- * app's own effects all draw at once as they do in Kiku, and fails on anything thrown as they draw. Needs KIKU_PLAYCHECK
- * (a folder for its pictures and scratch data) and KIKU_SHOTS_MUSIC (songs, only read). Run it on its own: the folders
- * are fixed by whichever test reads them first.
- */
+// click songs from home while everything draws, try to break it
 class PlayCheck {
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
@@ -33,17 +28,17 @@ class PlayCheck {
         System.setProperty("kiku.data", File(sandbox, "data").path)
         System.setProperty("kiku.documents", File(sandbox, "documents").path)
         System.setProperty("kiku.music", music)
-        // As main() does before any window.
+        // like main()
         Spectrum.reset()
         Motion.calm
         History.recent
         Store.name = "Tester"
-        Motion.preview(EffectsPreset.Best.effects) // the person's own
-        Eq.changeVolume(0f, remember = false) // real songs: they play without a sound, so nobody nearby hears them
+        Motion.preview(EffectsPreset.Best.effects) // theirs
+        Eq.changeVolume(0f, remember = false) // silent
         MusicLibrary.reload()
         val started = System.currentTimeMillis()
         var last = -1
-        while (System.currentTimeMillis() - started < 120_000) { // until the library stops growing
+        while (System.currentTimeMillis() - started < 120_000) { // wait for library
             Thread.sleep(1_500)
             val now = MusicLibrary.songs?.size ?: 0
             if (now > 3 && now == last) break
@@ -78,7 +73,7 @@ class PlayCheck {
         fun at(x: Float, y: Float) = Offset(x, y)
         run(2_000)
         File(out, "playcheck-before.png").writeBytes(main.render(System.nanoTime() - start).encodeToData(EncodedImageFormat.PNG)!!.bytes)
-        // The pointer over each tile of Jump back in in turn, clicking it, as someone trying songs does.
+        // hover + click tiles like a bored user
         val tiles = listOf(at(420f, 200f), at(740f, 200f), at(1060f, 200f), at(420f, 276f), at(740f, 276f), at(1060f, 276f))
         for ((i, tile) in tiles.withIndex()) {
             main.sendPointerEvent(PointerEventType.Move, tile)
@@ -89,7 +84,7 @@ class PlayCheck {
             println("PLAYCHECK clicked tile $i: now ${Player.current?.title}, playing ${Player.isPlaying}")
             run(1_500)
         }
-        // Down the page and back, which brings the shelves further down into view.
+        // scroll
         repeat(6) {
             main.sendPointerEvent(PointerEventType.Scroll, at(700f, 500f), scrollDelta = Offset(0f, 3f))
             run(150)
@@ -98,7 +93,7 @@ class PlayCheck {
             main.sendPointerEvent(PointerEventType.Scroll, at(700f, 500f), scrollDelta = Offset(0f, -3f))
             run(150)
         }
-        // And a card on the Recently added shelf.
+        // recently added card
         main.sendPointerEvent(PointerEventType.Move, at(360f, 470f))
         run(300)
         main.sendPointerEvent(PointerEventType.Press, at(360f, 470f))

@@ -1,4 +1,4 @@
-# Describes the Xcode project; `xcodegen generate` turns this into Kiku.xcodeproj (which isn't committed).
+# xcodegen project
 name: Kiku
 options:
   bundleIdPrefix: com.kiku
@@ -8,15 +8,15 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.8.1"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "1.8.12"
+    CURRENT_PROJECT_VERSION: "9"
 targets:
   Kiku:
     type: application
     platform: iOS
     sources:
       - Kiku
-      # The terms people read in the app are the published documents themselves.
+      # legal docs
       - path: ../docs/legal
         buildPhase: resources
     settings:
@@ -35,9 +35,9 @@ targets:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
-        # Keeps music going with the screen off.
+        # background audio
         UIBackgroundModes: [audio]
-        # Shows Kiku's folder in the Files app, the one way iPhones let songs be dropped in by hand.
+        # files app folder
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleDocumentTypes:

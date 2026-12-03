@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name" translatable="false">Kiku</string>
-    <!-- Shown on the launch screen and in About. -->
+    <!-- launch + about -->
     <string name="creator" translatable="false">hannya-man</string>
 </resources>
