@@ -97,10 +97,12 @@ class FreeMusicTest {
             Store.load()
             assertFalse(Store.taskbarPlayer)
             assertEquals(TaskbarLook(), Store.taskbarLook, "the album's colours, until someone picks otherwise")
-            Store.taskbarLook = TaskbarLook(strength = 0.25f, own = true, hues = listOf(0.1f, 0.4f))
+            Store.taskbarLook = TaskbarLook(strength = 0.25f, own = true, hues = listOf(0.1f, 0.4f), video = false, lyrics = false, sparks = false)
+            Store.lyricsShown = false
             Store.save()
             Store.load()
-            assertEquals(TaskbarLook(0.25f, true, listOf(0.1f, 0.4f)), Store.taskbarLook)
+            assertEquals(TaskbarLook(0.25f, true, listOf(0.1f, 0.4f), video = false, lyrics = false, sparks = false), Store.taskbarLook, "every switch kept")
+            assertFalse(Store.lyricsShown, "lyrics hidden beside the player stay hidden")
         } finally {
             Store.file = saved
             Store.load()

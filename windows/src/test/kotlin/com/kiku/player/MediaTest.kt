@@ -262,6 +262,16 @@ class MediaTest {
     }
 
     @Test
+    fun aVideosLightnessSaysWhetherItsWhiteOrDark() {
+        fun lightness(y: Int) = VideoFrames.open(testVideo(seconds = 1) { _, _, _ -> y shl 16 or (128 shl 8) or 128 }, longest = 32).use { video ->
+            video.frameAt(0)!!.close()
+            video.lightness()
+        }
+        assertTrue(lightness(250) > 0.9f, "white: the taskbar logo goes black on it")
+        assertTrue(lightness(10) < 0.1f, "dark: the logo stays white")
+    }
+
+    @Test
     fun aMusicVideoFollowsTheSongsClockAndLoops() {
         val clip = testVideo(seconds = 12) { i, _, _ -> 16 + i shl 16 or (128 shl 8) or 128 } // frame i is grey 16 + i
         assertNull(videoProblem(clip), "12 seconds is long enough")

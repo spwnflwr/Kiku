@@ -103,6 +103,11 @@ class Screenshots {
             AppUi.chooseView(view, video = true)
             shot(out, "07-view-${view.name.lowercase()}", settle = 4_000) { NowPlayingScreen(song, art, art?.color ?: DefaultArtColor) }
         }
+        // lyrics hidden, just the video beside the cover
+        AppUi.chooseView(PlayerView.Both, video = true)
+        AppUi.showLyrics(false)
+        shot(out, "07-view-no-lyrics", settle = 4_000) { NowPlayingScreen(song, art, art?.color ?: DefaultArtColor) }
+        AppUi.showLyrics(true)
         AppUi.chooseView(PlayerView.Video, video = true)
         MusicVideos.forget(song.path)
         Player.toggle()

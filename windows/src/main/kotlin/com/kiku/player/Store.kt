@@ -81,6 +81,7 @@ object Store {
     // player view for plain songs / songs w/ a video
     var playerView = ""
     var videoView = ""
+    var lyricsShown = true
     // false = unreadable, dont wipe anything you idiot
     var readable = true; private set
 
@@ -116,6 +117,9 @@ object Store {
                 look.optBoolean("own"),
                 fallback.hues.mapIndexed { i, hue -> (hues?.optDouble(i, hue.toDouble()) ?: hue.toDouble()).toFloat().coerceIn(0f, 1f) },
                 look.optBoolean("cover", fallback.cover),
+                look.optBoolean("video", fallback.video),
+                look.optBoolean("lyrics", fallback.lyrics),
+                look.optBoolean("sparks", fallback.sparks),
             )
         } ?: TaskbarLook()
         volume = json.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
@@ -125,6 +129,7 @@ object Store {
         visualStyle = json.optString("visualStyle")
         playerView = json.optString("playerView")
         videoView = json.optString("videoView")
+        lyricsShown = json.optBoolean("lyricsShown", true)
         videos = json.optJSONObject("videos")?.let { v -> v.keySet().associateWith { v.optString(it) }.filterValues { it.isNotEmpty() } }.orEmpty()
         bluetoothDelayMs = json.optInt("bluetoothDelayMs", 200).coerceIn(0, MAX_BLUETOOTH_DELAY_MS)
         effects = json.optJSONObject("effects")?.let(Effects::fromJson) ?: when {
@@ -162,7 +167,8 @@ object Store {
             .put("direct3d", direct3d)
             .put("drawingCheckedAt", drawingCheckedAt)
             .put("genreLookup", genreLookup) // null = skip
-            .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })).put("cover", taskbarLook.cover))
+            .put("taskbarLook", JSONObject().put("strength", taskbarLook.strength.toDouble()).put("own", taskbarLook.own).put("hues", JSONArray(taskbarLook.hues.map { it.toDouble() })).put("cover", taskbarLook.cover)
+                .put("video", taskbarLook.video).put("lyrics", taskbarLook.lyrics).put("sparks", taskbarLook.sparks))
             .put("volume", volume.toDouble())
             .put("downloadFolder", downloadFolder)
             .put("ownHue", ownHue?.toDouble()) // null = skip
@@ -171,6 +177,7 @@ object Store {
             .put("videos", JSONObject(videos))
             .put("playerView", playerView)
             .put("videoView", videoView)
+            .put("lyricsShown", lyricsShown)
             .put("bluetoothDelayMs", bluetoothDelayMs)
             .put("effects", effects?.toJson()) // null = skip
             .put("playlists", JSONArray(playlists.map { JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songPaths)).put("description", it.description).put("cover", it.cover) }))

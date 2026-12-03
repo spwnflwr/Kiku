@@ -40,8 +40,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,10 +78,14 @@ import org.jetbrains.skiko.GraphicsApi
 import org.jetbrains.skiko.SkiaLayer
 import java.awt.Container
 import java.awt.Point
+import java.io.File
 import kotlin.concurrent.thread
 
-// taskbar look
-data class TaskbarLook(val strength: Float = 0.6f, val own: Boolean = false, val hues: List<Float> = listOf(0.6f, 0.85f), val cover: Boolean = true)
+// taskbar look. video/lyrics/sparks = the extras, each one switchable
+data class TaskbarLook(
+    val strength: Float = 0.6f, val own: Boolean = false, val hues: List<Float> = listOf(0.6f, 0.85f), val cover: Boolean = true,
+    val video: Boolean = true, val lyrics: Boolean = true, val sparks: Boolean = true,
+)
 
 // taskbar settings
 object TaskbarUi {
@@ -304,6 +310,8 @@ fun TaskbarPlayerWindow() {
 }
 
 private val CoverWidth = 76.dp
+// the cover's bit right of the next button. logos centre in here
+private val CoverFree = CoverWidth - 22.dp
 
 // pill content
 @Composable
@@ -320,6 +328,8 @@ internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: 
     val ink = if (stops.take(4).map { it.luminance() }.average() > 0.18) Color(0xFF1A1A1A) else Color.White
     val beats = Motion.effects.taskbarBeat && look.strength > 0f
     val strip = look.cover // the cover, or kiku's logo when the song has none
+    val video = remember(song.path, MusicVideos.byPath) { MusicVideos.of(song) }?.takeIf { strip && look.video }
+    val sung = if (look.lyrics && song.online?.live != true) rememberSungLine(song) else null
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Box(Modifier.fillMaxSize().then(if (movable) Modifier.pointerInput(Unit) { dragAlongTaskbar() } else Modifier)) {
@@ -330,10 +340,12 @@ internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: 
             drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.14f * look.strength), 0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.16f * look.strength)))
         }
         if (strip) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(CoverWidth)) {
-            Crossfade(art, Modifier.fillMaxSize(), animationSpec = tween(300), label = "pillArt") { cover ->
-                if (cover == null) NoCoverArt(Modifier.fillMaxSize(), live = true, moving = beats && Player.isPlaying, logo = Modifier.padding(end = 14.dp).width(17.dp), logoAt = Alignment.CenterEnd)
+            // the video, else the cover, else kiku's logo
+            Crossfade(video ?: art, Modifier.fillMaxSize(), animationSpec = tween(300), label = "pillArt") { shown ->
+                if (shown is File) PillVideo(shown, logo = art == null)
+                else if (shown !is Art) NoCoverArt(Modifier.fillMaxSize(), live = true, moving = beats && Player.isPlaying, logo = Modifier.width(17.dp), middle = Modifier.fillMaxHeight().width(CoverFree))
                 else Canvas(Modifier.fillMaxSize()) {
-                    val image = cover.image
+                    val image = shown.image
                     val zoom = if (beats) 1f + 0.1f * Spectrum.kick() else 1f // lean in on kicks
                     val tall = min(image.height.toFloat(), image.width * size.height / size.width) / zoom
                     val wide = tall * size.width / size.height
@@ -357,8 +369,13 @@ internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: 
             }
             if (hovered) drawRect(ink.copy(alpha = 0.08f))
         }
+        // what the song's about, shot out of the cover on the beat. a video plays instead
+        MoodSparks(
+            song.path, SongMeaning.moodFor(song), playing = beats && Player.isPlaying && look.sparks && video == null, onLight = ink != Color.White,
+            coverWidth = if (strip) CoverWidth else 0.dp, modifier = Modifier.fillMaxSize(),
+        )
         Row(
-            Modifier.fillMaxSize().padding(start = 12.dp, end = if (strip) CoverWidth - 22.dp else 4.dp),
+            Modifier.fillMaxSize().padding(start = 12.dp, end = if (strip) CoverFree else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
@@ -366,16 +383,44 @@ internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: 
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(song.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, modifier = Modifier.basicMarquee())
-                Text(
-                    if (song.online?.live == true) "Live radio" else song.artist,
-                    fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = ink.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                // the line being sung takes the artist's spot, back to the artist between lines
+                Crossfade(sung ?: if (song.online?.live == true) "Live radio" else song.artist, animationSpec = tween(250), label = "pillLine") { line ->
+                    Text(
+                        line, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = ink.copy(alpha = 0.75f), maxLines = 1,
+                        overflow = if (line == sung) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        modifier = if (line == sung) Modifier.basicMarquee(initialDelayMillis = 500, velocity = 45.dp) else Modifier, // long lines scroll quick, the next one's coming
+                    )
+                }
             }
             PillIcon("Previous", ink, Player::previous) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(24.dp), tint = ink) }
             PillIcon(if (Player.isPlaying) "Pause" else "Play", ink, Player::toggle) { PlayPauseIcon(Player.isPlaying, Modifier.size(24.dp), tint = ink) }
             PillIcon("Next", ink, Player::next) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(24.dp), tint = ink) }
         }
     }
+}
+
+// the song's video where the cover goes. no cover = kiku's logo on it, black on a light video, white on the rest
+@Composable
+private fun PillVideo(file: File, logo: Boolean) {
+    var light by remember(file) { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        // shortcut: decodes its own copy, so 2 decoders while the full player shows the video too. share its frames if that ever costs too much
+        MusicVideo(file, Modifier.fillMaxSize(), longest = 192, onLightness = { light = if (light) it > 0.5f else it > 0.62f }) // gap so it doesnt flicker
+        if (logo) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(CoverFree), contentAlignment = Alignment.Center) {
+            val ink by animateColorAsState(if (light) Color.Black else Color.White, tween(400), label = "pillLogo")
+            LogoMark(Modifier.width(17.dp), color = ink)
+        }
+    }
+}
+
+// the line being sung now. null between lines + for songs w/o synced lyrics
+@Composable
+private fun rememberSungLine(song: Song): String? {
+    val lyrics by produceState<Lyrics?>(null, song.path) { value = fetchLyrics(song) }
+    val lines = (lyrics as? Lyrics.Synced)?.lines ?: return null
+    val position = rememberPosition()
+    val at by remember(lines) { derivedStateOf { lines.indexOfLast { it.timeMs <= position.value + 250 } } } // a beat early, same as the lyrics page
+    return lines.getOrNull(at)?.text?.takeIf { it.isNotBlank() }
 }
 
 // drag it along the taskbar

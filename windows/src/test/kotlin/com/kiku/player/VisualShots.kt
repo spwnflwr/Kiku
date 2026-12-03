@@ -72,29 +72,7 @@ class VisualShots {
 class TaskbarBeatShots {
     @Test
     fun drawTheTaskbarPlayerMoving() {
-        val out = System.getenv("KIKU_VISUALS")?.let(::File) ?: return
-        val music = System.getenv("KIKU_SHOTS_MUSIC") ?: return
-        val sandbox = File(out, "sandbox-taskbar").apply { deleteRecursively(); mkdirs() }
-        System.setProperty("kiku.data", File(sandbox, "data").path)
-        System.setProperty("kiku.documents", File(sandbox, "documents").path)
-        System.setProperty("kiku.music", music)
-        MusicLibrary.reload()
-        val started = System.currentTimeMillis()
-        while ((MusicLibrary.songs?.size ?: 0) < 3 && System.currentTimeMillis() - started < 30_000) Thread.sleep(100)
-        Motion.choose(EffectsPreset.Best.effects)
-        TaskbarUi.restyle(TaskbarLook(), save = false)
-        Player.play(listOf(MusicLibrary.songs.orEmpty().first { it.title == "Levitating" }), 0) // silent
-        val running = AtomicBoolean(true)
-        val feeder = thread(isDaemon = true) {
-            val song = MadeUpSong()
-            val buffer = FloatArray(2048)
-            while (running.get()) {
-                song.next(buffer, 1024)
-                Spectrum.feed(buffer, 1024, System.nanoTime())
-                Thread.sleep(1024 * 1000L / OUTPUT_RATE)
-            }
-        }
-        try {
+        playingOnTheTaskbar("sandbox-taskbar") { out, _ ->
             val strip = filmstrip(listOf(2_000L, 2_150L, 2_300L, 2_450L, 2_600L, 2_750L), width = 300, height = 40, across = false) {
                 TaskbarPill(false) {}
                 LaunchedEffect(Unit) { Spectrum.run(true) }
@@ -105,24 +83,100 @@ class TaskbarBeatShots {
                 for (y in k * 48 + 4 until k * 48 + 36) for (x in 100 until 230) { val c = strip.getRGB(x, y); sum += (c shr 16 and 255) + (c shr 8 and 255) + (c and 255) }
                 println("TASKBAR BEAT frame $k brightness ${sum / (32 * 130 * 3)}")
             }
-        } finally {
-            running.set(false)
-            feeder.join(1_000)
-            Player.toggle()
         }
     }
 }
 
+// what the song's about, shot out of the taskbar cover. one strip per mood + the search sweep
+class TaskbarMoodShots {
+    @Test
+    fun drawTheTaskbarPlayerSparks() {
+        playingOnTheTaskbar("sandbox-moods") { out, song ->
+            for (mood in listOf<Mood?>(null) + Mood.entries) {
+                SongMeaning.read = mood?.let { song.path to it }
+                // the first 1.4 s is the search sweep
+                val strip = filmstrip(listOf(2_400L, 2_800L, 3_200L), width = 300, height = 40, across = false, scale = 2f) {
+                    TaskbarPill(false) {}
+                    LaunchedEffect(Unit) { Spectrum.run(true) }
+                }
+                ImageIO.write(strip, "png", File(out, "taskbar-mood-${mood?.name?.lowercase() ?: "searching"}.png"))
+            }
+        }
+    }
+}
+
+// the taskbar's cover spot on a song w/o a cover: logo + stars sharing a middle, then a video in its place w/ the logo black or white on it
+class TaskbarCoverShots {
+    @Test
+    fun drawTheTaskbarPlayersCoverSpot() {
+        playingOnTheTaskbar("sandbox-cover", title = "Zzz No Such Track Anywhere") { out, song ->
+            // made-up lines, one every 4 s, so the line being sung shows too
+            File(Folders.documents, "Kiku/Lyrics/${lyricsFileName(song.artist, song.title)}").apply { parentFile.mkdirs() }
+                .writeText(List(8) { "[00:%02d.00]%s".format(it * 4, listOf("Dancing on the edge of the night", "Every light is calling out my name")[it % 2]) }.joinToString("\n"))
+            fun shot(name: String) {
+                val strip = filmstrip(listOf(1_600L, 2_400L), width = 300, height = 40, across = false, scale = 2f) {
+                    TaskbarPill(false) {}
+                    LaunchedEffect(Unit) { Spectrum.run(true) }
+                }
+                ImageIO.write(strip, "png", File(out, "taskbar-cover-$name.png"))
+            }
+            shot("logo")
+            // yuv. a soft diagonal so it reads as a picture not a flat colour
+            MusicVideos.attach(song, testVideo(seconds = 12) { i, x, y -> (232 + (x + y + i) % 20) shl 16 or (124 shl 8) or 132 })
+            shot("white-video")
+            MusicVideos.attach(song, testVideo(seconds = 12) { i, x, y -> (30 + (x + y + i) % 40) shl 16 or (170 shl 8) or 110 })
+            shot("dark-video")
+            MusicVideos.forget(song.path)
+        }
+    }
+}
+
+// a silent song playing, the made-up banger fed to the beat clock, sandboxed. KIKU_VISUALS + KIKU_SHOTS_MUSIC or it skips
+private fun playingOnTheTaskbar(sandboxName: String, title: String = "Levitating", shots: (out: File, song: Song) -> Unit) {
+    val out = System.getenv("KIKU_VISUALS")?.let(::File) ?: return
+    val music = System.getenv("KIKU_SHOTS_MUSIC") ?: return
+    val sandbox = File(out, sandboxName).apply { deleteRecursively(); mkdirs() }
+    System.setProperty("kiku.data", File(sandbox, "data").path)
+    System.setProperty("kiku.documents", File(sandbox, "documents").path)
+    System.setProperty("kiku.music", music)
+    MusicLibrary.reload()
+    val started = System.currentTimeMillis()
+    while ((MusicLibrary.songs?.size ?: 0) < 3 && System.currentTimeMillis() - started < 30_000) Thread.sleep(100)
+    Motion.choose(EffectsPreset.Best.effects)
+    TaskbarUi.restyle(TaskbarLook(), save = false)
+    val song = MusicLibrary.songs.orEmpty().first { it.title == title }
+    Player.play(listOf(song), 0) // silent
+    val running = AtomicBoolean(true)
+    val feeder = thread(isDaemon = true) {
+        val beat = MadeUpSong()
+        val buffer = FloatArray(2048)
+        while (running.get()) {
+            beat.next(buffer, 1024)
+            Spectrum.feed(buffer, 1024, System.nanoTime())
+            Thread.sleep(1024 * 1000L / OUTPUT_RATE)
+        }
+    }
+    try {
+        shots(out, song)
+    } finally {
+        running.set(false)
+        feeder.join(1_000)
+        Player.toggle()
+    }
+}
+
 // render frames
-private fun filmstrip(moments: List<Long>, width: Int = 420, height: Int = width, across: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit): BufferedImage {
-    val side = width
-    val scene = ImageComposeScene(width, height, Density(1f)) {
+private fun filmstrip(moments: List<Long>, width: Int = 420, height: Int = width, across: Boolean = true, scale: Float = 1f, content: @androidx.compose.runtime.Composable () -> Unit): BufferedImage {
+    // scale = a high-dpi screen, sizes stay in dp
+    val wide = (width * scale).toInt()
+    val tall = (height * scale).toInt()
+    val scene = ImageComposeScene(wide, tall, Density(scale)) {
         MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
             Surface(color = Bg, contentColor = Color.White) { content() }
         }
     }
-    val strip = if (across) BufferedImage(side * moments.size + 8 * (moments.size - 1), height, BufferedImage.TYPE_INT_RGB)
-    else BufferedImage(width, height * moments.size + 8 * (moments.size - 1), BufferedImage.TYPE_INT_RGB)
+    val strip = if (across) BufferedImage(wide * moments.size + 8 * (moments.size - 1), tall, BufferedImage.TYPE_INT_RGB)
+    else BufferedImage(wide, tall * moments.size + 8 * (moments.size - 1), BufferedImage.TYPE_INT_RGB)
     val start = System.nanoTime()
     // trace
     val renderer = Thread.currentThread()
@@ -142,7 +196,7 @@ private fun filmstrip(moments: List<Long>, width: Int = 420, height: Int = width
         if (System.getenv("KIKU_VISUALS_TRACE") == "1") println("render %d ms at %d ms".format((System.nanoTime() - began) / 1_000_000, elapsed / 1_000_000))
         if (elapsed >= moments[next] * 1_000_000) {
             val frame = ImageIO.read(image.encodeToData(EncodedImageFormat.PNG)!!.bytes.inputStream())
-            if (across) strip.graphics.drawImage(frame, next * (side + 8), 0, null) else strip.graphics.drawImage(frame, 0, next * (height + 8), null)
+            if (across) strip.graphics.drawImage(frame, next * (wide + 8), 0, null) else strip.graphics.drawImage(frame, 0, next * (tall + 8), null)
             next++
         }
         Thread.sleep(16)

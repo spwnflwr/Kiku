@@ -138,6 +138,7 @@ fun main() {
         SideEffect { AppUi.toTaskbar = ::toTaskbar }
         LaunchedEffect(Player.isPlaying) { Spectrum.run(Player.isPlaying) } // lives here so the taskbar thing keeps moving when hidden
         LaunchedEffect(Player.current?.path) { Tint.follow(Player.current) } // same
+        LaunchedEffect(Player.current?.path) { SongMeaning.follow(Player.current) } // what the song's about, for the taskbar sparks
         TrayPanelWindow(onOpen = ::open, onQuit = ::exitApplication)
         TaskbarPlayerWindow()
         Window(
@@ -217,6 +218,7 @@ internal fun makeScreenState() {
     GenreFinder.allowed
     FreeMusic.songs
     MusicVideos.byPath
+    SongMeaning.read
 }
 
 // opengl default. d3d crashed on resize like a bitch

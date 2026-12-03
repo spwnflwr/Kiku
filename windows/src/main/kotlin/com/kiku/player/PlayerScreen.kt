@@ -363,13 +363,17 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     SongChange(song) { TitleText(it) }
                     Spacer(Modifier.height(12.dp))
-                    if (song.online?.live == true) LiveNote(Modifier.weight(1f)) else LyricsView(song, position, Modifier.weight(1f))
+                    if (song.online?.live == true) LiveNote(Modifier.weight(1f))
+                    else if (AppUi.lyricsShown) LyricsView(song, position, Modifier.weight(1f))
                 }
             }
             if (song.online?.live == true) LiveBar(compact = false) else SeekBar(position, Player.durationMs, compact = false)
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth()) {
-                StageSwitch(view, if (video != null) VideoChips else PlainViews, glass, Modifier.align(Alignment.CenterStart)) { chip -> AppUi.chooseView(view.tap(chip), video != null) }
+                StageSwitch(
+                    view, if (video != null) VideoChips else PlainViews, lyrics = AppUi.lyricsShown.takeIf { song.online?.live != true }, glass, Modifier.align(Alignment.CenterStart),
+                    onLyrics = { AppUi.showLyrics(!AppUi.lyricsShown) },
+                ) { chip -> AppUi.chooseView(view.tap(chip), video != null) }
                 Row(
                     Modifier.align(Alignment.Center).liquidGlass(RoundedCornerShape(44.dp), glass).padding(horizontal = 18.dp, vertical = 8.dp),
                 ) { Controls(compact = false) }
@@ -386,7 +390,8 @@ fun NowPlayingScreen(song: Song, art: Art?, color: Color) {
 
 // chips: album/visual take turns up front, video plays behind either. each lights up when its on
 @Composable
-private fun StageSwitch(view: PlayerView, chips: List<PlayerView>, glass: HazeState, modifier: Modifier, onTap: (PlayerView) -> Unit) {
+// lyrics null = nothing to hide (radio)
+private fun StageSwitch(view: PlayerView, chips: List<PlayerView>, lyrics: Boolean?, glass: HazeState, modifier: Modifier, onLyrics: () -> Unit, onTap: (PlayerView) -> Unit) {
     Row(modifier.height(44.dp).liquidGlass(RoundedCornerShape(22.dp), glass).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
         for (chip in chips) {
             val lit = when (chip) {
@@ -394,18 +399,30 @@ private fun StageSwitch(view: PlayerView, chips: List<PlayerView>, glass: HazeSt
                 PlayerView.Visual -> view.visual
                 else -> view.video
             }
-            val on by animateFloatAsState(if (lit) 1f else 0f, tween(220), label = "stageChip")
-            if (chip == PlayerView.Video) Box(Modifier.padding(horizontal = 5.dp).size(1.dp, 18.dp).background(Color.White.copy(alpha = 0.22f))) // up front | behind
-            Box(
-                Modifier.height(36.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = on))
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(interactionSource = null, indication = null, onClickLabel = (if (lit) "Hide the " else "Show the ") + chip.name.lowercase()) { onTap(chip) }
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(chip.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lerp(Color.White, Color.Black, on)) }
+            if (chip == PlayerView.Video) StageDivider() // up front | behind
+            StageChip(chip.name, lit) { onTap(chip) }
+        }
+        if (lyrics != null) {
+            StageDivider() // the words on the right
+            StageChip("Lyrics", lyrics, onLyrics)
         }
     }
 }
+
+@Composable
+private fun StageChip(label: String, lit: Boolean, onClick: () -> Unit) {
+    val on by animateFloatAsState(if (lit) 1f else 0f, tween(220), label = "stageChip")
+    Box(
+        Modifier.height(36.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = on))
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(interactionSource = null, indication = null, onClickLabel = (if (lit) "Hide the " else "Show the ") + label.lowercase(), onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = lerp(Color.White, Color.Black, on)) }
+}
+
+@Composable
+private fun StageDivider() = Box(Modifier.padding(horizontal = 5.dp).size(1.dp, 18.dp).background(Color.White.copy(alpha = 0.22f)))
 
 @Composable
 private fun TitleText(song: Song) {

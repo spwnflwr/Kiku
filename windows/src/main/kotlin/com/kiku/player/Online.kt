@@ -772,7 +772,7 @@ private fun DownloadControl(result: SearchResult) {
                     modifier = Modifier.size(38.dp).semantics { contentDescription = "Downloading. Click to cancel." },
                     color = Accent, strokeWidth = 3.dp, trackColor = Color.White.copy(alpha = 0.12f),
                 )
-                Text("${(fraction * 100).toInt()}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("${(fraction * 100).toInt()}", fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold) // theme's 24sp line sat it 3px low
             }
             Stage.Done -> Icon(Icons.Rounded.CheckCircle, "In your library", Modifier.size(30.dp), tint = Accent)
             Stage.Failed -> Icon(Icons.Rounded.Refresh, "Try again", Modifier.size(28.dp), tint = Amber)

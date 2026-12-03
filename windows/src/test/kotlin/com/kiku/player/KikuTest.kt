@@ -181,6 +181,15 @@ class KikuTest {
     }
 
     @Test
+    fun aSongsMeaningComesFromItsTitleAndLyrics() {
+        assertEquals(Mood.Love, moodOf("Love Story", ""), "a title word counts triple, enough on its own")
+        assertEquals(Mood.Sad, moodOf("Untitled", "I cry alone\nthese tears won't stop\nso lonely"))
+        assertEquals(Mood.Love, moodOf("Mahal Kita", ""), "tagalog counts too")
+        assertEquals(Mood.Rain, moodOf("Purple Rain", "purple rain, purple rain"))
+        assertEquals(Mood.Music, moodOf("Blinding Lights", "one stray night"), "one passing word isn't a meaning")
+    }
+
+    @Test
     fun downloadSpeedsAndTimesReadNaturally() {
         assertEquals("512 KB/s", speedText(512 * 1024))
         assertEquals("1 KB/s", speedText(10))

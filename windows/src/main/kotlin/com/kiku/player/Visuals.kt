@@ -464,11 +464,14 @@ fun NoCoverArt(
     live: Boolean,
     moving: Boolean = live && Player.isPlaying && Motion.effects.beatGlow > 0f,
     logo: Modifier = Modifier.fillMaxWidth(0.32f),
-    logoAt: Alignment = Alignment.Center,
+    middle: Modifier = Modifier.fillMaxSize(),
 ) {
-    Box(modifier.background(NightSky), contentAlignment = logoAt) {
-        if (moving) Stars(Tint.Night, Modifier.fillMaxSize()) else if (live) StillStars(Modifier.fillMaxSize())
-        LogoMark(logo)
+    // logo + stars share a middle. the taskbar one sits right of its buttons, the stars were flying out of thin air beside the logo
+    Box(modifier.background(NightSky), contentAlignment = Alignment.CenterEnd) {
+        Box(middle, contentAlignment = Alignment.Center) {
+            if (moving) Stars(Tint.Night, Modifier.fillMaxSize()) else if (live) StillStars(Modifier.fillMaxSize())
+            LogoMark(logo)
+        }
     }
 }
 

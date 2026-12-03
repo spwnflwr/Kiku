@@ -2,6 +2,18 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.13 (4 December 2026)
+
+**Windows**
+
+- The taskbar player reads what a song is about. When a song starts, a light sweeps across the player while Kiku reads the title and the lyrics. Then it shoots the song's mood out of the cover on the beat: hearts for a love song, tears for a sad one, confetti for a party, and embers, coins, bubbles, rain, snow, petals or stars for others. When no mood stands out, it shoots music notes.
+- A song's music video plays in the taskbar player where the cover goes, fading into the colours the same way, in place of that animation. On a song with no cover, Kiku's logo sits on the video: black when the video is light, white otherwise.
+- The taskbar player shows the line being sung where the artist's name goes. Long lines scroll.
+- On songs with no cover, Kiku's logo and the stars behind it now share the same middle in the taskbar player.
+- Each of these has its own switch in Settings, Taskbar player: the album cover, the music video, the lyrics, and what the song's about.
+- The full player has a Lyrics chip next to Album, Visual and Video. Turn it off to leave just the song's name beside the cover, or over the video.
+- The percent inside a download's ring in Online is in the middle of the ring.
+
 ## 1.8.12 (3 December 2026)
 
 **Windows** (with everything from the 1.8.8 to 1.8.11 test builds, which were never released)

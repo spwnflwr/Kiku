@@ -185,6 +185,15 @@ object AppUi {
         Store.save()
     }
 
+    // lyrics beside the player, off = just the video/cover
+    var lyricsShown by mutableStateOf(Store.lyricsShown); private set
+
+    fun showLyrics(on: Boolean) {
+        lyricsShown = on
+        Store.lyricsShown = on
+        Store.save()
+    }
+
     // notice w/ undo
     fun offerUndo(text: String, takeBack: () -> Unit) {
         notice = text

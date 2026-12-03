@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.Palette
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
@@ -332,6 +334,12 @@ private fun TaskbarSettings() {
     val effects = Motion.effects
     SettingsGroup("Look") {
         ToggleLine(Icons.Rounded.Image, "Album cover", "At the right end, fading into the colours. Kiku's logo when a song has none", look.cover) { TaskbarUi.restyle(look.copy(cover = it)) }
+        if (look.cover) {
+            SettingsDivider()
+            ToggleLine(Icons.Rounded.SmartDisplay, "Music video", "Plays where the cover goes when a song has one", look.video) { TaskbarUi.restyle(look.copy(video = it)) }
+        }
+        SettingsDivider()
+        ToggleLine(Icons.Rounded.Lyrics, "Lyrics", "The line being sung, where the artist's name goes", look.lyrics) { TaskbarUi.restyle(look.copy(lyrics = it)) }
         SettingsDivider()
         SliderLine(
             Icons.Rounded.Gradient, "Colours", if (look.strength == 0f) "None" else "${(look.strength * 100).roundToInt()}%",
@@ -355,6 +363,14 @@ private fun TaskbarSettings() {
             "The colours swell and a light sweeps along with the music",
             effects.taskbarBeat,
         ) { Motion.choose(effects.copy(taskbarBeat = it)) }
+        if (effects.taskbarBeat) {
+            SettingsDivider()
+            ToggleLine(
+                Icons.Rounded.AutoAwesome, "What the song's about",
+                "Reads the title and lyrics, then shoots hearts, rain, confetti and more out of the cover on the beat. Not while a video plays",
+                look.sparks,
+            ) { TaskbarUi.restyle(look.copy(sparks = it)) }
+        }
     }
 }
 

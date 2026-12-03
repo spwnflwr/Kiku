@@ -195,6 +195,16 @@ class VideoFrames private constructor(
         return image
     }
 
+    // 0..1 how light the last frame was, off a 16x9 grid of it. bgra
+    fun lightness(): Float {
+        var sum = 0f
+        for (row in 0 until 9) for (column in 0 until 16) {
+            val i = (height * (2 * row + 1) / 18 * width + width * (2 * column + 1) / 32) * 4
+            sum += 0.0722f * (bytes[i].toInt() and 255) + 0.7152f * (bytes[i + 1].toInt() and 255) + 0.2126f * (bytes[i + 2].toInt() and 255)
+        }
+        return sum / (144 * 255f)
+    }
+
     private fun decodeNext(): Boolean {
         while (true) {
             val got = avcodec_receive_frame(codec, frame)
@@ -268,9 +278,9 @@ class VideoFrames private constructor(
     }
 }
 
-// the video behind the player, spotify canvas style. runs on the song's clock, loops when shorter
+// the video behind the player, spotify canvas style. runs on the song's clock, loops when shorter. tiny ones (the taskbar) decode smaller
 @Composable
-fun MusicVideo(file: File, modifier: Modifier) {
+fun MusicVideo(file: File, modifier: Modifier, longest: Int = 1280, onLightness: ((Float) -> Unit)? = null) {
     var shown by remember(file) { mutableStateOf<Image?>(null) }
     val drawn = remember(file) { AtomicLong(System.nanoTime()) }
     val probe = remember(file) { mutableIntStateOf(0) }
@@ -278,7 +288,7 @@ fun MusicVideo(file: File, modifier: Modifier) {
         val running = AtomicBoolean(true)
         thread(isDaemon = true, name = "Kiku video", priority = Thread.NORM_PRIORITY - 1) {
             runCatching {
-                VideoFrames.open(file).use { video ->
+                VideoFrames.open(file, longest).use { video ->
                     var lastTarget = -1L
                     while (running.get()) {
                         val target = Player.positionMs % video.durationMs.coerceAtLeast(1)
@@ -295,10 +305,12 @@ fun MusicVideo(file: File, modifier: Modifier) {
                         }
                         lastTarget = target
                         video.frameAt(target)?.let { image ->
+                            val lightness = if (onLightness != null) video.lightness() else 0f // here, the next frame overwrites the pixels
                             SwingUtilities.invokeLater {
                                 if (!running.get()) return@invokeLater image.close()
                                 shown?.close() // ui thread only, a recorded frame still holds its own ref
                                 shown = image
+                                onLightness?.invoke(lightness)
                             }
                         }
                         Thread.sleep(max(video.step, 33L)) // 30fps tops, its a background
