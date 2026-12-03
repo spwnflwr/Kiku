@@ -573,12 +573,19 @@ private struct Orb: View {
                 let reach = side * (layer == 0 ? 0.17 : 0.1)
                 let spin = t * (layer == 0 ? 0.18 : -0.26)
                 let outline = (0..<points).map { i -> CGPoint in
-                    // mirrored
-                    let level = CGFloat(sampled(levels, Float(i < half ? i : points - 1 - i) / Float(half) * Float(levels.count - 1)))
-                    let wobble = CGFloat(sin(Double(i) * 6 * Double.pi / Double(points) + t * 0.9 + Double(layer) * 2)) * side * 0.008
-                    let angle = Double.pi / 2 + 2 * Double.pi * Double(i) / Double(points) + spin
-                    let radius = base + reach * level + wobble
-                    return CGPoint(x: hub.x + CGFloat(cos(angle)) * radius, y: hub.y + CGFloat(sin(angle)) * radius)
+                    // mirrored. split up small or swift gives up type checking it, no joke
+                    let mirrored = i < half ? i : points - 1 - i
+                    let at = Float(mirrored) / Float(half) * Float(levels.count - 1)
+                    let level = CGFloat(sampled(levels, at))
+                    let phase: Double = Double(i) * 6 * Double.pi / Double(points)
+                    let swing: Double = sin(phase + t * 0.9 + Double(layer) * 2)
+                    let wobble: CGFloat = CGFloat(swing) * side * 0.008
+                    let turn: Double = 2 * Double.pi * Double(i) / Double(points)
+                    let angle: Double = Double.pi / 2 + turn + spin
+                    let radius: CGFloat = base + reach * level + wobble
+                    let x: CGFloat = hub.x + CGFloat(cos(angle)) * radius
+                    let y: CGFloat = hub.y + CGFloat(sin(angle)) * radius
+                    return CGPoint(x: x, y: y)
                 }
                 lightLine(context, smoothLoop(outline), shading, width: layer == 0 ? 2.2 : 1.4, glow: !Effects.lighter, opacity: layer == 0 ? 1 : 0.7)
             }
