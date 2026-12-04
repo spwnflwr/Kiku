@@ -33,6 +33,8 @@ compose.desktop {
     application {
         mainClass = "com.kiku.player.MainKt"
         buildTypes.release.proguard {
+            obfuscate.set(true) // compose jams in -dontobfuscate otherwise, rules.pro cant override it
+            optimize.set(false) // optimizer wrecks stackmaps (VerifyError). rename+flatten is the protection anyway
             configurationFiles.from(project.file("rules.pro"))
         }
         nativeDistributions {

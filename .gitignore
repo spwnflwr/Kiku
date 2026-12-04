@@ -12,6 +12,10 @@ local.properties
 *.keystore
 keystore.properties
 
+# Obfuscation mapping de-obfuscates crash logs. keep it, never ship or commit it.
+*mapping*.txt
+/Kiku-*.apk
+
 # iOS: the Xcode project and its plist are generated from project.yml
 ios/*.xcodeproj/
 ios/build/
