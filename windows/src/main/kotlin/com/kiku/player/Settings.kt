@@ -489,15 +489,17 @@ private fun UsageMeter() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = 0.8f))
             Spacer(Modifier.width(10.dp))
-            Text(
-                when {
-                    usage == null -> "Measuring…"
-                    percent < 1f -> "Kiku is using under 1%"
-                    else -> "Kiku is using ${percent.roundToInt()}%"
-                },
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-            )
+            Text("Kiku is using", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
+        // number on its own line, "under 1%" got chopped in the sidebar
+        Text(
+            when {
+                usage == null -> "Measuring…"
+                percent < 1f -> "under 1%"
+                else -> "${percent.roundToInt()}%"
+            },
+            fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 28.dp, top = 2.dp),
+        )
         Text("of the processor, as Task Manager counts it", fontSize = 11.sp, lineHeight = 14.sp, color = Subtle, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
         Box(Modifier.padding(start = 28.dp, top = 8.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))) {
             Box(Modifier.fillMaxHeight().fillMaxWidth((share * 4).coerceIn(0.02f, 1f)).clip(CircleShape).background(if (percent < 10) Accent else DangerText))

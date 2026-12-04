@@ -23,6 +23,8 @@ extension Color {
     static let kikuSheet = Color(hex: 0x1A1A20)
     // the accent, follows the song like windows + android. read it in a body so it updates
     static var kikuAccent: Color { AppUI.shared.accent }
+    // switches. their knob is always white so a white accent hid it, go grey instead
+    static var kikuSwitch: Color { AppUI.shared.accent == .white ? Color(white: 0.6) : AppUI.shared.accent }
 
     func darkened(_ amount: Double) -> Color {
         Color(uiColor: UIColor(self).mixed(towards: .black, amount: CGFloat(amount)))

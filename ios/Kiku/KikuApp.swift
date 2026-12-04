@@ -123,6 +123,7 @@ private struct TermsScreen: View {
                                 .foregroundStyle(Color.kikuSubtle)
                         }
                     }
+                    .tint(Color.kikuSwitch)
                     .padding(16)
                     .liquidGlass(cornerRadius: 22)
                     .padding(.top, 10)
@@ -608,6 +609,7 @@ private struct SettingsSheet: View {
                 )) {
                     toggleLabel("sun.max.fill", "Music of the Day", "A song for today's weather and your country")
                 }
+                .tint(Color.kikuSwitch)
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
                 Toggle(isOn: Binding(
                     get: { GenreSorter.shared.arranged },
@@ -615,6 +617,7 @@ private struct SettingsSheet: View {
                 )) {
                     toggleLabel("square.on.circle.fill", "Arrange by genre", "Looks up genres your files don't name online")
                 }
+                .tint(Color.kikuSwitch)
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
                 header("Appearance")
                 Toggle(isOn: Binding(
@@ -626,6 +629,7 @@ private struct SettingsSheet: View {
                         AppUI.shared.ownHue == nil ? "Each song's cover colours Kiku" : "Kiku stays in your own colour, whatever plays"
                     )
                 }
+                .tint(Color.kikuSwitch)
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
                 if let hue = AppUI.shared.ownHue {
                     HueRow(hue: hue).plainRow(top: 4, bottom: 8, horizontal: 24)
@@ -639,6 +643,7 @@ private struct SettingsSheet: View {
                 )) {
                     toggleLabel("speedometer", "Lighter effects", "Smoother on slower phones: no blur behind the glass and nothing moving on its own")
                 }
+                .tint(Color.kikuSwitch)
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
                 UsageRow().plainRow(top: 12, bottom: 12, horizontal: 24)
                 if let account = Soulseek.shared.account {
@@ -650,6 +655,7 @@ private struct SettingsSheet: View {
                         toggleLabel("square.and.arrow.up", "Share my downloads", shareDetail)
                     }
                     .accessibilityIdentifier("share-toggle")
+                    .tint(Color.kikuSwitch)
                     .plainRow(top: 8, bottom: 8, horizontal: 24)
                     .sheet(isPresented: $askingToShare) { ShareSheet { Soulseek.shared.switchSharing(true) } }
                     row("rectangle.portrait.and.arrow.right", "Sign out of Online (\(account))") { signingOut = true }
