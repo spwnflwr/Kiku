@@ -365,7 +365,13 @@ internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: 
     val sung = if (look.lyrics && song.online?.live != true) rememberSungLine(song) else null
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    Box(Modifier.fillMaxSize().then(if (movable) Modifier.pointerInput(Unit) { dragAlongTaskbar() } else Modifier)) {
+    Box(
+        Modifier.fillMaxSize()
+            // whole pill opens the controls, not just the text. the cover strip + padding round the buttons were dead
+            .clickable(hover, indication = null, onClickLabel = "Show the controls", onClick = onOpenPanel)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .then(if (movable) Modifier.pointerInput(Unit) { dragAlongTaskbar() } else Modifier)
+    ) {
         Canvas(Modifier.fillMaxSize()) {
             // gradient stops at the cover
             drawRect(Brush.horizontalGradient(stops, endX = if (strip) size.width - CoverWidth.toPx() else size.width))

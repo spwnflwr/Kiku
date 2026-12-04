@@ -2,6 +2,12 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.16 (4 December 2026)
+
+**Windows**
+
+- Clicking anywhere on the taskbar player now opens the controls. The album art on the right and the space around the buttons used to do nothing, so part of the player felt dead. The buttons still do their own thing, and you can still drag the player along the taskbar.
+
 ## 1.8.15 (4 December 2026)
 
 **Windows**
