@@ -14,6 +14,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -269,6 +270,26 @@ class MediaTest {
         }
         assertTrue(lightness(250) > 0.9f, "white: the taskbar logo goes black on it")
         assertTrue(lightness(10) < 0.1f, "dark: the logo stays white")
+    }
+
+    @Test
+    fun theGpuShowsTheSameFramesAsTheCpuAndResizesWithoutANewOne() {
+        val clip = testVideo(seconds = 12, width = 320, height = 192, h264 = true) { i, _, _ -> 16 + i shl 16 or (128 shl 8) or 128 }
+        val cpu = VideoFrames.open(clip, longest = 160, gpu = false).use { video ->
+            assertFalse(video.gpu)
+            video.frameAt(5_000)!!.use { grey(it) }
+        }
+        VideoFrames.open(clip, longest = 160).use { video ->
+            println("test video decoded on the ${if (video.gpu) "gpu" else "cpu, no gpu here"}")
+            video.frameAt(5_000)!!.use { assertTrue(abs(grey(it) - cpu) <= 3, "gpu ${grey(it)} vs cpu $cpu") }
+            assertTrue(video.resize(320), "the full player opened: bigger")
+            assertFalse(video.resize(320), "same size again is no change")
+            video.again()!!.use {
+                assertEquals(320, it.width)
+                assertTrue(abs(grey(it) - cpu) <= 3, "same frame, just bigger")
+            }
+            assertNull(video.frameAt(5_030), "and the next one isn't due yet")
+        }
     }
 
     @Test

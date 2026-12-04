@@ -42,6 +42,7 @@ class FrameCost {
         while ((MusicLibrary.songs?.size ?: 0) < 3 && System.currentTimeMillis() - started < 30_000) Thread.sleep(100)
         val song = MusicLibrary.songs.orEmpty().first { it.title == "Blinding Lights" }
         val art = runBlocking { ArtStore.load(song.path, 512) }
+        System.getenv("KIKU_COST_VIDEO")?.let { MusicVideos.attach(song, File(it)) } // full player phase plays it
         Player.play(listOf(song), 0) // silent
         var screen by mutableIntStateOf(0)
         lateinit var window: ComposeWindow

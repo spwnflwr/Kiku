@@ -427,6 +427,24 @@ class KikuTest {
     }
 
     @Test
+    fun aDraggedSongLandsWhereItsDroppedAndStaysThere() {
+        Store.file = File.createTempFile("kiku", ".json").apply { deleteOnExit() }
+        val list = UserLibrary.create("Order", listOf("a", "b", "c", "d"))
+        fun order() = UserLibrary.playlists.first { it.id == list.id }.songPaths
+        UserLibrary.move(list.id, "a", "c")
+        assertEquals(listOf("b", "c", "a", "d"), order(), "down: takes c's spot, c moves up")
+        UserLibrary.move(list.id, "d", "b")
+        assertEquals(listOf("d", "b", "c", "a"), order(), "up: takes b's spot")
+        UserLibrary.move(list.id, "gone", "b")
+        UserLibrary.move(list.id, "a", "gone")
+        assertEquals(listOf("d", "b", "c", "a"), order(), "songs that aren't in it change nothing")
+        UserLibrary.saveOrder()
+        Store.load()
+        assertEquals(listOf("d", "b", "c", "a"), Store.playlists.first { it.id == list.id }.songPaths, "saved when dropped")
+        UserLibrary.delete(list.id)
+    }
+
+    @Test
     fun aGreyCoverTintsWithItsAverageAndAColourfulOneWithItsColour() {
         val grey = java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_RGB).apply {
             for (x in 0 until 16) for (y in 0 until 16) setRGB(x, y, 0x808080)

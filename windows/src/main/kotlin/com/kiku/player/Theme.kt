@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -269,16 +270,22 @@ fun PillButton(label: String, icon: ImageVector, bg: Color, fg: Color, modifier:
     }
 }
 
+// lit = on, like shuffle while its list plays
 @Composable
-fun GlassPill(label: String, icon: ImageVector, modifier: Modifier = Modifier, state: HazeState? = null, onClick: () -> Unit) {
+fun GlassPill(label: String, icon: ImageVector, modifier: Modifier = Modifier, state: HazeState? = null, lit: Boolean = false, onClick: () -> Unit) {
+    val on by animateFloatAsState(if (lit) 1f else 0f, tween(220), label = "pill")
+    // same as a picked GlassChip. accent text alone vanished when the accent's grey
+    val ink = lerp(LocalContentColor.current, Color.Black, on)
     Row(
-        modifier.bounceClick(onClick).height(44.dp).liquidGlass(RoundedCornerShape(14.dp), state).padding(horizontal = 18.dp),
+        modifier.bounceClick(onClick).height(44.dp).liquidGlass(RoundedCornerShape(14.dp), state)
+            .drawBehind { drawRect(AccentBrush, alpha = on) }
+            .padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null)
+        Icon(icon, null, tint = ink)
         Spacer(Modifier.width(6.dp))
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Text(label, color = ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
     }
 }
 

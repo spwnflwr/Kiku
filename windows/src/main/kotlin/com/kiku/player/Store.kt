@@ -252,6 +252,18 @@ object UserLibrary {
         playlists.map { if (it.id != id) it else it.copy(songPaths = it.songPaths + paths.filterNot { p -> p in it.songPaths }) }
     )
 
+    // drag n drop: path lands where target is. live while dragging, saved on drop
+    fun move(id: String, path: String, target: String) {
+        playlists = playlists.map { list ->
+            if (list.id != id) list else list.copy(songPaths = list.songPaths.toMutableList().apply {
+                val to = indexOf(target)
+                if (to >= 0 && remove(path)) add(to, path)
+            })
+        }
+    }
+
+    fun saveOrder() = changed(playlists)
+
     fun isLiked(song: Song) = playlists.firstOrNull { it.id == LIKED_ID }?.let { song.path in it.songPaths } == true
 
     // liked songs, always first

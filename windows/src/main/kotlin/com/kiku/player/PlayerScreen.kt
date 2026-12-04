@@ -207,8 +207,14 @@ internal val LocalTooltips = staticCompositionLocalOf { true }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun IconLabel(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
-    val button = @Composable { Icon(icon, label, Modifier.size(40.dp).clip(CircleShape).bounceClick(onClick).padding(8.dp), tint = tint) }
+internal fun IconLabel(icon: ImageVector, label: String, tint: Color = Color.White, dot: Boolean = false, onClick: () -> Unit) {
+    val button = @Composable {
+        Box(contentAlignment = Alignment.BottomCenter) {
+            Icon(icon, label, Modifier.size(40.dp).clip(CircleShape).bounceClick(onClick).padding(8.dp), tint = tint)
+            // on. the colour alone vanishes when the accent's grey
+            if (dot) Box(Modifier.padding(bottom = 2.dp).size(4.dp).background(tint, CircleShape))
+        }
+    }
     if (!LocalTooltips.current) return button()
     TooltipArea(
         tooltip = {
@@ -240,7 +246,7 @@ private fun Heart(song: Song, size: Int) {
 internal fun Controls(compact: Boolean) {
     val big = if (compact) 38 else 64
     Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconLabel(Icons.Rounded.Shuffle, "Shuffle", if (Player.shuffle) Accent else Color.White.copy(alpha = 0.7f)) { Player.toggleShuffle() }
+        IconLabel(Icons.Rounded.Shuffle, "Shuffle", if (Player.shuffle) Accent else Color.White.copy(alpha = 0.7f), dot = Player.shuffle) { Player.toggleShuffle() }
         IconLabel(Icons.Rounded.SkipPrevious, "Previous") { Player.previous() }
         Box(
             Modifier.size(big.dp).bounceClick { Player.toggle() }.clip(CircleShape).background(Color.White),
@@ -250,6 +256,7 @@ internal fun Controls(compact: Boolean) {
         IconLabel(
             if (Player.repeat == Repeat.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat",
             if (Player.repeat == Repeat.Off) Color.White.copy(alpha = 0.7f) else Accent,
+            dot = Player.repeat != Repeat.Off,
         ) { Player.cycleRepeat() }
     }
 }

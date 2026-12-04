@@ -404,7 +404,6 @@ internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: 
 private fun PillVideo(file: File, logo: Boolean) {
     var light by remember(file) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        // shortcut: decodes its own copy, so 2 decoders while the full player shows the video too. share its frames if that ever costs too much
         MusicVideo(file, Modifier.fillMaxSize(), longest = 192, onLightness = { light = if (light) it > 0.5f else it > 0.62f }) // gap so it doesnt flicker
         if (logo) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(CoverFree), contentAlignment = Alignment.Center) {
             val ink by animateColorAsState(if (light) Color.Black else Color.White, tween(400), label = "pillLogo")

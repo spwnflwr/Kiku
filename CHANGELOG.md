@@ -2,6 +2,15 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.14 (4 December 2026)
+
+**Windows**
+
+- Drag a song to rearrange a playlist: hold it, move it where you want it and let go. The list scrolls when you hold the song past its top or bottom, and the new order is saved as you drop it. A click still plays the song. This works on a playlist in its own order, while it isn't sorted or searched.
+- The Shuffle button on a playlist, an artist or a genre lights up while that list plays shuffled, and clicking it again turns shuffle off without stopping the song. Shuffle and repeat in the player and the tray panel show a dot under them while they're on.
+- Kiku plays music videos on the graphics card where it can. A 4K video that took a quarter to half of the processor, and stuttered at a few frames a second, now takes a few percent of it and plays smoothly. On a card that can't, Kiku plays it on the processor as before.
+- The full player and the taskbar player share one copy of a video instead of each playing their own, and the video keeps in step with the music more evenly.
+
 ## 1.8.13 (4 December 2026)
 
 **Windows**

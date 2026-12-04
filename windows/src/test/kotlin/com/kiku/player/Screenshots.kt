@@ -10,7 +10,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -66,6 +70,18 @@ class Screenshots {
         shot(out, "04-playlists") { MainScreen("Tester") {} }
         AppUi.page = Page.Playlist(road.id)
         shot(out, "05-playlist") { MainScreen("Tester") {} }
+        // shuffle lit while this playlist plays shuffled, paused or not
+        Player.play(songsIn(road, songs), 0, shuffled = true, from = road.name) // silent
+        Player.toggle()
+        shot(out, "05e-playlist-shuffled") { MainScreen("Tester") {} }
+        // grab the first song, drop it two rows down
+        val first = road.songPaths.first()
+        if (dragShot(out, "05d-playlist-drag", x = 700f, y = (System.getenv("KIKU_SHOTS_ROW") ?: "411").toFloat(), dy = 112f) { MainScreen("Tester") {} }) {
+            val order = UserLibrary.playlists.first { it.id == road.id }.songPaths
+            check(order.indexOf(first) == 2) { "dragged two rows down: $order" }
+            UserLibrary.move(road.id, first, order.first()) // back on top for the shots after
+            UserLibrary.saveOrder()
+        }
         // playlist + artist
         val lateNight = UserLibrary.create("Late Night", listOf(songs.first { it.title == "Blinding Lights" }.path))
         AppUi.page = Page.Playlist(lateNight.id)
@@ -199,6 +215,40 @@ class Screenshots {
 }
 
 // render to png
+// drags on the scene itself, never the real mouse. shots halfway + after. false = skipped
+internal fun dragShot(out: File, name: String, x: Float, y: Float, dy: Float, content: @Composable () -> Unit): Boolean {
+    if (System.getenv("KIKU_SHOTS_ONLY")?.split(',')?.any { name.startsWith(it) } == false) return false
+    val scene = ImageComposeScene(1280, 820, Density(1f)) {
+        MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = SheetBg)) {
+            Surface(color = Bg, contentColor = Color.White) { content() }
+        }
+    }
+    val start = System.nanoTime()
+    fun render(ms: Long): org.jetbrains.skia.Image {
+        var image = scene.render(System.nanoTime() - start)
+        val until = System.nanoTime() + ms * 1_000_000
+        while (System.nanoTime() < until) {
+            Thread.sleep(30) // real time
+            image = scene.render(System.nanoTime() - start)
+        }
+        return image
+    }
+    fun save(image: org.jetbrains.skia.Image, part: String) = File(out, "$name-$part.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+    save(render(2_500), "before")
+    val held = PointerButtons(isPrimaryPressed = true)
+    scene.sendPointerEvent(PointerEventType.Move, Offset(x, y))
+    scene.sendPointerEvent(PointerEventType.Press, Offset(x, y), buttons = held, button = PointerButton.Primary)
+    for (i in 1..24) {
+        scene.sendPointerEvent(PointerEventType.Move, Offset(x, y + dy * i / 24), buttons = held)
+        val image = render(40)
+        if (i == 18) save(image, "mid")
+    }
+    scene.sendPointerEvent(PointerEventType.Release, Offset(x, y + dy), buttons = PointerButtons(), button = PointerButton.Primary)
+    save(render(1_500), "after")
+    scene.close()
+    return true
+}
+
 internal fun shot(out: File, name: String, settle: Long = 2_500, width: Int = 1280, height: Int = 820, content: @Composable () -> Unit) {
     if (System.getenv("KIKU_SHOTS_ONLY")?.split(',')?.any { name.startsWith(it) } == false) return // KIKU_SHOTS_ONLY=03,04
     val scene = ImageComposeScene(width, height, Density(1f)) {

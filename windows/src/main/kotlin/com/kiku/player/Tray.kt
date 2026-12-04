@@ -270,7 +270,7 @@ internal fun TrayPanel(onOpen: () -> Unit, onQuit: () -> Unit, modifier: Modifie
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconLabel(Icons.Rounded.Shuffle, "Shuffle", if (Player.shuffle) Accent else Color.White.copy(alpha = 0.6f)) { Player.toggleShuffle() }
+                IconLabel(Icons.Rounded.Shuffle, "Shuffle", if (Player.shuffle) Accent else Color.White.copy(alpha = 0.6f), dot = Player.shuffle) { Player.toggleShuffle() }
                 IconLabel(Icons.Rounded.SkipPrevious, "Previous") { Player.previous() }
                 Box(Modifier.size(52.dp).bounceClick { Player.toggle() }.clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
                     PlayPauseIcon(Player.isPlaying, Modifier.size(30.dp), tint = Color.Black)
@@ -279,6 +279,7 @@ internal fun TrayPanel(onOpen: () -> Unit, onQuit: () -> Unit, modifier: Modifie
                 IconLabel(
                     if (Player.repeat == Repeat.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat",
                     if (Player.repeat == Repeat.Off) Color.White.copy(alpha = 0.6f) else Accent,
+                    dot = Player.repeat != Repeat.Off,
                 ) { Player.cycleRepeat() }
             }
             VolumeControl(Modifier.padding(start = 8.dp, end = 18.dp), active = Color.White, wide = true)

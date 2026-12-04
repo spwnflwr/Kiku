@@ -143,6 +143,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.zIndex
+import java.awt.Cursor
 
 sealed interface Page {
     data object Home : Page
@@ -522,7 +535,7 @@ private fun PlaylistPage(id: String, all: List<Song>, bottom: Dp) {
             CollectionHeader("PLAYLIST", playlist.name, songs, playlist, onEdit = if (mine) ({ editing = true }) else null) {
                 // list order
                 PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = playlist.name) }
-                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = playlist.name) }
+                ShufflePill(shown, playlist.name)
                 if (mine) GlassPill("Add songs", Icons.Rounded.Add) { picking = true }
                 RoundButton(Icons.Rounded.Share, "Share this playlist", 44) {
                     clipboard.setText(AnnotatedString(shareText(playlist, songs)))
@@ -567,7 +580,7 @@ private fun GenrePage(genre: String, all: List<Song>, bottom: Dp) {
         item {
             CollectionHeader("GENRE", genre, songs, null, null) {
                 PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = genre) }
-                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = genre) }
+                ShufflePill(shown, genre)
             }
         }
     }
@@ -588,9 +601,18 @@ private fun ArtistPage(name: String, all: List<Song>, bottom: Dp) {
         item {
             CollectionHeader("ARTIST", title, songs, null, null) {
                 PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = title) }
-                GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = title) }
+                ShufflePill(shown, title)
             }
         }
+    }
+}
+
+// lit while this list plays shuffled. already playing it = flip shuffle, the song keeps going
+@Composable
+private fun ShufflePill(songs: List<Song>, from: String) {
+    val playing = Player.current != null && Player.from == from
+    GlassPill("Shuffle", Icons.Rounded.Shuffle, lit = playing && Player.shuffle) {
+        if (playing) Player.toggleShuffle() else Player.play(songs, 0, shuffled = true, from = from)
     }
 }
 
@@ -671,7 +693,10 @@ private fun SongListPage(
         if (findArtists) value = withContext(Dispatchers.Default) { artistGroups(library).filter { it.name != UNKNOWN_ARTIST } }
     }
     val artistsFound = remember(everyone, search) { if (search.isEmpty()) emptyList() else everyone.filter { it.name.contains(search, ignoreCase = true) }.take(6) }
-    val shown = sorted.orEmpty()
+    // grab a row + move it. own order only, a sorted or searched list has nowhere to drop it
+    val movable = playlist != null && playlistOrder == null && search.isEmpty() && query.isEmpty()
+    // straight from the playlist when movable, the off-thread copy lags a frame behind each move
+    val shown = if (movable) songs else sorted.orEmpty()
     val byDate = order == SortOrder.Newest || order == SortOrder.Oldest
     val heading: ((Song) -> String)? = when {
         sectionOf != null -> { s -> sectionOf[s.path].orEmpty() }
@@ -680,16 +705,56 @@ private fun SongListPage(
     }
     val grouped = remember(shown, order, sectionOf) { heading != null && shown.distinctBy { heading(it).lowercase() }.size > 1 }
     val list = rememberLazyListState()
+    val drag = remember(list) { RowDrag(list) }
+    val scope = rememberCoroutineScope()
+    val rows by rememberUpdatedState(if (movable) shown.mapTo(HashSet()) { it.path } else emptySet())
+    val playlistId = playlist?.id
+    // scroll while a row's held past the top/bottom edge
+    LaunchedEffect(drag.path != null) {
+        var last = 0L
+        while (drag.path != null && playlistId != null) {
+            val now = withFrameNanos { it }
+            val seconds = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceAtMost(0.05f) // same speed at 60 or 144hz
+            last = now
+            val speed = drag.edge()
+            if (speed == 0f) continue
+            list.scrollBy(speed * seconds)
+            val path = drag.path ?: break
+            drag.by(0f, rows)?.let { UserLibrary.move(playlistId, path, it) }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         ScrollsToTop(list)
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottom)) {
+        LazyColumn(
+            Modifier.fillMaxSize()
+                .pointerInput(playlistId, movable) {
+                    if (playlistId == null || !movable) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val path = drag.rowAt(down.position.y, rows) ?: return@awaitEachGesture
+                        // let go before it moved = a click, the row plays
+                        val moved = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
+                        drag.start(path, moved.position.y - down.position.y)
+                        verticalDrag(moved.id) { change ->
+                            val dy = change.positionChange().y // before consume, consumed reads as 0
+                            change.consume()
+                            drag.by(dy, rows)?.let { UserLibrary.move(playlistId, path, it) }
+                        }
+                        scope.launch { drag.drop() }
+                        UserLibrary.saveOrder()
+                    }
+                }
+                .then(if (drag.path != null) Modifier.pointerHoverIcon(PointerIcon(Cursor(Cursor.MOVE_CURSOR)), overrideDescendants = true) else Modifier),
+            state = list,
+            contentPadding = PaddingValues(bottom = bottom),
+        ) {
             header(shown)
             item {
                 Row(Modifier.padding(horizontal = 28.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (showPlay) {
                         PillButton("Play", Icons.Rounded.PlayArrow, Accent, Color.Black) { Player.play(shown, 0, from = from) }
                         Spacer(Modifier.width(10.dp))
-                        GlassPill("Shuffle", Icons.Rounded.Shuffle) { Player.play(shown, 0, shuffled = true, from = from) }
+                        ShufflePill(shown, from)
                         Spacer(Modifier.width(14.dp))
                     }
                     SearchField(query, "Search songs, artists, albums", Modifier.width(320.dp)) { query = it }
@@ -718,14 +783,22 @@ private fun SongListPage(
                 HorizontalDivider(Modifier.padding(horizontal = 28.dp), color = Color.White.copy(alpha = 0.08f))
             }
             when {
-                loading || sorted == null -> item { Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { KikuLoader(Modifier.size(72.dp)) } }
+                loading || (!movable && sorted == null) -> item { Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) { KikuLoader(Modifier.size(72.dp)) } }
                 shown.isEmpty() -> item { EmptyState(if (search.isNotEmpty()) "Nothing matches “$query”" else emptyText, Icons.Rounded.LibraryMusic) }
                 else -> itemsIndexed(shown, key = { _, s -> s.path }) { i, song ->
-                    Column(Modifier.animateItem()) {
+                    val lifted = song.path == drag.path
+                    val landing = song.path == drag.dropped
+                    Column(
+                        when {
+                            lifted -> Modifier.zIndex(1f).graphicsLayer { translationY = drag.offset }
+                            landing -> Modifier.zIndex(1f).graphicsLayer { translationY = drag.landing.value }
+                            else -> Modifier.animateItem()
+                        },
+                    ) {
                         if (grouped && heading != null && (i == 0 || !heading(shown[i - 1]).equals(heading(song), ignoreCase = true))) {
                             Text(heading(song), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 4.dp))
                         }
-                        SongRow(song, i + 1, if (byDate) formatDate(song.dateAdded) else formatTime(song.durationMs), playlist, solo) { Player.play(shown, i, from = from) }
+                        SongRow(song, i + 1, if (byDate) formatDate(song.dateAdded) else formatTime(song.durationMs), playlist, solo, lifted || landing) { Player.play(shown, i, from = from) }
                     }
                 }
             }
@@ -733,6 +806,68 @@ private fun SongListPage(
         }
         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(bottom = bottom))
         BackToTop(list, bottom)
+    }
+}
+
+// a row being dragged to a new spot. offsets off the list itself, the row moves under the pointer so its own are useless
+private class RowDrag(private val list: LazyListState) {
+    var path by mutableStateOf<String?>(null); private set
+    var dropped by mutableStateOf<String?>(null); private set
+    val landing = Animatable(0f)
+    private var startOffset = 0
+    private var moved by mutableFloatStateOf(0f)
+    private var settling = -1 // its index when we last moved it, till the list catches up. mouse moves faster than frames, dont move twice
+
+    private fun row(key: String?) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+
+    // how far it draws from where the list put it
+    val offset: Float get() = row(path)?.let { startOffset + moved - it.offset } ?: 0f
+
+    fun rowAt(y: Float, rows: Set<String>): String? {
+        val at = y + list.layoutInfo.viewportStartOffset
+        return list.layoutInfo.visibleItemsInfo.firstOrNull { it.key in rows && at >= it.offset && at < it.offset + it.size }?.key as? String
+    }
+
+    fun start(key: String, dy: Float) {
+        startOffset = row(key)?.offset ?: return
+        moved = dy
+        settling = -1
+        path = key
+    }
+
+    // the row its middle is over now, null = stay
+    fun by(dy: Float, rows: Set<String>): String? {
+        moved += dy
+        val item = row(path) ?: return null
+        if (item.index == settling) return null
+        val middle = item.offset + offset + item.size / 2f
+        val over = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != path && it.key in rows && middle >= it.offset && middle < it.offset + it.size } ?: return null
+        settling = item.index
+        return over.key as String
+    }
+
+    // px a second to scroll, once the row's pushed past the top/bottom. half a row past = full speed
+    fun edge(): Float {
+        val info = list.layoutInfo
+        val item = row(path) ?: return 0f
+        val top = item.offset + offset
+        val end = (info.viewportEndOffset - info.afterContentPadding).toFloat() // player bar covers the padding
+        val over = when {
+            top < info.viewportStartOffset -> top - info.viewportStartOffset
+            top + item.size > end -> top + item.size - end
+            else -> 0f
+        }
+        return (over / (item.size / 2f)).coerceIn(-1f, 1f) * 1200f
+    }
+
+    // glide into its new spot
+    suspend fun drop() {
+        val from = offset
+        dropped = path
+        path = null
+        landing.snapTo(from)
+        landing.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+        dropped = null
     }
 }
 
@@ -766,15 +901,17 @@ internal val RestBars = floatArrayOf(0.25f, 0.45f, 0.3f, 0.55f)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?, solo: Set<String>, onPlay: () -> Unit) {
+private fun SongRow(song: Song, number: Int, detail: String, playlist: Playlist?, solo: Set<String>, lifted: Boolean = false, onPlay: () -> Unit) {
     val isCurrent = Player.current?.path == song.path
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     var menu by remember { mutableStateOf(false) }
     val art = rememberArt(song, 120)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .then(if (lifted) Modifier.shadow(16.dp, RoundedCornerShape(12.dp)) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (lifted) SheetBg else if (hovered) Color.White.copy(alpha = 0.06f) else Color.Transparent)
             .hoverable(hover)
             .onClick(matcher = PointerMatcher.mouse(PointerButton.Secondary)) { menu = true }
             // one click plays, no stupid selection box

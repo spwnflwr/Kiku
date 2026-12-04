@@ -21,6 +21,11 @@ object Player {
     var durationMs by mutableLongStateOf(0L); private set
     // not state, read every frame
     @Volatile var positionMs = 0L; private set
+    @Volatile private var positionAt = 0L // nanoTime it was set
+
+    // positionMs jumps a ~21ms audio chunk at a time. the video wants it smooth in between
+    fun clockMs(): Long = if (!isPlaying) positionMs else positionMs + ((System.nanoTime() - positionAt) / 1_000_000).coerceIn(0, 40)
+
     // message
     var problem by mutableStateOf<String?>(null)
     // playing from
@@ -256,6 +261,7 @@ object Player {
             }
             output.write(pcm, 0, frames * 4) // blocks when full, paces the loop for free
             positionMs = baseMs + (output.longFramePosition - baseFrame) * 1000 / OUTPUT_RATE
+            positionAt = System.nanoTime()
         }
     }
 }
