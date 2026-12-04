@@ -204,19 +204,21 @@ fun TrayPanelWindow(onOpen: () -> Unit, onQuit: () -> Unit) {
     }
 }
 
-// click outside → close
+// click outside → close. on the UP not the down: closing mid-click lets explorer shove the taskbar over the pill and eat its mouse-up
 internal suspend fun closeOnClickOutside(windowHandle: Long, close: () -> Unit) {
     val handle = WinDef.HWND(Pointer(windowHandle))
     var wasDown = true // ignore the button still held from the open click
+    var outside = false
     while (true) {
         delay(30)
         val down = mouseButtonDown()
-        if (down && !wasDown && !cursorOver(handle)) return close()
+        if (down && !wasDown) outside = !cursorOver(handle)
+        if (!down && wasDown && outside) return close()
         wasDown = down
     }
 }
 
-private fun mouseButtonDown() = runCatching { listOf(0x01, 0x02, 0x04).any { User32.INSTANCE.GetAsyncKeyState(it) < 0 } }.getOrDefault(false)
+internal fun mouseButtonDown() = runCatching { listOf(0x01, 0x02, 0x04).any { User32.INSTANCE.GetAsyncKeyState(it) < 0 } }.getOrDefault(false)
 
 // real px, unknown = inside
 private fun cursorOver(window: WinDef.HWND): Boolean = runCatching {

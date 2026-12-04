@@ -14,7 +14,6 @@ struct KikuApp: App {
         WindowGroup {
             RootView()
                 .preferredColorScheme(.dark)
-                .tint(Color.kikuGreen)
         }
     }
 }
@@ -62,6 +61,7 @@ struct RootView: View {
         }
         .animation(.easeOut(duration: 0.5), value: name.isEmpty)
         .animation(.easeOut(duration: 0.5), value: accepted)
+        .tint(Color.kikuAccent) // in a view body or it never hears the song change
     }
 }
 
@@ -75,7 +75,7 @@ private struct Fact: View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 18))
-                .foregroundStyle(Color.kikuGreen)
+                .foregroundStyle(Color.kikuAccent)
                 .frame(width: 24)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
@@ -311,7 +311,7 @@ private struct NameScreen: View {
                 .accessibilityIdentifier("name-field")
             PillButton(
                 label: "Continue", icon: "arrow.right",
-                background: ready ? .kikuGreen : Color.white.opacity(0.1),
+                background: ready ? .kikuAccent : Color.white.opacity(0.1),
                 foreground: ready ? .black : .white
             ) {
                 if ready { onDone(name.trimmed) }
@@ -352,7 +352,7 @@ struct MainScreen: View {
                             } label: {
                                 Text("Undo")
                                     .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(Color.kikuGreen)
+                                    .foregroundStyle(Color.kikuAccent)
                                     .padding(.horizontal, 10)
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
@@ -392,10 +392,14 @@ struct MainScreen: View {
         .task(id: player.current?.id) {
             guard let song = player.current else {
                 ui.artColor = .kikuDefaultArt
+                ui.follow(cover: nil)
                 return
             }
             let art = await ArtStore.shared.load(song, size: 1024)
-            withAnimation(.easeInOut(duration: 0.9)) { ui.artColor = art?.color ?? .kikuDefaultArt }
+            withAnimation(.easeInOut(duration: 0.9)) {
+                ui.artColor = art?.color ?? .kikuDefaultArt
+                ui.follow(cover: art?.color) // accent follows the song, like the other two
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { library.reload() } // files app adds
@@ -477,12 +481,12 @@ private struct BottomNav: View {
                         Image(systemName: item.icon).font(.system(size: 20))
                         Text(item.label).font(.system(size: 11, weight: .semibold))
                     }
-                    .foregroundStyle(selected ? Color.kikuGreen : Color.white.opacity(0.72))
+                    .foregroundStyle(selected ? Color.kikuAccent : Color.white.opacity(0.72))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
                         if selected {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(Color.kikuGreen.opacity(0.16))
+                                .fill(Color.kikuAccent.opacity(0.16))
                                 .padding(6)
                                 .matchedGeometryEffect(id: "pill", in: pill)
                         }
@@ -586,11 +590,14 @@ private struct SettingsSheet: View {
 
     var body: some View {
         NavigationStack {
+            // same order as windows + android: you, music, appearance, online, about
             List {
+                header("General")
                 row("person.fill", "Your name: \(name)") {
                     dismiss()
                     name = ""
                 }
+                header("Music")
                 row("square.and.arrow.down", "Import songs from Files") {
                     dismiss()
                     AppUI.shared.showImporter = true
@@ -609,6 +616,20 @@ private struct SettingsSheet: View {
                     toggleLabel("square.on.circle.fill", "Arrange by genre", "Looks up genres your files don't name online")
                 }
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
+                header("Appearance")
+                Toggle(isOn: Binding(
+                    get: { AppUI.shared.ownHue == nil },
+                    set: { AppUI.shared.choose(hue: $0 ? nil : 0.75) }
+                )) {
+                    toggleLabel(
+                        "paintpalette.fill", "Colours from the music",
+                        AppUI.shared.ownHue == nil ? "Each song's cover colours Kiku" : "Kiku stays in your own colour, whatever plays"
+                    )
+                }
+                .plainRow(top: 8, bottom: 8, horizontal: 24)
+                if let hue = AppUI.shared.ownHue {
+                    HueRow(hue: hue).plainRow(top: 4, bottom: 8, horizontal: 24)
+                }
                 Toggle(isOn: Binding(
                     get: { lighter },
                     set: {
@@ -619,7 +640,9 @@ private struct SettingsSheet: View {
                     toggleLabel("speedometer", "Lighter effects", "Smoother on slower phones: no blur behind the glass and nothing moving on its own")
                 }
                 .plainRow(top: 8, bottom: 8, horizontal: 24)
+                UsageRow().plainRow(top: 12, bottom: 12, horizontal: 24)
                 if let account = Soulseek.shared.account {
+                    header("Online")
                     Toggle(isOn: Binding(
                         get: { Soulseek.shared.sharing },
                         set: { if $0 { askingToShare = true } else { Soulseek.shared.switchSharing(false) } }
@@ -631,9 +654,10 @@ private struct SettingsSheet: View {
                     .sheet(isPresented: $askingToShare) { ShareSheet { Soulseek.shared.switchSharing(true) } }
                     row("rectangle.portrait.and.arrow.right", "Sign out of Online (\(account))") { signingOut = true }
                 }
+                header("About")
+                row("info.circle.fill", "About Kiku") { showAbout = true }
                 row("doc.text.fill", "Terms and privacy") { readingTerms = true }
                     .sheet(isPresented: $readingTerms) { TermsSheet() }
-                row("info.circle.fill", "About Kiku") { showAbout = true }
                 row("chevron.left.forwardslash.chevron.right", "Open-source licences") { readingLicences = true }
                     .sheet(isPresented: $readingLicences) {
                         DocumentSheet(files: [("LICENSES", "md"), ("Apache-2.0", "txt"), ("LGPL-2.1", "txt"), ("BSD-3-Clause-Skia", "txt")])
@@ -683,6 +707,91 @@ private struct SettingsSheet: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 16, weight: .medium))
                 Text(detail).font(.system(size: 12)).foregroundStyle(Color.kikuSubtle)
+            }
+        }
+    }
+
+    // section title, same as windows' cards
+    private func header(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(1.2)
+            .foregroundStyle(Color.kikuSubtle)
+            .accessibilityAddTraits(.isHeader)
+            .plainRow(top: 18, bottom: 2, horizontal: 24)
+    }
+}
+
+// own colour, the rainbow slider from windows + android
+private struct HueRow: View {
+    let hue: Double
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: "circle.fill").foregroundStyle(hueColor(hue)).frame(width: 24)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Your colour").font(.system(size: 16, weight: .medium))
+                    Text("Slide along the rainbow").font(.system(size: 12)).foregroundStyle(Color.kikuSubtle)
+                }
+                GeometryReader { box in
+                    let room = max(box.size.width - 22, 1)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(LinearGradient(colors: (0...6).map { hueColor(Double($0) / 6) }, startPoint: .leading, endPoint: .trailing))
+                            .frame(height: 6)
+                        Circle().fill(hueColor(hue)).overlay(Circle().stroke(Color.white, lineWidth: 2)).frame(width: 22, height: 22)
+                            .offset(x: CGFloat(hue) * room)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { AppUI.shared.choose(hue: Double(min(max(($0.location.x - 11) / room, 0), 1)), save: false) } // live while dragging
+                            .onEnded { _ in AppUI.shared.choose(hue: AppUI.shared.ownHue) }
+                    )
+                }
+                .frame(height: 28)
+                .accessibilityElement()
+                .accessibilityLabel("Your colour")
+                .accessibilityValue("\(Int((hue * 100).rounded())) percent along the rainbow")
+                .accessibilityAdjustableAction { direction in
+                    AppUI.shared.choose(hue: min(max(hue + (direction == .increment ? 0.05 : -0.05), 0), 1))
+                }
+            }
+        }
+    }
+}
+
+// kiku's cpu, like the meter in windows' settings
+private struct UsageRow: View {
+    @State private var usage: Double?
+
+    var body: some View {
+        let share: Double = usage ?? 0
+        let percent: Double = share * 100
+        let title: String = usage == nil ? "Measuring what Kiku uses…" : percent < 1 ? "Kiku is using under 1% of the processor" : "Kiku is using \(Int(percent.rounded()))% of the processor"
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: "cpu").frame(width: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 16, weight: .medium))
+                Text("Of this whole phone. Lighter effects brings it down").font(.system(size: 12)).foregroundStyle(Color.kikuSubtle)
+                GeometryReader { box in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule().fill(percent < 10 ? Color.kikuAccent : Color.kikuDanger).frame(width: box.size.width * CGFloat(min(max(share * 4, 0.02), 1)))
+                    }
+                }
+                .frame(height: 6)
+                .padding(.top, 8)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .task {
+            _ = Usage.sample() // first one just starts the count
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                usage = Usage.sample()
             }
         }
     }

@@ -10,7 +10,7 @@ plugins {
 
 kotlin { jvmToolchain(17) }
 
-val kikuVersion = "1.8.14" // bump this every release or windows gets confused as hell
+val kikuVersion = "1.8.15" // bump this every release or windows gets confused as hell
 val kikuUpgradeUuid = "5a0f3c7e-9b8d-4e21-a6f4-2c1d7e9b4a63" // NEVER change this or upgrades break for everyone
 
 dependencies {

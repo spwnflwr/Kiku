@@ -99,7 +99,7 @@ private struct ActionRow: View {
                     .font(.system(size: 26))
                     .foregroundStyle(.black)
                     .frame(width: 58, height: 58)
-                    .background(Color.kikuGreen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Color.kikuAccent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label).font(.system(size: 16, weight: .semibold))
                     if let detail {
@@ -191,7 +191,7 @@ private struct CardPlayButton: View {
                 .foregroundStyle(.black)
                 .offset(x: 1)
                 .frame(width: 42, height: 42)
-                .background(Circle().fill(Color.kikuGreen))
+                .background(Circle().fill(Color.kikuAccent))
                 .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
         }
         .buttonStyle(BounceStyle())
@@ -546,7 +546,7 @@ private struct SongPicker: View {
                             }
                             Spacer(minLength: 0)
                             Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
-                                .foregroundStyle(added ? Color.kikuGreen : Color.kikuSubtle)
+                                .foregroundStyle(added ? Color.kikuAccent : Color.kikuSubtle)
                                 .contentTransition(.symbolEffect(.replace))
                         }
                         .contentShape(Rectangle())

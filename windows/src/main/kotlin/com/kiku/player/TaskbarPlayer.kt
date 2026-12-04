@@ -24,6 +24,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.DisposableEffect
+import java.awt.AWTEvent
+import java.awt.Toolkit
+import java.awt.event.AWTEventListener
+import java.awt.event.MouseEvent
+import javax.swing.SwingUtilities
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -238,6 +245,26 @@ internal fun Container.drawWithoutGpu() {
 
 internal fun Container.skiaLayer(): SkiaLayer? = components.firstNotNullOfOrNull { it as? SkiaLayer ?: (it as? Container)?.skiaLayer() }
 
+// explorer eats the pill's mouse-up sometimes. compose then holds that press forever: dark song box + next click dies. give it back
+internal class LostRelease(private val window: java.awt.Window) : AWTEventListener {
+    @Volatile private var held: MouseEvent? = null
+
+    override fun eventDispatched(event: AWTEvent) {
+        val mouse = event as? MouseEvent ?: return
+        if (mouse.component !== window && SwingUtilities.getWindowAncestor(mouse.component) !== window) return
+        if (mouse.id == MouseEvent.MOUSE_PRESSED) held = mouse
+        if (mouse.id == MouseEvent.MOUSE_RELEASED) held = null
+    }
+
+    // ui thread. button's up but we never got it. release where it went down, the taskbar sat on that exact spot
+    fun mend() {
+        val press = held ?: return
+        if (mouseButtonDown()) return
+        held = null
+        press.component.dispatchEvent(MouseEvent(press.component, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, press.x, press.y, 1, false, press.button))
+    }
+}
+
 // taskbar player
 @Composable
 fun TaskbarPlayerWindow() {
@@ -255,6 +282,11 @@ fun TaskbarPlayerWindow() {
         focusable = false,
     ) {
         remember { window.drawWithoutGpu() }
+        val mender = remember { LostRelease(window) }
+        DisposableEffect(Unit) {
+            Toolkit.getDefaultToolkit().addAWTEventListener(mender, AWTEvent.MOUSE_EVENT_MASK)
+            onDispose { Toolkit.getDefaultToolkit().removeAWTEventListener(mender) }
+        }
         LaunchedEffect(Unit) {
             var tick = 0
             var rounded = false
@@ -267,6 +299,7 @@ fun TaskbarPlayerWindow() {
                     delay(250)
                     continue
                 }
+                mender.mend()
                 // win32 calls off the ui thread
                 if (tick % 16 == 0) light = withContext(Dispatchers.IO) { taskbarIsLight() }
                 val scale = window.graphicsConfiguration.defaultTransform.scaleX
@@ -379,7 +412,8 @@ internal fun TaskbarPill(light: Boolean, movable: Boolean = false, onOpenPanel: 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                Modifier.weight(1f).fillMaxHeight().hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Show the controls", onClick = onOpenPanel),
+                Modifier.weight(1f).fillMaxHeight().hoverable(hover).pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(hover, indication = null, onClickLabel = "Show the controls", onClick = onOpenPanel), // no dark press box, the hover wash is enough
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(song.title, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, modifier = Modifier.basicMarquee())
@@ -448,9 +482,11 @@ private suspend fun PointerInputScope.dragAlongTaskbar() {
 private fun PillIcon(label: String, ink: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
+    val pressed by hover.collectIsPressedAsState()
     Box(
-        Modifier.size(30.dp).clip(CircleShape).background(if (hovered) ink.copy(alpha = 0.12f) else Color.Transparent)
-            .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = label, onClick = onClick),
+        Modifier.size(30.dp).clip(CircleShape).background(ink.copy(alpha = if (pressed) 0.22f else if (hovered) 0.12f else 0f))
+            // no default indication, its 30% black press box was the ugly dark block
+            .hoverable(hover).pointerHoverIcon(PointerIcon.Hand).clickable(hover, indication = null, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
 }

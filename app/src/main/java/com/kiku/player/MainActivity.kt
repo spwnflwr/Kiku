@@ -74,6 +74,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -96,6 +97,9 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WbSunny
@@ -187,7 +191,7 @@ class MainActivity : ComponentActivity() {
         GenreSorter.attach(this)
         DailyMusic.attach(this)
         History.attach(this)
-        Tint.colors // made early or snapshot errors. dont fucking move this
+        Tint.attach(this) // made early or snapshot errors. dont fucking move this
         controllerFuture = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         controllerFuture.addListener({ player = runCatching { controllerFuture.get() }.getOrNull() }, ContextCompat.getMainExecutor(this))
         setContent { MusicApp(player) }
@@ -615,20 +619,33 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
         containerColor = SheetBg,
         contentColor = Color.White,
     ) {
+        // same order as windows: you, music, appearance, online, about
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp).verticalScroll(rememberScrollState())) {
             Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+            SettingsHeader("General")
             MenuRow(Icons.Rounded.Person, "Your name: $name", onClick = onRename)
+            BluetoothDelayRow()
+            SettingsHeader("Music")
             ToggleRow(Icons.Rounded.WbSunny, "Music of the Day", "A song for today's weather and your country", DailyMusic.turnedOn) { on ->
                 if (on) askLocation.launch(Manifest.permission.ACCESS_COARSE_LOCATION) else DailyMusic.hide()
             }
             ToggleRow(Icons.Rounded.Category, "Arrange by genre", "Looks up genres your files don't name online", GenreSorter.arranged, GenreSorter::answer)
+            SettingsHeader("Appearance")
+            val own = Tint.ownHue
+            ToggleRow(
+                Icons.Rounded.Palette, "Colours from the music",
+                if (own == null) "Each song's cover colours Kiku, and a song without one plays in a rainbow" else "Kiku stays in your own colour, whatever plays",
+                own == null,
+            ) { on -> Tint.choose(if (on) null else 0.75f) }
+            if (own != null) HueRow(own)
             ToggleRow(
                 Icons.Rounded.Speed, "Lighter effects",
                 "Smoother on slower phones: no blur behind the glass and nothing moving on its own",
                 Motion.lighter, Motion::switchLighter,
             )
-            BluetoothDelayRow()
+            UsageRow()
             Soulseek.account?.let { account ->
+                SettingsHeader("Online")
                 val sending = Soulseek.sendingNow
                 ToggleRow(
                     Icons.Rounded.IosShare, "Share my downloads",
@@ -642,9 +659,10 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
                 ) { on -> if (on) askingToShare = true else Soulseek.switchSharing(false) }
                 MenuRow(Icons.AutoMirrored.Rounded.Logout, "Sign out of Online ($account)") { signingOut = true }
             }
+            SettingsHeader("About")
+            MenuRow(Icons.Rounded.Info, "About Kiku", onClick = onAbout)
             MenuRow(Icons.Rounded.Gavel, "Terms and privacy") { readingTerms = true }
             MenuRow(Icons.Rounded.Code, "Open-source licences") { readingLicences = true }
-            MenuRow(Icons.Rounded.Info, "About Kiku", onClick = onAbout)
         }
     }
     if (askingToShare) {
@@ -666,6 +684,81 @@ private fun SettingsSheet(name: String, onRename: () -> Unit, onAbout: () -> Uni
         ) {
             signingOut = false
             Soulseek.signOut()
+        }
+    }
+}
+
+// section title, same as windows' cards
+@Composable
+private fun SettingsHeader(title: String) = Text(
+    title.uppercase(), fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = Subtle,
+    modifier = Modifier.padding(start = 24.dp, top = 18.dp, bottom = 2.dp),
+)
+
+// own colour, the rainbow slider from windows
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HueRow(hue: Float) {
+    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp), verticalAlignment = Alignment.Top) {
+        Icon(Icons.Rounded.Circle, null, tint = hueColor(hue))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Your colour", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Slide along the rainbow", fontSize = 12.sp, lineHeight = 16.sp, color = Subtle)
+            Slider(
+                hue,
+                onValueChange = { Tint.choose(it, save = false) }, // live while dragging
+                onValueChangeFinished = { Tint.choose(Tint.ownHue) },
+                colors = SliderDefaults.colors(thumbColor = hueColor(hue)),
+                track = { Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Brush.horizontalGradient(List(7) { hueColor(it / 6f) }))) },
+            )
+        }
+    }
+}
+
+// kiku's cpu share of the whole phone, like the meter in windows' settings
+object Usage {
+    private var lastCpu = 0L
+    private var lastWall = 0L
+
+    fun sample(): Float {
+        val cpu = android.os.Process.getElapsedCpuTime() // ms, every thread
+        val wall = android.os.SystemClock.elapsedRealtime()
+        val share = if (lastWall == 0L || wall <= lastWall) 0f else ((cpu - lastCpu).toFloat() / (wall - lastWall) / Runtime.getRuntime().availableProcessors()).coerceIn(0f, 1f)
+        lastCpu = cpu
+        lastWall = wall
+        return share
+    }
+}
+
+@Composable
+private fun UsageRow() {
+    var usage by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(Unit) {
+        Usage.sample() // first one just starts the count
+        while (true) {
+            delay(1_500)
+            usage = Usage.sample()
+        }
+    }
+    val share = usage ?: 0f
+    val percent = share * 100
+    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.Top) {
+        Icon(Icons.Rounded.Memory, null)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                when {
+                    usage == null -> "Measuring what Kiku uses…"
+                    percent < 1f -> "Kiku is using under 1% of the processor"
+                    else -> "Kiku is using ${percent.roundToInt()}% of the processor"
+                },
+                fontSize = 16.sp, fontWeight = FontWeight.Medium,
+            )
+            Text("Of this whole phone. Lighter effects brings it down", fontSize = 12.sp, lineHeight = 16.sp, color = Subtle)
+            Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth((share * 4).coerceIn(0.02f, 1f)).clip(CircleShape).background(if (percent < 10) Accent else DangerText))
+            }
         }
     }
 }

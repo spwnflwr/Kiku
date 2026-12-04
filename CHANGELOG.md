@@ -2,6 +2,23 @@
 
 What changed in each version of Kiku. The installers are on the [releases page](../../releases).
 
+## 1.8.15 (4 December 2026)
+
+**Windows**
+
+- The taskbar player's buttons work on every click. Sometimes Windows handed the end of a click to the taskbar instead, so Kiku thought the button was still held down and ignored the next click. Kiku now notices and finishes the click itself.
+- The dark box that could stay over the song's name in the taskbar player after a click is gone.
+- The tray panel closes when you let go of a click outside it, rather than as you press, which was what let the taskbar take that click.
+- Settings is tidier. Its pages run General, Music library, Appearance, Taskbar player, Sharing and About, and each page is split into titled groups. Effects is now Appearance: the colours first, then the effects, then what this PC has. Your colour moved there from General.
+- How much of the processor Kiku is using sits at the bottom of Settings' sidebar, so it's there on every page.
+
+**Android and iPhone**
+
+- Settings is grouped the same way as on Windows: General, Music, Appearance, Online and About.
+- Appearance has Colours from the music. Turn it off and a rainbow slider picks a colour of your own, which Kiku keeps whatever plays.
+- Settings shows how much of the processor Kiku is using.
+- On the iPhone, Kiku's colour follows the playing song's cover, as on Windows and Android, instead of green. With nothing playing, or a grey cover, it's white.
+
 ## 1.8.14 (4 December 2026)
 
 **Windows**

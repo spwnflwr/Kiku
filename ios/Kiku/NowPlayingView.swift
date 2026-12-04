@@ -69,7 +69,7 @@ struct NowPlayingView: View {
                 } label: {
                     Image(systemName: liked ? "heart.fill" : "heart")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(liked ? Color.kikuGreen : .white)
+                        .foregroundStyle(liked ? Color.kikuAccent : .white)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 44, height: 44)
                         .liquidGlassCircle()
@@ -350,7 +350,7 @@ private struct TransportControls: View {
     var body: some View {
         let player = Player.shared
         HStack {
-            button("shuffle", "Shuffle", size: 20, tint: player.shuffle ? .kikuGreen : Color.white.opacity(0.7)) { player.toggleShuffle() }
+            button("shuffle", "Shuffle", size: 20, tint: player.shuffle ? .kikuAccent : Color.white.opacity(0.7)) { player.toggleShuffle() }
             Spacer()
             button("backward.fill", "Previous", size: 30) { player.previous() }
             Spacer()
@@ -372,7 +372,7 @@ private struct TransportControls: View {
             Spacer()
             button(
                 player.repeatMode == .one ? "repeat.1" : "repeat", "Repeat", size: 20,
-                tint: player.repeatMode == .off ? Color.white.opacity(0.7) : .kikuGreen
+                tint: player.repeatMode == .off ? Color.white.opacity(0.7) : .kikuAccent
             ) { player.cycleRepeat() }
         }
         .padding(.horizontal, 10)
@@ -407,7 +407,7 @@ private struct SoundSheet: View {
                 Spacer(minLength: 0)
                 Button("Done") { dismiss() }
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Color.kikuGreen)
+                    .foregroundStyle(Color.kikuAccent)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -418,7 +418,7 @@ private struct SoundSheet: View {
                             .foregroundStyle(selected ? Color.black : Color.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .background(selected ? Color.kikuGreen : Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(selected ? Color.kikuAccent : Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .buttonStyle(BounceStyle())
                     }
                 }
@@ -476,7 +476,7 @@ private struct EqSlider: View {
                     path.move(to: CGPoint(x: x, y: height / 2))
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
-                .stroke(Color.kikuGreen, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .stroke(Color.kikuAccent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                 Circle().fill(Color.white).frame(width: 20, height: 20).position(x: x, y: y)
             }
             .contentShape(Rectangle())
@@ -511,7 +511,7 @@ private struct LoudnessControl: View {
                 Spacer()
                 Text("\(loudness.percent)%")
                     .font(.system(size: 13))
-                    .foregroundStyle(loudness.percent > 100 ? Color.kikuGreen : Color.white.opacity(0.7))
+                    .foregroundStyle(loudness.percent > 100 ? Color.kikuAccent : Color.white.opacity(0.7))
             }
             ThinSlider(
                 fraction: Double(loudness.percent - 100) / range,

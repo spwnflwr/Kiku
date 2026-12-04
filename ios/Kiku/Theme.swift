@@ -21,6 +21,8 @@ extension Color {
     static let kikuAmber = Color(hex: 0xFFB74D)
     static let kikuSky = Color(hex: 0x4FC3F7)
     static let kikuSheet = Color(hex: 0x1A1A20)
+    // the accent, follows the song like windows + android. read it in a body so it updates
+    static var kikuAccent: Color { AppUI.shared.accent }
 
     func darkened(_ amount: Double) -> Color {
         Color(uiColor: UIColor(self).mixed(towards: .black, amount: CGFloat(amount)))
@@ -181,13 +183,35 @@ enum AppTab: Int, CaseIterable, Identifiable {
     var showImporter = false
     var songToDelete: Song?
     var artColor = Color.kikuDefaultArt
+    // white when nothing plays or the cover's grey, never green
+    private(set) var accent = Color.white
+    // own colour instead of the cover's, nil = follow the music
+    private(set) var ownHue = UserDefaults.standard.object(forKey: "ownHue") as? Double
+    @ObservationIgnored private var cover: Color?
     private(set) var toast: String?
     // undo
     private(set) var undo: (() -> Void)?
 
     @ObservationIgnored private var toastWork: DispatchWorkItem?
 
-    private init() {}
+    private init() {
+        showAccent()
+    }
+
+    func follow(cover: Color?) {
+        self.cover = cover
+        showAccent()
+    }
+
+    func choose(hue: Double?, save: Bool = true) {
+        ownHue = hue
+        if save { UserDefaults.standard.set(hue, forKey: "ownHue") } // nil removes it
+        showAccent()
+    }
+
+    private func showAccent() {
+        if let ownHue { accent = readableAccent(hueColor(ownHue)) } else if let cover { accent = readableAccent(cover) } else { accent = .white }
+    }
 
     func say(_ message: String, undo: (() -> Void)? = nil) {
         toast = message
@@ -229,7 +253,7 @@ struct BounceStyle: ButtonStyle {
 struct PillButton: View {
     let label: String
     let icon: String
-    var background = Color.kikuGreen
+    var background = Color.kikuAccent
     var foreground = Color.black
     let action: () -> Void
 
@@ -296,7 +320,7 @@ struct GlassChip: View {
             .foregroundStyle(selected ? Color.black : Color.white)
             .padding(.horizontal, 14)
             .frame(height: 40)
-            .liquidGlass(cornerRadius: 14, tint: selected ? Color.kikuGreen : nil)
+            .liquidGlass(cornerRadius: 14, tint: selected ? Color.kikuAccent : nil)
             .animation(.easeInOut(duration: 0.22), value: selected)
         }
         .buttonStyle(BounceStyle())
@@ -365,6 +389,49 @@ enum Effects {
     static var lighter: Bool {
         get { UserDefaults.standard.object(forKey: "lighterEffects") as? Bool ?? (ProcessInfo.processInfo.physicalMemory < 4 << 30) }
         set { UserDefaults.standard.set(newValue, forKey: "lighterEffects") }
+    }
+}
+
+// rainbow slider colour, same as windows + android
+func hueColor(_ hue: Double) -> Color {
+    Color(hue: min(max(hue, 0), 1), saturation: 0.7, brightness: 0.9)
+}
+
+// cover colour → accent black words can sit on. greys stay white. port of Tint.readable
+func readableAccent(_ color: Color) -> Color {
+    var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+    UIColor(color).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+    if saturation < 0.2 || brightness < 0.12 { return .white }
+    var chosen = min(max(saturation, 0.3), 0.75)
+    // paler for dark blues/reds or u cant read shit
+    while chosen > 0.2 && luminance(UIColor(hue: hue, saturation: chosen, brightness: 1, alpha: 1)) < 0.3 { chosen -= 0.05 }
+    return Color(uiColor: UIColor(hue: hue, saturation: chosen, brightness: 1, alpha: 1))
+}
+
+private func luminance(_ color: UIColor) -> CGFloat {
+    var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+    color.getRed(&red, green: &green, blue: &blue, alpha: nil)
+    func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+}
+
+// kiku's cpu share of the whole phone, like the meter in windows' settings
+enum Usage {
+    private static var last: (cpu: Double, wall: Double)?
+
+    static func sample() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        // small steps, swift chokes on long maths
+        let user = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1e6
+        let system = Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1e6
+        let cpu = user + system
+        let wall = ProcessInfo.processInfo.systemUptime
+        let previous = last
+        last = (cpu, wall)
+        guard let previous, wall > previous.wall else { return 0 } // first one just starts the count
+        let share = (cpu - previous.cpu) / (wall - previous.wall) / Double(ProcessInfo.processInfo.activeProcessorCount)
+        return min(max(share, 0), 1)
     }
 }
 

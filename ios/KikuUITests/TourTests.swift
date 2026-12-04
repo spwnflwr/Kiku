@@ -49,6 +49,14 @@ final class TourTests: XCTestCase {
 
     private func tab(_ name: String) -> XCUIElement { app.buttons["tab-\(name)"] }
 
+    // settings got longer, scroll the sheet till it shows
+    private func reveal(_ element: XCUIElement) {
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
+            app.swipeUp(velocity: .slow)
+            pause(1)
+        }
+    }
+
     func testTour() {
         app.launch()
 
@@ -228,6 +236,8 @@ final class TourTests: XCTestCase {
         tap(app.buttons["Settings"], "Settings")
         pause(2)
         snap("20-settings")
+        reveal(app.buttons["About Kiku"])
+        snap("20b-settings-scrolled")
         tap(app.buttons["About Kiku"], "About Kiku")
         pause(2)
         snap("21-about")
@@ -236,6 +246,7 @@ final class TourTests: XCTestCase {
 
         // sharing gets attacked on purpose, logs who wins
         let shareToggle = app.switches["share-toggle"]
+        reveal(shareToggle)
         if shareToggle.waitForExistence(timeout: 5) {
             shareToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         } else {
@@ -251,8 +262,11 @@ final class TourTests: XCTestCase {
         snap("21d-terms")
         app.swipeDown(velocity: .fast)
         pause(1)
-        app.swipeDown(velocity: .fast)
-        pause(1)
+        // a scrolled sheet scrolls back up before it closes, so swipe till it's gone
+        for _ in 0..<4 where app.navigationBars["Settings"].exists {
+            app.swipeDown(velocity: .fast)
+            pause(1)
+        }
 
         // delete via menu, no more swipe disasters
         app.swipeUp(velocity: .slow)

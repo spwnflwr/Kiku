@@ -26,7 +26,7 @@ struct OnlineView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "globe")
                         .font(.system(size: 28))
-                        .foregroundStyle(Color.kikuGreen)
+                        .foregroundStyle(Color.kikuAccent)
                     Text("Online")
                         .font(.system(size: 30, weight: .bold))
                         .tracking(-0.6)
@@ -143,7 +143,7 @@ private struct SignInCard: View {
             PillButton(
                 label: net.link == .connecting ? "Connecting…" : "Continue",
                 icon: "arrow.right",
-                background: ready ? .kikuGreen : Color.white.opacity(0.1),
+                background: ready ? .kikuAccent : Color.white.opacity(0.1),
                 foreground: ready ? .black : .white
             ) {
                 if ready { net.signIn(user: name.trimmed, password: haveAccount ? password : nil) }
@@ -156,7 +156,7 @@ private struct SignInCard: View {
             }
             .buttonStyle(.plain)
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(Color.kikuGreen)
+            .foregroundStyle(Color.kikuAccent)
             .padding(.vertical, 6)
         }
         .padding(20)
@@ -213,7 +213,7 @@ private struct SearchHeader: View {
                 Text("Nothing had every word, so Kiku also looked for “\(fewer)”.").font(.system(size: 13)).foregroundStyle(Color.kikuSubtle)
             }
             if net.searching {
-                ProgressView().progressViewStyle(.linear).tint(Color.kikuGreen).padding(.top, 4)
+                ProgressView().progressViewStyle(.linear).tint(Color.kikuAccent).padding(.top, 4)
             }
             if songCount > 0 {
                 HStack(spacing: 8) {
@@ -611,7 +611,7 @@ private struct SongCard: View {
                                 .foregroundStyle(Color.kikuSubtle)
                                 .lineLimit(1)
                             HStack(spacing: 4) {
-                                Text(source.format).fontWeight(.semibold).foregroundStyle(Color.kikuGreen)
+                                Text(source.format).fontWeight(.semibold).foregroundStyle(Color.kikuAccent)
                                 Text("\(song.sources.count) \(song.sources.count == 1 ? "source" : "sources")").foregroundStyle(Color.kikuSubtle)
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 10, weight: .semibold))
@@ -660,11 +660,11 @@ private struct SourceRow: View {
                     Text(result.uploader).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).lineLimit(1)
                     Text(fileFacts(result)).font(.system(size: 12)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
                     HStack(spacing: 10) {
-                        Meter(label: "Quality", level: result.qualityLevel, color: .kikuGreen)
+                        Meter(label: "Quality", level: result.qualityLevel, color: .kikuAccent)
                         Meter(label: "Speed", level: result.speedLevel, color: .kikuSky)
                         Text(result.slotFree ? "Ready" : "\(result.queue) waiting")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(result.slotFree ? Color.kikuGreen : Color.kikuAmber)
+                            .foregroundStyle(result.slotFree ? Color.kikuAccent : Color.kikuAmber)
                     }
                 }
                 Spacer(minLength: 0)
@@ -716,7 +716,7 @@ private struct AlbumCard: View {
                     .padding(.bottom, 6)
                 Text(album.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Text(album.artist.isEmpty ? unknownArtist : album.artist).font(.system(size: 12)).foregroundStyle(Color.kikuSubtle).lineLimit(1)
-                Text("\(album.tracks.count) tracks").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.kikuGreen).padding(.top, 2)
+                Text("\(album.tracks.count) tracks").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.kikuAccent).padding(.top, 2)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -831,12 +831,12 @@ private struct DownloadControl: View {
                     Circle().stroke(Color.white.opacity(0.12), lineWidth: 3).frame(width: 36, height: 36)
                     Circle()
                         .trim(from: 0, to: fraction)
-                        .stroke(Color.kikuGreen, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .stroke(Color.kikuAccent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 36, height: 36)
                     Text("\(Int(fraction * 100))").font(.system(size: 11, weight: .bold))
                 case .done:
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 26)).foregroundStyle(Color.kikuGreen)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 26)).foregroundStyle(Color.kikuAccent)
                 case .failed:
                     Image(systemName: "arrow.clockwise").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.kikuAmber)
                 }

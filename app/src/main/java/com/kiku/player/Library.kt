@@ -200,6 +200,9 @@ private fun Color.hsv(): FloatArray {
     return floatArrayOf((hue + 360f) % 360f, if (max == 0f) 0f else spread / max, max)
 }
 
+// rainbow slider colour, same as windows
+internal fun hueColor(hue: Float) = Color.hsv(hue.coerceIn(0f, 1f) * 360f % 360f, 0.7f, 0.9f)
+
 // colours follow the song, same as windows
 object Tint {
     val Plain = listOf(Color(0xFFF4F4F6), Color(0xFFA4A4AD), Color(0xFF4E4E57))
@@ -212,12 +215,47 @@ object Tint {
     var accent by mutableStateOf(Plain[0]); private set
     var brush: Brush by mutableStateOf(Brush.linearGradient(Soft)); private set
 
+    // own colour instead of the cover's, null = follow the music. same switch as windows
+    var ownHue by mutableStateOf<Float?>(null); private set
+    private var prefs: android.content.SharedPreferences? = null
+    private var playing: Song? = null
+    private var cover: Art? = null
+
+    // made early or snapshot errors. dont fucking move the call
+    fun attach(context: Context) {
+        prefs = context.getSharedPreferences("kiku", Context.MODE_PRIVATE)
+        ownHue = prefs?.getFloat("ownHue", -1f)?.takeIf { it >= 0f }
+        show()
+    }
+
     // keep old colours till the cover loads or it flashes like hell
     suspend fun follow(context: Context, song: Song?) {
-        val art = song?.let { loadArt(context, it.id, 1024) } // same size as the player so we read the cover once
-        val next = if (song == null) Plain else if (art == null) Rainbow else gradientOf(art.color, art.palette)
+        cover = song?.let { loadArt(context, it.id, 1024) } // same size as the player so we read the cover once
+        playing = song
+        show()
+    }
+
+    fun choose(hue: Float?, save: Boolean = true) {
+        ownHue = hue
+        if (save) prefs?.edit()?.apply { if (hue == null) remove("ownHue") else putFloat("ownHue", hue) }?.apply()
+        show()
+    }
+
+    private fun show() {
+        val own = ownHue
+        val art = cover
+        val next = when {
+            own != null -> listOf(hueColor(own), hueColor((own + 0.07f) % 1f))
+            playing == null -> Plain
+            art == null -> Rainbow
+            else -> gradientOf(art.color, art.palette)
+        }
         colors = next
-        accent = if (art != null && next !== Plain) readable(art.color) else Plain[0]
+        accent = when {
+            own != null -> readable(next[0])
+            art != null && next !== Plain -> readable(art.color)
+            else -> Plain[0]
+        }
         brush = Brush.linearGradient(
             when {
                 next === Rainbow -> Rainbow

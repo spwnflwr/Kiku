@@ -271,12 +271,12 @@ private struct SongRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
                             if isCurrent {
-                                SpectrumBars(bars: 4, color: .kikuGreen, rest: { restBars[$0] })
+                                SpectrumBars(bars: 4, color: .kikuAccent, rest: { restBars[$0] })
                                     .frame(width: 16, height: 16)
                             }
                             Text(song.title)
                                 .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(isCurrent ? Color.kikuGreen : Color.white)
+                                .foregroundStyle(isCurrent ? Color.kikuAccent : Color.white)
                                 .lineLimit(1)
                         }
                         Text("\(song.artist) • \(detail)")

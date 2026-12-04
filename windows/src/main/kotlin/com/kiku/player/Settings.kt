@@ -111,11 +111,12 @@ import java.awt.MouseInfo
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 
+// you → your music → how it looks → the taskbar → online → about. phones use the same order
 internal enum class SettingsPage(val label: String, val icon: ImageVector) {
     General("General", Icons.Rounded.Tune),
-    Music("Music folders", Icons.Rounded.LibraryMusic),
+    Music("Music library", Icons.Rounded.LibraryMusic),
+    Effects("Appearance", Icons.Rounded.AutoAwesome), // colours, effects, this pc
     Taskbar("Taskbar player", Icons.Rounded.CallToAction),
-    Effects("Effects", Icons.Rounded.AutoAwesome),
     Sharing("Sharing", Icons.Rounded.IosShare),
     About("About", Icons.Rounded.Info),
 }
@@ -140,6 +141,8 @@ internal fun SettingsDialog(name: String, onRename: () -> Unit, start: SettingsP
                     if (each == SettingsPage.Sharing && Soulseek.account == null) continue // need sign in
                     SettingsTab(each, each == page) { page = each }
                 }
+                Spacer(Modifier.weight(1f))
+                UsageMeter()
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth().padding(start = 30.dp, end = 16.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -179,7 +182,7 @@ private fun SettingsTab(page: SettingsPage, selected: Boolean, onClick: () -> Un
     ) {
         Icon(page.icon, null, Modifier.size(20.dp), tint = if (selected) Accent else Color.White.copy(alpha = 0.8f))
         Spacer(Modifier.width(12.dp))
-        Text(page.label, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = if (selected) Accent else Color.White)
+        Text(page.label, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = if (selected) Accent else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -216,22 +219,6 @@ private fun GeneralSettings(name: String, onRename: () -> Unit) {
             Store.save()
         }
     }
-    SettingsGroup("Colours") {
-        val own = Tint.ownHue
-        ToggleLine(
-            Icons.Rounded.Palette, "Colours from the music",
-            if (own == null) "Each song's cover colours Kiku, and a song without one plays in a rainbow" else "Kiku stays in your own colour, whatever plays",
-            own == null,
-        ) { on -> Tint.choose(if (on) null else 0.75f) }
-        if (own != null) {
-            SettingsDivider()
-            SliderLine(
-                Icons.Rounded.Circle, "Your colour", "", "Slide along the rainbow",
-                own, onDrag = { Tint.choose(it, save = false) }, iconTint = hueColor(own), active = hueColor(own),
-                track = Brush.horizontalGradient(List(7) { hueColor(it / 6f) }),
-            ) { Tint.choose(it) }
-        }
-    }
 }
 
 @Composable
@@ -244,7 +231,7 @@ private fun MusicFolderSettings() {
         Store.save()
         MusicLibrary.reload()
     }
-    SettingsGroup(null) {
+    SettingsGroup("Folders") {
         SettingsRow(Icons.Rounded.LibraryMusic, Folders.music.path, "Your Music folder, always included")
         folders.forEach { folder ->
             SettingsDivider()
@@ -253,13 +240,18 @@ private fun MusicFolderSettings() {
                 trailing = { IconLabel(Icons.Rounded.RemoveCircleOutline, "Stop playing music from this folder", DangerText) { keep(folders - folder) } },
             )
         }
-    }
-    SettingsGroup(null) {
+        SettingsDivider()
         SettingsRow(Icons.Rounded.Add, "Add a music folder", tint = Accent) {
             scope.launch {
                 val path = pickFolder("Choose a folder with music in it", Folders.music, AppUi.windowHandle)?.absolutePath ?: return@launch
                 if (path !in folders) keep(folders + path)
             }
+        }
+    }
+    SettingsGroup("Songs") {
+        SettingsRow(Icons.Rounded.Refresh, "Look for new music now", "Kiku also notices songs you add in File Explorer") {
+            MusicLibrary.reload()
+            AppUi.notice = "Looking for new music"
         }
         SettingsDivider()
         ToggleLine(
@@ -267,11 +259,6 @@ private fun MusicFolderSettings() {
             if (GenreFinder.remaining > 0) "Looking, ${GenreFinder.remaining} left" else "For songs whose files name none, by artist and title on Apple's music search",
             GenreFinder.allowed == true,
         ) { GenreFinder.answer(it) }
-        SettingsDivider()
-        SettingsRow(Icons.Rounded.Refresh, "Look for new music now") {
-            MusicLibrary.reload()
-            AppUi.notice = "Looking for new music"
-        }
     }
     var downloads by remember { mutableStateOf(Store.downloadFolder) }
     fun saveTo(path: String) {
@@ -323,16 +310,9 @@ private fun TaskbarSettings() {
         ) { on -> TaskbarUi.switch(on) }
     }
     if (!TaskbarUi.enabled) return
-    SettingsGroup("Where it sits") {
-        SettingsRow(
-            Icons.Rounded.OpenWith, if (TaskbarUi.shift == 0) "Beside the clock" else "Where you moved it",
-            "Drag the player along the taskbar to move it out of the way of your apps",
-            trailing = { if (TaskbarUi.shift != 0) PillButton("Put it back", Icons.Rounded.Restore, Accent, Color.Black) { TaskbarUi.move(0, save = true) } },
-        )
-    }
     val look = TaskbarUi.look
     val effects = Motion.effects
-    SettingsGroup("Look") {
+    SettingsGroup("On the player") {
         ToggleLine(Icons.Rounded.Image, "Album cover", "At the right end, fading into the colours. Kiku's logo when a song has none", look.cover) { TaskbarUi.restyle(look.copy(cover = it)) }
         if (look.cover) {
             SettingsDivider()
@@ -340,9 +320,10 @@ private fun TaskbarSettings() {
         }
         SettingsDivider()
         ToggleLine(Icons.Rounded.Lyrics, "Lyrics", "The line being sung, where the artist's name goes", look.lyrics) { TaskbarUi.restyle(look.copy(lyrics = it)) }
-        SettingsDivider()
+    }
+    SettingsGroup("Colours") {
         SliderLine(
-            Icons.Rounded.Gradient, "Colours", if (look.strength == 0f) "None" else "${(look.strength * 100).roundToInt()}%",
+            Icons.Rounded.Gradient, "Strength", if (look.strength == 0f) "None" else "${(look.strength * 100).roundToInt()}%",
             if (look.strength == 0f) "It matches the taskbar" else "How strongly ${if (look.own) "your colours" else "each album's colours"} show, as a gradient",
             look.strength, onDrag = { TaskbarUi.restyle(look.copy(strength = it), save = false) },
         ) { TaskbarUi.restyle(look.copy(strength = it)) }
@@ -357,7 +338,8 @@ private fun TaskbarSettings() {
                 track = Brush.horizontalGradient(List(7) { hueColor(it / 6f) }),
             ) { pick(it, save = true) }
         }
-        SettingsDivider()
+    }
+    SettingsGroup("Motion") {
         ToggleLine(
             Icons.Rounded.GraphicEq, "Moves with the beat",
             "The colours swell and a light sweeps along with the music",
@@ -372,6 +354,13 @@ private fun TaskbarSettings() {
             ) { TaskbarUi.restyle(look.copy(sparks = it)) }
         }
     }
+    SettingsGroup("Where it sits") {
+        SettingsRow(
+            Icons.Rounded.OpenWith, if (TaskbarUi.shift == 0) "Beside the clock" else "Where you moved it",
+            "Drag the player along the taskbar to move it out of the way of your apps",
+            trailing = { if (TaskbarUi.shift != 0) PillButton("Put it back", Icons.Rounded.Restore, Accent, Color.Black) { TaskbarUi.move(0, save = true) } },
+        )
+    }
 }
 
 @Composable
@@ -380,26 +369,21 @@ private fun EffectsSettings() {
     val machine = remember { Machine.read() }
     val drawing = remember { AppUi.drawing() }
     val suits = machine.suits(drawing)
-    SettingsGroup("This PC") {
-        SettingsRow(Icons.Rounded.Memory, machine.processor, "${machine.threads} threads · ${machine.memoryGb} GB of memory")
-        SettingsDivider()
-        SettingsRow(
-            Icons.Rounded.Monitor, machine.graphics.joinToString(", ").ifEmpty { "Graphics unknown" },
-            "${machine.refreshHz} Hz screen" + (drawing?.let { " · Kiku drawn with $it" } ?: ""),
-        )
-        SettingsDivider()
-        UsageRow()
-        SettingsDivider()
-        SettingsRow(
-            Icons.Rounded.Computer,
-            when (suits) {
-                EffectsPreset.Best -> "This PC runs every effect easily"
-                EffectsPreset.Balanced -> "This PC runs best with Balanced"
-                EffectsPreset.Lightest -> "This PC runs best with Lightest"
-            },
-            if (effects == suits.effects) "That's what Kiku is using" else "${suits.label}: ${suits.detail.replaceFirstChar(Char::lowercase)}",
-            trailing = { if (effects != suits.effects) PillButton("Use ${suits.label}", Icons.Rounded.CheckCircle, Accent, Color.Black) { Motion.choose(suits.effects) } },
-        )
+    SettingsGroup("Colours") {
+        val own = Tint.ownHue
+        ToggleLine(
+            Icons.Rounded.Palette, "Colours from the music",
+            if (own == null) "Each song's cover colours Kiku, and a song without one plays in blue" else "Kiku stays in your own colour, whatever plays",
+            own == null,
+        ) { on -> Tint.choose(if (on) null else 0.75f) }
+        if (own != null) {
+            SettingsDivider()
+            SliderLine(
+                Icons.Rounded.Circle, "Your colour", "", "Slide along the rainbow",
+                own, onDrag = { Tint.choose(it, save = false) }, iconTint = hueColor(own), active = hueColor(own),
+                track = Brush.horizontalGradient(List(7) { hueColor(it / 6f) }),
+            ) { Tint.choose(it) }
+        }
     }
     SettingsGroup("Effects") {
         PresetCards(effects, suits)
@@ -418,6 +402,10 @@ private fun EffectsSettings() {
             Motion.choose(effects.copy(moving = it))
         }
         SettingsDivider()
+        ToggleLine(Icons.Rounded.Subtitles, "Lyrics in depth", "The lines around the current one softly out of focus", effects.lyricDepth) {
+            Motion.choose(effects.copy(lyricDepth = it))
+        }
+        SettingsDivider()
         ToggleLine(Icons.Rounded.Speed, "Smooth visualizer", "60 frames a second instead of 30", effects.smoothVisuals) {
             Motion.choose(effects.copy(smoothVisuals = it))
         }
@@ -425,10 +413,26 @@ private fun EffectsSettings() {
         ToggleLine(Icons.Rounded.AutoAwesome, "Glowing visualizer", "The visualizer's lines glow, in full detail", effects.visualGlow) {
             Motion.choose(effects.copy(visualGlow = it))
         }
+    }
+    // specs last, the choices come first. what kiku uses lives in the nav now
+    SettingsGroup("This PC") {
+        SettingsRow(Icons.Rounded.Memory, machine.processor, "${machine.threads} threads · ${machine.memoryGb} GB of memory")
         SettingsDivider()
-        ToggleLine(Icons.Rounded.Subtitles, "Lyrics in depth", "The lines around the current one softly out of focus", effects.lyricDepth) {
-            Motion.choose(effects.copy(lyricDepth = it))
-        }
+        SettingsRow(
+            Icons.Rounded.Monitor, machine.graphics.joinToString(", ").ifEmpty { "Graphics unknown" },
+            "${machine.refreshHz} Hz screen" + (drawing?.let { " · Kiku drawn with $it" } ?: ""),
+        )
+        SettingsDivider()
+        SettingsRow(
+            Icons.Rounded.Computer,
+            when (suits) {
+                EffectsPreset.Best -> "This PC runs every effect easily"
+                EffectsPreset.Balanced -> "This PC runs best with Balanced"
+                EffectsPreset.Lightest -> "This PC runs best with Lightest"
+            },
+            if (effects == suits.effects) "That's what Kiku is using" else "${suits.label}: ${suits.detail.replaceFirstChar(Char::lowercase)}",
+            trailing = { if (effects != suits.effects) PillButton("Use ${suits.label}", Icons.Rounded.CheckCircle, Accent, Color.Black) { Motion.choose(suits.effects) } },
+        )
     }
 }
 
@@ -465,9 +469,9 @@ private fun PresetCards(effects: Effects, suits: EffectsPreset) {
     }
 }
 
-// usage meter
+// kiku's cpu, live, bottom of the nav. on every page so an effects change shows right away
 @Composable
-private fun UsageRow() {
+private fun UsageMeter() {
     var usage by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { Usage.sample() } // first one just starts the count
@@ -478,20 +482,27 @@ private fun UsageRow() {
     }
     val share = usage ?: 0f
     val percent = share * 100
-    SettingsRow(
-        Icons.Rounded.Speed,
-        when {
-            usage == null -> "Measuring what Kiku uses…"
-            percent < 1f -> "Kiku is using under 1% of the processor"
-            else -> "Kiku is using ${percent.roundToInt()}% of the processor"
-        },
-        "Of this whole PC, as Task Manager counts it. A change below shows here within seconds",
-        trailing = {
-            Box(Modifier.padding(end = 12.dp).width(110.dp).height(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth((share * 4).coerceIn(0.02f, 1f)).clip(CircleShape).background(if (percent < 10) Accent else DangerText))
-            }
-        },
-    )
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 11.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = 0.8f))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                when {
+                    usage == null -> "Measuring…"
+                    percent < 1f -> "Kiku is using under 1%"
+                    else -> "Kiku is using ${percent.roundToInt()}%"
+                },
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            )
+        }
+        Text("of the processor, as Task Manager counts it", fontSize = 11.sp, lineHeight = 14.sp, color = Subtle, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
+        Box(Modifier.padding(start = 28.dp, top = 8.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth((share * 4).coerceIn(0.02f, 1f)).clip(CircleShape).background(if (percent < 10) Accent else DangerText))
+        }
+    }
 }
 
 @Composable
