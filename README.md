@@ -12,7 +12,7 @@
   Kiku (聞く) means "to listen" in Japanese.
 </p>
 
-<p align="center">Made by hannya-man · MIT License · <a href="docs/legal/TERMS.md">Terms</a> · <a href="docs/legal/PRIVACY.md">Privacy</a></p>
+<p align="center">Made by spwnflwr · <a href="https://spwnflwr.github.io/Kiku/">Website</a> · MIT License · <a href="docs/legal/TERMS.md">Terms</a> · <a href="docs/legal/PRIVACY.md">Privacy</a></p>
 
 ## Features
 

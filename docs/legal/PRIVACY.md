@@ -54,4 +54,4 @@ You can turn off Music of the Day, genre lookups and sharing in Settings, sign o
 
 ## Questions
 
-Kiku is made by hannya-man. Ask about this notice, or anything else, on Kiku's GitHub page: github.com/hannya-man/Kiku/issues.
+Kiku is made by hannya-man. Ask about this notice, or anything else, on Kiku's GitHub page: github.com/spwnflwr/Kiku/issues.

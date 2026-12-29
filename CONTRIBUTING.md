@@ -6,7 +6,7 @@ By taking part you agree to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Before you start
 
-- **Found a bug?** Search the [open issues](https://github.com/hannya-man/Kiku/issues) first, then open one using the bug report form.
+- **Found a bug?** Search the [open issues](https://github.com/spwnflwr/Kiku/issues) first, then open one using the bug report form.
 - **Want to add a feature or make a large change?** Open an issue first, so we can agree on the direction before you spend time on it.
 - **Found a security problem?** Don't open a public issue. Follow the [security policy](SECURITY.md) instead.
 
@@ -15,7 +15,7 @@ By taking part you agree to follow the [code of conduct](CODE_OF_CONDUCT.md).
 You need **JDK 17** and the **Android SDK with platform 35**. Android Studio can install the SDK for you. The app runs on Android 9 (API 28) and newer.
 
 ```sh
-git clone https://github.com/hannya-man/Kiku.git
+git clone https://github.com/spwnflwr/Kiku.git
 cd Kiku
 ./gradlew testDebugUnitTest   # on Windows: gradlew.bat testDebugUnitTest
 ./gradlew installDebug        # install on a connected device or emulator

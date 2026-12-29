@@ -10,7 +10,7 @@ Fixes go into the latest code on the `main` branch. Older versions don't receive
 
 **Please don't open a public issue.** Report it privately through GitHub instead:
 
-1. Go to the [Security tab](https://github.com/hannya-man/Kiku/security) of this repository.
+1. Go to the [Security tab](https://github.com/spwnflwr/Kiku/security) of this repository.
 2. Choose **Report a vulnerability**.
 
 GitHub's guide to [privately reporting a vulnerability](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability) covers the details. Please include the affected version or commit, the steps to reproduce the problem, and what an attacker could achieve.
