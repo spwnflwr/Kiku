@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-white.svg">
-    <img src="docs/logo.svg" width="160" alt="Kiku logo">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-white-animated.svg">
+    <img src="docs/logo-animated.svg" width="140" alt="Kiku logo">
   </picture>
 </p>
 

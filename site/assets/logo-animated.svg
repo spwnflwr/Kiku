@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Kiku">
+  <style>
+    .bar { transform-box: view-box; transform-origin: 512px 512px; animation: 2.6s ease-in-out infinite; }
+    .center { animation-name: kiku-center; animation-delay: -.4s; }
+    .outer-l { animation-name: kiku-short; animation-delay: -.15s; }
+    .outer-r { animation-name: kiku-short; animation-delay: -1.05s; }
+    .inner-l { animation-name: kiku-tall; animation-delay: -.7s; }
+    .inner-r { animation-name: kiku-tall; animation-delay: -1.5s; }
+    @keyframes kiku-center { 0%, 100% { transform: scaleY(.985); } 50% { transform: scaleY(1.015); } }
+    @keyframes kiku-short { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(.87); } }
+    @keyframes kiku-tall { 0%, 100% { transform: scaleY(.93); } 50% { transform: scaleY(1.07); } }
+    @media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
+  </style>
+  <g fill="#fff">
+    <g class="bar center"><rect x="486" y="202" width="52" height="620"/></g>
+    <g class="bar outer-l"><rect x="246" y="387" width="52" height="250"/></g>
+    <g class="bar outer-r"><rect x="726" y="387" width="52" height="250"/></g>
+    <g class="bar inner-l"><rect x="366" y="307" width="52" height="161"/><rect x="366" y="556" width="52" height="161"/></g>
+    <g class="bar inner-r"><rect x="606" y="307" width="52" height="161"/><rect x="606" y="556" width="52" height="161"/></g>
+    <rect x="316" y="486" width="152" height="52"/>
+    <rect x="556" y="486" width="152" height="52"/>
+  </g>
+</svg>
